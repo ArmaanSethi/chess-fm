@@ -79,6 +79,9 @@ class TrainConfig:
     warmup_probe_steps: int | None = None
     report_out: str | None = None
     export_safetensors: str | None = None
+    export_ref_logits: str | None = None
+    metrics_jsonl: str | None = None
+    max_wall_minutes: float | None = None
     ouro_beta: float = 0.01
     unpack_on_device: bool = True
     prefetch_batches: int = 2
@@ -269,6 +272,71 @@ def export_model_safetensors(model: nn.Module, output_path: str | Path) -> Path:
     raw_model = model._orig_mod if hasattr(model, "_orig_mod") else model
     tensors = {k: v.detach().cpu().contiguous() for k, v in raw_model.state_dict().items()}
     save_file(tensors, str(tmp_path))
+    os.replace(tmp_path, target)
+    return target
+
+
+def export_model_ref_logits(
+    model: nn.Module,
+    output_path: str | Path,
+    *,
+    num_loops: int | None = None,
+    seed: int = 2026,
+) -> Path:
+    """Atomically export deterministic FP32 reference forward logits for Gate K6 verification."""
+    raw_model = model._orig_mod if hasattr(model, "_orig_mod") else model
+    was_training = raw_model.training
+    raw_model.eval()
+    cfg = getattr(raw_model, "config", None)
+    input_channels = int(getattr(cfg, "input_channels", 112))
+    is_looped = bool(getattr(cfg, "is_looped", False))
+    try:
+        device = next(raw_model.parameters()).device
+    except StopIteration:
+        device = torch.device("cpu")
+
+    rng_np = np.random.default_rng(seed)
+    x_ref = rng_np.standard_normal((2, 64, input_channels)).astype(np.float32)
+    x_t = torch.from_numpy(x_ref).to(device=device, dtype=torch.float32)
+    try:
+        with torch.inference_mode():
+            if is_looped:
+                eff_loops = (
+                    int(num_loops)
+                    if num_loops is not None
+                    else int(getattr(cfg, "default_loops", 8))
+                )
+                out = raw_model(x_t, num_loops=eff_loops)
+            else:
+                out = raw_model(x_t)
+    finally:
+        if was_training:
+            raw_model.train()
+
+    payload: dict[str, Any] = {
+        "seed": int(seed),
+        "rng_backend": "numpy",
+        "preset": str(getattr(cfg, "name", "unknown")),
+        "looped": is_looped,
+        "loop_regime": str(getattr(cfg, "loop_regime", "none")),
+        "input_shape": list(x_ref.shape),
+        "input_tensor": x_ref.tolist(),
+        "policy_logits": out["policy_logits"].detach().cpu().float().numpy().tolist(),
+        "wdl_logits": out["wdl_logits"].detach().cpu().float().numpy().tolist(),
+        "hl_gauss_logits": out["hl_gauss_logits"].detach().cpu().float().numpy().tolist(),
+        "mlh": out["mlh"].detach().cpu().float().numpy().tolist(),
+    }
+    if is_looped:
+        payload["num_loops"] = (
+            int(num_loops) if num_loops is not None else int(getattr(cfg, "default_loops", 8))
+        )
+    if "halt_probs" in out and out["halt_probs"] is not None:
+        payload["halt_probs"] = out["halt_probs"].detach().cpu().float().numpy().tolist()
+
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = Path(f"{target}.tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp_path, target)
     return target
 
@@ -615,12 +683,18 @@ def _build_optimizer(model: nn.Module, config: TrainConfig) -> Any:
             )
         except (ImportError, TypeError):
             pass
-    return torch.optim.AdamW(
-        model.parameters(),
-        lr=config.lr_adamw,
-        betas=(0.9, 0.95),
-        weight_decay=config.weight_decay,
-    )
+    params = list(model.parameters())
+    adamw_kwargs: dict[str, Any] = {
+        "lr": config.lr_adamw,
+        "betas": (0.9, 0.95),
+        "weight_decay": config.weight_decay,
+    }
+    if params and all(p.is_cuda and p.is_floating_point() for p in params):
+        try:
+            return torch.optim.AdamW(params, fused=True, **adamw_kwargs)
+        except (TypeError, RuntimeError):
+            pass
+    return torch.optim.AdamW(params, **adamw_kwargs)
 
 
 def _build_loss_fn(model: nn.Module, model_cfg: Any | None) -> Any:
@@ -859,6 +933,26 @@ def run_training(
             torch.cuda.reset_peak_memory_stats(device)
         t_probe_start = time.perf_counter()
 
+    metrics_jsonl_path = Path(config.metrics_jsonl) if config.metrics_jsonl else None
+    if metrics_jsonl_path is not None:
+        metrics_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _append_metrics_jsonl(record: dict[str, Any]) -> None:
+        if metrics_jsonl_path is None:
+            return
+        with metrics_jsonl_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+
+    best_val_loss = float("inf")
+    best_safetensors_path: str | None = None
+    latest_safetensors_path: str | None = None
+    stopped_early_wall_budget = False
+    max_wall_sec = (
+        float(config.max_wall_minutes) * 60.0
+        if config.max_wall_minutes is not None and config.max_wall_minutes > 0.0
+        else None
+    )
+
     steps_executed = 0
     try:
         for step in range(start_step + 1, config.total_steps + 1):
@@ -934,6 +1028,15 @@ def run_training(
                         f"pos/s={pos_s:,.0f}",
                         flush=True,
                     )
+                    _append_metrics_jsonl(
+                        {
+                            "event": "train",
+                            "step": int(step),
+                            "elapsed_sec": round(elapsed_so_far, 2),
+                            "pos_per_sec": round(pos_s, 2),
+                            **{k: float(v) for k, v in step_metrics.items()},
+                        }
+                    )
             else:
                 loss_t = step_out.get("_loss_tensor")
                 if isinstance(loss_t, torch.Tensor):
@@ -953,11 +1056,18 @@ def run_training(
                     torch.cuda.reset_peak_memory_stats(device)
                 t_probe_start = time.perf_counter()
 
-            if (
+            hit_wall_budget = (
+                max_wall_sec is not None
+                and step < config.total_steps
+                and (time.perf_counter() - t_run_start) >= max_wall_sec
+            )
+
+            should_eval = (
                 val_loader is not None
                 and config.val_every > 0
-                and (step % config.val_every == 0 or step == config.total_steps)
-            ):
+                and (step % config.val_every == 0 or step == config.total_steps or hit_wall_budget)
+            )
+            if should_eval:
                 val_metrics = evaluate_validation(
                     model=model,
                     val_loader=val_loader,
@@ -977,8 +1087,27 @@ def run_training(
                     f"val_wdl={val_metrics['val_wdl_loss']:.4f}",
                     flush=True,
                 )
+                _append_metrics_jsonl(
+                    {
+                        "event": "val",
+                        "step": int(step),
+                        "elapsed_sec": round(time.perf_counter() - t_run_start, 2),
+                        **{k: float(v) for k, v in val_metrics.items()},
+                    }
+                )
+                if (
+                    math.isfinite(val_metrics["val_loss"])
+                    and val_metrics["val_loss"] < best_val_loss
+                ):
+                    best_val_loss = float(val_metrics["val_loss"])
+                    if config.save_every > 0 or config.export_safetensors:
+                        best_safetensors_path = str(
+                            export_model_safetensors(
+                                raw_model, Path(config.checkpoint_dir) / "best.safetensors"
+                            )
+                        )
 
-            if config.save_every > 0 and step % config.save_every == 0:
+            if (config.save_every > 0 and step % config.save_every == 0) or hit_wall_budget:
                 ckpt_path = Path(config.checkpoint_dir) / f"step_{step:07d}.pt"
                 cursor_state = loader_obj.get_state() if hasattr(loader_obj, "get_state") else {}
                 last_ckpt = save_checkpoint(
@@ -990,6 +1119,22 @@ def run_training(
                     data_cursor=cursor_state,
                     metrics=last_synced_metrics,
                 )
+                latest_safetensors_path = str(
+                    export_model_safetensors(
+                        raw_model, Path(config.checkpoint_dir) / "latest.safetensors"
+                    )
+                )
+
+            if hit_wall_budget:
+                stopped_early_wall_budget = True
+                elapsed_min = (time.perf_counter() - t_run_start) / 60.0
+                print(
+                    f"[wall-budget] Reached max_wall_minutes={config.max_wall_minutes:.2f} "
+                    f"(elapsed={elapsed_min:.2f}m) at step {step}/{config.total_steps}; "
+                    f"saved checkpoints and stopping cleanly.",
+                    flush=True,
+                )
+                break
     finally:
         if owned_fast_loader and hasattr(loader_obj, "close"):
             loader_obj.close()
@@ -1081,7 +1226,27 @@ def run_training(
         "final_val_policy_loss": float(val_history[-1]["val_policy_loss"]) if val_history else None,
         "final_val_top1": float(val_history[-1]["val_top1"]) if val_history else None,
         "final_val_wdl_loss": float(val_history[-1]["val_wdl_loss"]) if val_history else None,
+        "final_step": int(step),
+        "positions_seen": int(steps_executed * config.batch_size),
+        "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
+        "stopped_early_wall_budget": bool(stopped_early_wall_budget),
+        "best_safetensors": best_safetensors_path,
+        "latest_safetensors": latest_safetensors_path,
     }
+
+    exported_safetensors_path: str | None = None
+    if config.export_safetensors:
+        exported_safetensors_path = str(
+            export_model_safetensors(raw_model, config.export_safetensors)
+        )
+        speed_probe_report["exported_safetensors"] = exported_safetensors_path
+
+    exported_ref_logits_path: str | None = None
+    if config.export_ref_logits:
+        exported_ref_logits_path = str(
+            export_model_ref_logits(raw_model, config.export_ref_logits, num_loops=config.num_loops)
+        )
+        speed_probe_report["exported_ref_logits"] = exported_ref_logits_path
 
     report_path_str: str | None = None
     if config.speed_probe or config.report_out:
@@ -1105,12 +1270,6 @@ def run_training(
             flush=True,
         )
 
-    exported_safetensors_path: str | None = None
-    if config.export_safetensors:
-        exported_safetensors_path = str(
-            export_model_safetensors(raw_model, config.export_safetensors)
-        )
-
     return {
         "final_step": step,
         "final_loss": history[-1]["loss"] if history else float("nan"),
@@ -1120,6 +1279,10 @@ def run_training(
         "speed_probe_report": speed_probe_report,
         "report_path": report_path_str,
         "exported_safetensors": exported_safetensors_path,
+        "exported_ref_logits": exported_ref_logits_path,
+        "best_safetensors": best_safetensors_path,
+        "latest_safetensors": latest_safetensors_path,
+        "stopped_early_wall_budget": stopped_early_wall_budget,
     }
 
 
@@ -1170,7 +1333,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--val-shards", nargs="+", default=None, help="Validation *.bin shards")
     parser.add_argument("--val-dir", default=None, help="Directory with validation *.bin shards")
-    parser.add_argument("--val-every", type=int, default=0, help="Run validation every N steps")
+    parser.add_argument(
+        "--val-every",
+        "--eval-every",
+        dest="val_every",
+        type=int,
+        default=0,
+        help="Run validation every N steps",
+    )
     parser.add_argument("--val-batches", type=int, default=20, help="Validation batches per eval")
     parser.add_argument("--preset", default="scale_50m", help="ChessTransformerConfig preset name")
     parser.add_argument("--batch-size", type=int, default=256)
@@ -1231,6 +1401,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--warmup-probe-steps", type=int, default=None)
     parser.add_argument("--export-safetensors", default=None, help="Export final .safetensors path")
+    parser.add_argument(
+        "--export-ref-logits",
+        default=None,
+        help="Export deterministic FP32 reference forward logits JSON for Gate K6 verification",
+    )
+    parser.add_argument(
+        "--metrics-jsonl",
+        default=None,
+        help="Optional JSONL path to stream train/val step telemetry",
+    )
+    parser.add_argument(
+        "--max-wall-minutes",
+        type=float,
+        default=None,
+        help="Graceful wall-clock budget cap in minutes (runs final eval + saves checkpoints before exiting)",
+    )
     parser.add_argument(
         "--speed-probe",
         action="store_true",
@@ -1306,6 +1492,9 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         warmup_probe_steps=args.warmup_probe_steps,
         report_out=args.report_out,
         export_safetensors=args.export_safetensors,
+        export_ref_logits=args.export_ref_logits,
+        metrics_jsonl=args.metrics_jsonl,
+        max_wall_minutes=args.max_wall_minutes,
     )
     shard_paths: list[str | Path] = list(args.shards) if args.shards else []
     if not shard_paths and args.data_dir:

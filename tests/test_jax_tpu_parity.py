@@ -1149,5 +1149,64 @@ class TestStageCHardeningRegressions:
         ref_src = inspect.getsource(train_jax._export_ref_logits)
         assert '"input_tensor": x_ref.tolist()' in ref_src
         assert '"rng_backend": "numpy"' in ref_src
+        assert '"matmul_precision": "highest"' in ref_src
+        assert 'matmul_ctx_fn("highest")' in ref_src
         assert '"num_loops"' in ref_src
         assert '"mlh"' in ref_src
+
+    def test_export_ref_logits_enters_highest_matmul_precision(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import contextlib
+
+        recorded_precisions: list[str] = []
+
+        class _FakeJaxPrecision:
+            @staticmethod
+            def device_get(val: Any) -> Any:
+                return val
+
+            @staticmethod
+            @contextlib.contextmanager
+            def default_matmul_precision(prec: str):
+                recorded_precisions.append(prec)
+                yield
+
+        class _FakeJnpRef:
+            float32 = np.float32
+
+            @staticmethod
+            def asarray(val: Any) -> np.ndarray:
+                return np.asarray(val, dtype=np.float32)
+
+        class _FakeRefModel:
+            def apply(self, params: Any, x: np.ndarray, **kwargs: Any) -> dict[str, np.ndarray]:
+                del params, kwargs
+                bsz = x.shape[0]
+                return {
+                    "policy_logits": np.zeros((bsz, 1968), dtype=np.float32),
+                    "wdl_logits": np.zeros((bsz, 3), dtype=np.float32),
+                    "hl_gauss_logits": np.zeros((bsz, 64), dtype=np.float32),
+                    "mlh": np.zeros((bsz, 1), dtype=np.float32),
+                }
+
+        monkeypatch.setattr(
+            train_jax,
+            "build_flax_chess_transformer",
+            lambda *a, **kw: _FakeRefModel(),
+        )
+        out_file = tmp_path / "ref_logits.json"
+        cfg = get_config("tiny_test")
+        train_jax._export_ref_logits(
+            model_cfg=cfg,
+            params={"params": {}},
+            looped_mode=False,
+            output_path=out_file,
+            jax=_FakeJaxPrecision(),
+            jnp=_FakeJnpRef(),
+        )
+        assert recorded_precisions == ["highest"]
+        payload = json.loads(out_file.read_text(encoding="utf-8"))
+        assert payload["matmul_precision"] == "highest"
+        assert payload["seed"] == 2026
+        assert payload["preset"] == "tiny_test"

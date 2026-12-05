@@ -189,6 +189,29 @@ class TestQuantSizeAndExportManifests:
             exported_files = [Path(c.args[2]).name for c in mock_export.call_args_list]
             assert exported_files == ["prelude.onnx", "core_step.onnx", "coda.onnx"]
 
+    def test_export_looped_split_manifest_pruned_core_step_inputs(self, tmp_path: Path) -> None:
+        ouro_model = _tiny_loop_model("ouro_halt")
+        ouro_manifest = export_looped_split_onnx(ouro_model, tmp_path / "ouro_dry", dry_run=True)
+        assert list(ouro_manifest["graphs"]["core_step"]["inputs"].keys()) == ["h_prev"]
+
+        huginn_model = _tiny_loop_model("huginn_dory")
+        huginn_manifest = export_looped_split_onnx(
+            huginn_model, tmp_path / "huginn_dry", dry_run=True
+        )
+        assert list(huginn_manifest["graphs"]["core_step"]["inputs"].keys()) == ["h_prev", "e"]
+
+        # When exported ONNX graph reports exact inputs, manifest adopts them
+        out_dir = tmp_path / "reconciled"
+        with (
+            patch.object(export_mod, "HAS_ONNX", True),
+            patch("torch.onnx.export", side_effect=lambda m, a, p, **kw: Path(p).write_bytes(b"X")),
+            patch.object(export_mod, "_read_onnx_input_names", return_value=["h_prev"]),
+        ):
+            rec = export_looped_split_onnx(huginn_model, out_dir, quant="fp32", dry_run=False)
+        assert list(rec["graphs"]["core_step"]["inputs"].keys()) == ["h_prev"]
+        disk = json.loads((out_dir / "webgpu_manifest.json").read_text(encoding="utf-8"))
+        assert list(disk["graphs"]["core_step"]["inputs"].keys()) == ["h_prev"]
+
 
 class TestQuantizationOrtParityAndCLI:
     def test_quantize_onnx_file_variants_and_fallbacks(self, tmp_path: Path) -> None:

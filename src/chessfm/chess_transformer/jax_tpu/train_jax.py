@@ -16,6 +16,7 @@ unpacking, and ``.safetensors`` parity work identically on CPU-only environments
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import inspect
 import json
@@ -2479,11 +2480,17 @@ def _export_ref_logits(
     rng_np = np.random.default_rng(2026)
     x_ref = rng_np.standard_normal((2, 64, model_cfg.input_channels)).astype(np.float32)
     host_params = jax.device_get(params)
-    out = ref_model.apply(host_params, jnp.asarray(x_ref), return_all_loops=False, train=False)
+    matmul_ctx_fn = getattr(jax, "default_matmul_precision", None)
+    precision_ctx = (
+        matmul_ctx_fn("highest") if callable(matmul_ctx_fn) else contextlib.nullcontext()
+    )
+    with precision_ctx:
+        out = ref_model.apply(host_params, jnp.asarray(x_ref), return_all_loops=False, train=False)
     is_looped = bool(looped_mode or getattr(model_cfg, "loop_regime", "none") != "none")
     payload: dict[str, Any] = {
         "seed": 2026,
         "rng_backend": "numpy",
+        "matmul_precision": "highest",
         "preset": model_cfg.name,
         "looped": is_looped,
         "loop_regime": getattr(model_cfg, "loop_regime", "none"),

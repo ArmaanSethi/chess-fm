@@ -163,6 +163,9 @@ def build_pretrain_cmd(
     report_out: str = "",
     warmup_probe_steps: int | None = None,
     export_safetensors: str = "",
+    export_ref_logits: str = "",
+    metrics_jsonl: str = "",
+    max_wall_minutes: float | None = None,
     python_bin: str = sys.executable,
 ) -> list[str]:
     """Pure command builder for ChessFM v2 Option A pretraining and K5 speed probes."""
@@ -234,6 +237,12 @@ def build_pretrain_cmd(
         cmd.extend(["--warmup-probe-steps", str(warmup_probe_steps)])
     if export_safetensors:
         cmd.extend(["--export-safetensors", str(export_safetensors)])
+    if export_ref_logits:
+        cmd.extend(["--export-ref-logits", str(export_ref_logits)])
+    if metrics_jsonl:
+        cmd.extend(["--metrics-jsonl", str(metrics_jsonl)])
+    if max_wall_minutes is not None and max_wall_minutes > 0:
+        cmd.extend(["--max-wall-minutes", str(max_wall_minutes)])
     return cmd
 
 
@@ -2602,6 +2611,9 @@ def _exec_pretrain(
     report_out: str = "",
     warmup_probe_steps: int | None = None,
     export_safetensors: str = "",
+    export_ref_logits: str = "",
+    metrics_jsonl: str = "",
+    max_wall_minutes: float | None = None,
 ) -> str:
     """Shared Option A pretraining / K5 speed-probe runner on ``pretrain_image``."""
     _ensure_installed()
@@ -2636,6 +2648,9 @@ def _exec_pretrain(
         report_out=report_out,
         warmup_probe_steps=warmup_probe_steps,
         export_safetensors=export_safetensors,
+        export_ref_logits=export_ref_logits,
+        metrics_jsonl=metrics_jsonl,
+        max_wall_minutes=max_wall_minutes,
         python_bin="python",
     )
     _run(cmd)
@@ -2719,6 +2734,9 @@ def run_pretrain_l4(
     report_out: str = "",
     warmup_probe_steps: int | None = None,
     export_safetensors: str = "",
+    export_ref_logits: str = "",
+    metrics_jsonl: str = "",
+    max_wall_minutes: float | None = None,
 ) -> str:
     """Run Option A pretraining micro-sweeps or K5 speed probes on Modal L4 ($30/mo Starter)."""
     return _exec_pretrain(
@@ -2750,6 +2768,9 @@ def run_pretrain_l4(
         report_out=report_out,
         warmup_probe_steps=warmup_probe_steps,
         export_safetensors=export_safetensors,
+        export_ref_logits=export_ref_logits,
+        metrics_jsonl=metrics_jsonl,
+        max_wall_minutes=max_wall_minutes,
     )
 
 
@@ -2758,7 +2779,7 @@ def run_pretrain_l4(
     gpu="H100",
     cpu=8.0,
     memory=32768,
-    timeout=3600 * 12,
+    timeout=7200,
     volumes={VOL_MOUNT: volume},
     secrets=_SECRETS,
 )
@@ -2791,6 +2812,9 @@ def run_pretrain_h100(
     report_out: str = "",
     warmup_probe_steps: int | None = None,
     export_safetensors: str = "",
+    export_ref_logits: str = "",
+    metrics_jsonl: str = "",
+    max_wall_minutes: float | None = None,
 ) -> str:
     """Run Option A dense/looped pretraining or K5 speed probes on Modal H100."""
     return _exec_pretrain(
@@ -2822,6 +2846,9 @@ def run_pretrain_h100(
         report_out=report_out,
         warmup_probe_steps=warmup_probe_steps,
         export_safetensors=export_safetensors,
+        export_ref_logits=export_ref_logits,
+        metrics_jsonl=metrics_jsonl,
+        max_wall_minutes=max_wall_minutes,
     )
 
 
@@ -2844,7 +2871,7 @@ def run_pretrain_batch_l4(jobs_json: str) -> list[dict]:
     gpu="H100",
     cpu=8.0,
     memory=32768,
-    timeout=3600 * 6,
+    timeout=7200,
     volumes={VOL_MOUNT: volume},
     secrets=_SECRETS,
 )
@@ -3155,6 +3182,9 @@ def main(
     report_out: str = "",
     warmup_probe_steps: int = -1,
     export_safetensors: str = "",
+    export_ref_logits: str = "",
+    metrics_jsonl: str = "",
+    max_wall_minutes: float = 0.0,
     pack_workers: int = 14,
     cache_dir: str = "/tmp/pq_cache",
     cleanup_parquet: bool = True,
@@ -3601,6 +3631,12 @@ def main(
             pretrain_kwargs["warmup_probe_steps"] = warmup_probe_steps
         if export_safetensors:
             pretrain_kwargs["export_safetensors"] = export_safetensors
+        if export_ref_logits:
+            pretrain_kwargs["export_ref_logits"] = export_ref_logits
+        if metrics_jsonl:
+            pretrain_kwargs["metrics_jsonl"] = metrics_jsonl
+        if max_wall_minutes > 0:
+            pretrain_kwargs["max_wall_minutes"] = max_wall_minutes
         out_dir_path = pretrain_fn.remote(**pretrain_kwargs)
         print(f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}")
     elif task == "pretrain-batch":

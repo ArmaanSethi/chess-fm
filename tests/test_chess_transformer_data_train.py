@@ -1431,3 +1431,80 @@ class TestStageAFixesRegressions:
             check=False,
         )
         assert proc.returncode == 0, f"torch-free import failed:\n{proc.stderr}"
+
+    def test_max_wall_minutes_ref_logits_and_metrics_jsonl(self, tmp_path: Path) -> None:
+        data_dir = tmp_path / "prod_shards"
+        data_dir.mkdir()
+        write_shard_atomic(_make_sample_records(4), data_dir / "shard_000.bin")
+        write_shard_atomic(_make_sample_records(4), data_dir / "val_shard.bin")
+
+        ckpt_dir = tmp_path / "prod_ckpt"
+        st_out = ckpt_dir / "final.safetensors"
+        ref_out = ckpt_dir / "ref_logits.json"
+        metrics_out = ckpt_dir / "metrics.jsonl"
+        report_out = ckpt_dir / "report.json"
+
+        res = train_main(
+            [
+                "--data-dir",
+                str(data_dir),
+                "--preset",
+                "tiny_test",
+                "--optimizer",
+                "adamw",
+                "--lr",
+                "6e-4",
+                "--batch-size",
+                "2",
+                "--steps",
+                "20",
+                "--eval-every",
+                "10",
+                "--val-batches",
+                "1",
+                "--log-every",
+                "1",
+                "--save-every",
+                "10",
+                "--precision",
+                "fp32",
+                "--device",
+                "cpu",
+                "--output-dir",
+                str(ckpt_dir),
+                "--export-safetensors",
+                str(st_out),
+                "--export-ref-logits",
+                str(ref_out),
+                "--metrics-jsonl",
+                str(metrics_out),
+                "--report-out",
+                str(report_out),
+                "--max-wall-minutes",
+                "0.000001",
+            ]
+        )
+        assert res["stopped_early_wall_budget"] is True
+        assert res["final_step"] < 20
+        assert st_out.is_file()
+        assert (ckpt_dir / "latest.safetensors").is_file()
+        assert (ckpt_dir / "best.safetensors").is_file()
+        assert ref_out.is_file()
+        assert metrics_out.is_file()
+        assert report_out.is_file()
+
+        ref_data = json.loads(ref_out.read_text(encoding="utf-8"))
+        assert ref_data["seed"] == 2026
+        assert ref_data["preset"] == "tiny_test"
+        assert len(ref_data["policy_logits"]) == 2
+        assert len(ref_data["policy_logits"][0]) == 1968
+
+        lines = [json.loads(line) for line in metrics_out.read_text(encoding="utf-8").splitlines()]
+        assert any(row["event"] == "train" for row in lines)
+        assert any(row["event"] == "val" for row in lines)
+
+        rep = json.loads(report_out.read_text(encoding="utf-8"))
+        assert rep["stopped_early_wall_budget"] is True
+        assert rep["best_val_loss"] is not None
+        assert rep["exported_safetensors"] == str(st_out)
+        assert rep["exported_ref_logits"] == str(ref_out)

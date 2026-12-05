@@ -114,6 +114,29 @@ def _infer_model_dims(model: nn.Module) -> tuple[int, int]:
     return input_channels, d_model
 
 
+def _core_step_uses_e(loop_model: nn.Module) -> bool:
+    """Return True iff ``loop_model.forward_core_step`` consumes the prelude embedding ``e``."""
+    cfg = getattr(loop_model, "config", None)
+    return (
+        getattr(cfg, "loop_regime", None) == "huginn_dory"
+        and getattr(loop_model, "input_injector", None) is not None
+    )
+
+
+def _read_onnx_input_names(onnx_path: Path) -> list[str] | None:
+    """Read actual non-initializer graph input names from an exported ``.onnx`` file."""
+    if not onnx_path.is_file():
+        return None
+    try:
+        import onnx
+
+        proto = onnx.load(str(onnx_path), load_external_data=False)
+        initializers = {init.name for init in proto.graph.initializer}
+        return [inp.name for inp in proto.graph.input if inp.name not in initializers]
+    except Exception:
+        return None
+
+
 def _total_onnx_size_bytes(onnx_path: Path) -> int:
     """Return combined byte size of ``onnx_path`` plus any optional external data file."""
     total_bytes = onnx_path.stat().st_size if onnx_path.is_file() else 0
@@ -714,6 +737,10 @@ def export_looped_split_onnx(
     }
     state_bytes_fp16 = 64 * d_model * 2  # (1, 64, d_model) in FP16
 
+    core_step_inputs: dict[str, list[Any]] = {"h_prev": ["batch", 64, d_model]}
+    if _core_step_uses_e(loop_model):
+        core_step_inputs["e"] = ["batch", 64, d_model]
+
     manifest: dict[str, Any] = {
         "architecture": "loop_chess_transformer_split",
         "opset": int(opset),
@@ -732,10 +759,7 @@ def export_looped_split_onnx(
             },
             "core_step": {
                 "file": core_path.name,
-                "inputs": {
-                    "h_prev": ["batch", 64, d_model],
-                    "e": ["batch", 64, d_model],
-                },
+                "inputs": core_step_inputs,
                 "outputs": {"h_next": ["batch", 64, d_model]},
             },
             "coda": {
@@ -823,6 +847,16 @@ def export_looped_split_onnx(
             manifest["graphs"][graph_name]["quant_warning"] = q_info["warning"]
         total_actual_bytes += q_info["actual_size_bytes"]
         applied_quants.append(str(q_info["quant_applied"]))
+
+    actual_core_inputs = _read_onnx_input_names(core_path)
+    if actual_core_inputs is not None:
+        all_core_specs: dict[str, list[Any]] = {
+            "h_prev": ["batch", 64, d_model],
+            "e": ["batch", 64, d_model],
+        }
+        manifest["graphs"]["core_step"]["inputs"] = {
+            name: all_core_specs.get(name, ["batch", 64, d_model]) for name in actual_core_inputs
+        }
 
     unique_quants = sorted(set(applied_quants))
     manifest["quant_applied"] = (
