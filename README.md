@@ -215,7 +215,7 @@ No fabricated Elo ratings or uncommitted GPU metrics are claimed in this reposit
 | Verification / Artifact | Command | Verified Result / Output |
 |-------------------------|---------|--------------------------|
 | Lint & formatting | `venv/bin/ruff check . && venv/bin/ruff format --check .` | Clean pass in CI |
-| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 1,102 passing tests (17 skipped), 95.32% coverage (CI gate ≥80%) |
+| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 1,196 passing tests (1 skipped), 94.8% coverage (CI gate ≥80%) |
 | TRL CPU smoke test | `venv/bin/python -m pytest tests/test_training_smoke.py` | 1 real SFT step + 1 real GRPO step (`sshleifer/tiny-gpt2`) |
 | 4-Tier Eval Suite | `python -m chessfm.eval.suite --demo` | Structured JSON report across Tiers 1–4 |
 | Open-weight distiller dry-run | `python -m chessfm.data_generation.distill_open_teacher --dry-run --limit 5` | Validates engine-fact schema and teacher prompts (no GPU) |
