@@ -99,7 +99,77 @@ VALID_TASKS = (
     "export-onnx",
     "interp-suite",
     "upload-hf",
+    "pretrain-chessformer",
+    "pretrain-loopchess",
+    "k5-speed-probe",
 )
+
+MODAL_FREE_TIER_MONTHLY_USD: float = 30.0
+MODAL_GPU_HOURLY_USD: dict[str, float] = {
+    "l4": 1.12,
+    "a100": 3.13,
+    "h100": 4.58,
+}
+
+
+def estimate_modal_free_tier_hours(
+    gpu_tier: str,
+    monthly_budget_usd: float = MODAL_FREE_TIER_MONTHLY_USD,
+) -> float:
+    """Estimate all-in GPU hours covered by Modal's ``$30/mo`` Starter credit."""
+    tier = gpu_tier.strip().lower()
+    if tier not in MODAL_GPU_HOURLY_USD:
+        raise ValueError(
+            f"Unknown Modal GPU tier {gpu_tier!r}. "
+            f"Choose from: {', '.join(sorted(MODAL_GPU_HOURLY_USD))}"
+        )
+    if monthly_budget_usd < 0.0:
+        raise ValueError(f"monthly_budget_usd must be non-negative, got {monthly_budget_usd!r}")
+    return monthly_budget_usd / MODAL_GPU_HOURLY_USD[tier]
+
+
+def build_pretrain_cmd(
+    *,
+    preset: str = "scale_50m",
+    data_dir: str = f"{VOL_MOUNT}/data/chesspos64",
+    output_dir: str = f"{VOL_MOUNT}/checkpoints/pretrain",
+    steps: int = 1000,
+    batch_size: int = 256,
+    lr: float = 3e-4,
+    looped: bool = False,
+    speed_probe: bool = False,
+    python_bin: str = sys.executable,
+) -> list[str]:
+    """Pure command builder for ChessFM v2 Option A pretraining and K5 speed probes."""
+    if steps <= 0:
+        raise ValueError(f"steps must be positive, got {steps!r}")
+    if batch_size <= 0:
+        raise ValueError(f"batch_size must be positive, got {batch_size!r}")
+    if lr <= 0.0:
+        raise ValueError(f"lr must be positive, got {lr!r}")
+
+    cmd = [
+        python_bin,
+        "-m",
+        "chessfm.chess_transformer.train",
+        "--preset",
+        preset,
+        "--data-dir",
+        str(data_dir),
+        "--output-dir",
+        str(output_dir),
+        "--steps",
+        str(steps),
+        "--batch-size",
+        str(batch_size),
+        "--lr",
+        str(lr),
+    ]
+    if looped:
+        cmd.append("--looped")
+    if speed_probe:
+        cmd.append("--speed-probe")
+    return cmd
 
 
 def requires_modern_stack(model_name: str) -> bool:
@@ -253,6 +323,22 @@ gguf_image = (
         "gguf",
     )
     .env({**_BASE_ENV, "LLAMA_CPP_DIR": "/opt/llama.cpp"})
+    .add_local_dir(str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE)
+)
+
+# Dedicated PyTorch pretraining image for ChessFM v2 Option A (Dense / LoopChess / K5 probes).
+pretrain_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "stockfish")
+    .env(_BASE_ENV)
+    .pip_install(
+        "torch>=2.5.0",
+        "safetensors>=0.4.0",
+        "numpy>=1.26.0",
+        "python-chess>=1.10.0",
+        "tqdm>=4.66.0",
+        "requests>=2.31.0",
+    )
     .add_local_dir(str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE)
 )
 
@@ -2209,6 +2295,96 @@ def run_interp_suite_a100(output_subdir: str = "interp", resume: bool = False) -
     return out_dir
 
 
+def _exec_pretrain(
+    preset: str = "scale_50m",
+    data_dir: str = f"{VOL_MOUNT}/data/chesspos64",
+    output_subdir: str = "pretrain_chessformer",
+    steps: int = 1000,
+    batch_size: int = 256,
+    lr: float = 3e-4,
+    looped: bool = False,
+    speed_probe: bool = False,
+) -> str:
+    """Shared Option A pretraining / K5 speed-probe runner on ``pretrain_image``."""
+    _ensure_installed()
+    out_dir = f"{VOL_MOUNT}/checkpoints/{output_subdir}"
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = build_pretrain_cmd(
+        preset=preset,
+        data_dir=data_dir,
+        output_dir=out_dir,
+        steps=steps,
+        batch_size=batch_size,
+        lr=lr,
+        looped=looped,
+        speed_probe=speed_probe,
+        python_bin="python",
+    )
+    _run(cmd)
+    volume.commit()
+    return out_dir
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="L4",
+    timeout=3600 * 6,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pretrain_l4(
+    preset: str = "scale_50m",
+    data_dir: str = f"{VOL_MOUNT}/data/chesspos64",
+    output_subdir: str = "pretrain_chessformer",
+    steps: int = 1000,
+    batch_size: int = 256,
+    lr: float = 3e-4,
+    looped: bool = False,
+    speed_probe: bool = False,
+) -> str:
+    """Run Option A pretraining micro-sweeps or K5 speed probes on Modal L4 ($30/mo Starter)."""
+    return _exec_pretrain(
+        preset=preset,
+        data_dir=data_dir,
+        output_subdir=output_subdir,
+        steps=steps,
+        batch_size=batch_size,
+        lr=lr,
+        looped=looped,
+        speed_probe=speed_probe,
+    )
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    timeout=3600 * 12,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pretrain_h100(
+    preset: str = "scale_50m",
+    data_dir: str = f"{VOL_MOUNT}/data/chesspos64",
+    output_subdir: str = "pretrain_chessformer",
+    steps: int = 1000,
+    batch_size: int = 512,
+    lr: float = 3e-4,
+    looped: bool = False,
+    speed_probe: bool = False,
+) -> str:
+    """Run Option A dense/looped pretraining or K5 speed probes on Modal H100."""
+    return _exec_pretrain(
+        preset=preset,
+        data_dir=data_dir,
+        output_subdir=output_subdir,
+        steps=steps,
+        batch_size=batch_size,
+        lr=lr,
+        looped=looped,
+        speed_probe=speed_probe,
+    )
+
+
 @app.local_entrypoint()
 def main(
     task: str = "smoke-pipeline",
@@ -2296,6 +2472,7 @@ def main(
     skip_coach: bool = False,
     sft_resume: bool = False,
     jobs_json: str = "",
+    preset: str = "scale_50m",
 ) -> None:
     gpu_tier = gpu.strip().lower()
     if gpu_tier not in {"l4", "a100", "h100"}:
@@ -2306,8 +2483,12 @@ def main(
     )
     use_modern = requires_modern_stack(resolved_model)
     if gpu_tier == "h100":
-        if task != "sft":
-            raise ValueError(f"--gpu h100 is only supported for --task sft (got --task {task!r}).")
+        h100_tasks = {"sft", "pretrain-chessformer", "pretrain-loopchess", "k5-speed-probe"}
+        if task not in h100_tasks:
+            raise ValueError(
+                f"--gpu h100 is only supported for tasks {sorted(h100_tasks)} "
+                f"(got --task {task!r})."
+            )
         if use_modern:
             raise ValueError(
                 f"--gpu h100 uses the legacy TRL image and does not support modern-stack "
@@ -2660,5 +2841,24 @@ def main(
         print(
             "Pipeline complete! Fetch reports: modal volume get chessfm-artifacts results ./results"
         )
+    elif task in {"pretrain-chessformer", "pretrain-loopchess", "k5-speed-probe"}:
+        pretrain_fn = run_pretrain_h100 if gpu_tier == "h100" else run_pretrain_l4
+        is_looped = task == "pretrain-loopchess"
+        is_probe = task == "k5-speed-probe"
+        resolved_preset = "loop_50m" if (is_looped and preset == "scale_50m") else preset
+        resolved_data = (
+            data if data != "data_generation/sft_train.jsonl" else f"{VOL_MOUNT}/data/chesspos64"
+        )
+        out_dir_path = pretrain_fn.remote(
+            preset=resolved_preset,
+            data_dir=resolved_data,
+            output_subdir=output_subdir or task.replace("-", "_"),
+            steps=steps,
+            batch_size=batch_size if batch_size > 0 else (512 if gpu_tier == "h100" else 256),
+            lr=lr if lr > 0 else 3e-4,
+            looped=is_looped,
+            speed_probe=is_probe,
+        )
+        print(f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}")
     else:
         raise ValueError(f"Unknown task: {task}. Choose from: {', '.join(VALID_TASKS)}")

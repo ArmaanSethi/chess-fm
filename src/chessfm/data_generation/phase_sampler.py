@@ -34,6 +34,91 @@ def normalize_board_fen(fen: str) -> str:
     return " ".join(parts[:4])
 
 
+def vertical_flip_fen(fen: str) -> str:
+    """Vertically flip a FEN (mirror ranks ``1..8 <-> 8..1`` and swap colors).
+
+    Mirrors board ranks, swaps piece case, swaps active color (``w <-> b``),
+    swaps castling rights (``KQ <-> kq`` in canonical ``KQkq`` order), and
+    mirrors the en-passant target rank (``3 <-> 6``). Preserves any trailing
+    halfmove/fullmove fields when present.
+    """
+    parts = fen.strip().split()
+    if len(parts) < 4:
+        raise ValueError(f"Invalid FEN (expected at least 4 fields): {fen!r}")
+
+    ranks = parts[0].split("/")
+    if len(ranks) != 8:
+        raise ValueError(f"Invalid FEN board placement (expected 8 ranks): {fen!r}")
+    flipped_placement = "/".join(rank.swapcase() for rank in reversed(ranks))
+
+    turn = parts[1]
+    if turn not in {"w", "b"}:
+        raise ValueError(f"Invalid FEN active color {turn!r}: {fen!r}")
+    flipped_turn = "b" if turn == "w" else "w"
+
+    castling = parts[2]
+    if castling == "-":
+        flipped_castling = "-"
+    else:
+        swapped = set(castling.swapcase())
+        flipped_castling = "".join(ch for ch in "KQkq" if ch in swapped) or "-"
+
+    ep = parts[3]
+    if ep == "-":
+        flipped_ep = "-"
+    else:
+        if len(ep) != 2 or ep[0] not in "abcdefgh" or ep[1] not in "12345678":
+            raise ValueError(f"Invalid FEN en-passant square {ep!r}: {fen!r}")
+        flipped_ep = f"{ep[0]}{9 - int(ep[1])}"
+
+    return " ".join([flipped_placement, flipped_turn, flipped_castling, flipped_ep, *parts[4:]])
+
+
+def horizontal_mirror_fen(fen: str) -> str:
+    """Horizontally mirror a FEN across files ``a..h <-> h..a``.
+
+    Reverses each rank string and mirrors the en-passant file (``a <-> h``,
+    ``b <-> g``, ``c <-> f``, ``d <-> e``). Note that horizontal mirroring is
+    only a chess-legal symmetry when castling rights are ``"-"``.
+    """
+    parts = fen.strip().split()
+    if len(parts) < 4:
+        raise ValueError(f"Invalid FEN (expected at least 4 fields): {fen!r}")
+
+    ranks = parts[0].split("/")
+    if len(ranks) != 8:
+        raise ValueError(f"Invalid FEN board placement (expected 8 ranks): {fen!r}")
+    mirrored_placement = "/".join(rank[::-1] for rank in ranks)
+
+    ep = parts[3]
+    if ep == "-":
+        mirrored_ep = "-"
+    else:
+        if len(ep) != 2 or ep[0] not in "abcdefgh" or ep[1] not in "12345678":
+            raise ValueError(f"Invalid FEN en-passant square {ep!r}: {fen!r}")
+        mirrored_file = chr(ord("a") + ord("h") - ord(ep[0]))
+        mirrored_ep = f"{mirrored_file}{ep[1]}"
+
+    return " ".join([mirrored_placement, parts[1], parts[2], mirrored_ep, *parts[4:]])
+
+
+def canonical_leakage_keys(fen: str) -> set[str]:
+    """Return the set of 4-field symmetry-equivalent FEN keys for leakage checks.
+
+    Always includes the normalized 4-field FEN and its vertical color-flip.
+    When castling rights are ``"-"``, also includes the horizontal file-mirror
+    and the combined vertical+horizontal mirror.
+    """
+    base = normalize_board_fen(fen)
+    vflip = vertical_flip_fen(base)
+    keys = {base, vflip}
+    castling = base.split()[2]
+    if castling == "-":
+        keys.add(horizontal_mirror_fen(base))
+        keys.add(horizontal_mirror_fen(vflip))
+    return keys
+
+
 def classify_game_phase(fen: str) -> GamePhase:
     """Deterministically classify a FEN into ``opening``, ``middlegame``, or ``endgame``.
 
@@ -162,15 +247,25 @@ def verify_zero_leakage(
     test_fens: list[str],
     *,
     strict: bool = False,
+    include_symmetries: bool = False,
 ) -> dict[str, Any]:
     """Verify and report position-level overlap across train/val/test splits.
 
     Positions are compared using their normalized 4-field board FEN so identical
-    positions with different move counters are still caught as leakage.
+    positions with different move counters are still caught as leakage. When
+    ``include_symmetries=True``, positions are mapped to their canonical symmetry
+    representative ``min(canonical_leakage_keys(fen))`` so vertically flipped or
+    (when castling rights are ``"-"``) horizontally mirrored duplicates are also
+    caught as leakage.
     """
-    train_set = {normalize_board_fen(f) for f in train_fens}
-    val_set = {normalize_board_fen(f) for f in val_fens}
-    test_set = {normalize_board_fen(f) for f in test_fens}
+    if include_symmetries:
+        train_set = {min(canonical_leakage_keys(f)) for f in train_fens}
+        val_set = {min(canonical_leakage_keys(f)) for f in val_fens}
+        test_set = {min(canonical_leakage_keys(f)) for f in test_fens}
+    else:
+        train_set = {normalize_board_fen(f) for f in train_fens}
+        val_set = {normalize_board_fen(f) for f in val_fens}
+        test_set = {normalize_board_fen(f) for f in test_fens}
 
     train_val = sorted(train_set & val_set)
     train_test = sorted(train_set & test_set)

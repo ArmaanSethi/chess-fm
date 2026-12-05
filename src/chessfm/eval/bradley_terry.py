@@ -25,6 +25,17 @@ DEFAULT_ANCHOR_RATINGS: dict[str, float] = {
     "sf_uci_1320": 1320.0,
 }
 
+HIGH_ELO_ANCHOR_RATINGS: dict[str, float] = {
+    "sf19_uci_2000": 2000.0,
+    "sf19_uci_2300": 2300.0,
+    "sf19_uci_2545": 2545.0,
+    "sf19_uci_2700": 2700.0,
+    "sf19_uci_2850": 2850.0,
+    "sf19_uci_3000": 3000.0,
+    "sf19_uci_3190": 3190.0,
+    "lc0_bt4_1node": 2950.0,
+}
+
 _LOG10_OVER_400: float = math.log(10.0) / 400.0
 _ELO_CLAMP_MARGIN: float = 800.0
 _RESULT_TEXT_TO_SCORE: dict[str, float] = {
@@ -55,6 +66,7 @@ class OpponentMatchResult:
     opponent: str
     anchor_elo: float
     outcomes: tuple[float, ...]
+    pair_outcomes: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if not self.opponent or not isinstance(self.opponent, str):
@@ -72,6 +84,18 @@ class OpponentMatchResult:
         object.__setattr__(self, "anchor_elo", float(self.anchor_elo))
         object.__setattr__(self, "outcomes", tuple(normalized))
 
+        if self.pair_outcomes is not None:
+            norm_pairs: list[float] = []
+            for idx, pair_score in enumerate(self.pair_outcomes):
+                val = float(pair_score)
+                if not math.isfinite(val) or val < 0.0 or val > 2.0:
+                    raise ValueError(
+                        f"pair_outcomes[{idx}] must be in [0.0, 2.0], "
+                        f"got {pair_score!r} for {self.opponent!r}"
+                    )
+                norm_pairs.append(val)
+            object.__setattr__(self, "pair_outcomes", tuple(norm_pairs))
+
     @classmethod
     def from_wdl(
         cls,
@@ -88,6 +112,45 @@ class OpponentMatchResult:
             )
         outcomes = (1.0,) * int(wins) + (0.5,) * int(draws) + (0.0,) * int(losses)
         return cls(opponent=opponent, anchor_elo=float(anchor_elo), outcomes=outcomes)
+
+    @classmethod
+    def from_pentanomial(
+        cls,
+        opponent: str,
+        anchor_elo: float,
+        ll: int,
+        ld: int,
+        dd_wl: int,
+        wd: int,
+        ww: int,
+    ) -> OpponentMatchResult:
+        """Construct an ``OpponentMatchResult`` from reversed-color opening pair counts.
+
+        Populates both per-game ``outcomes`` (2 games per opening pair, preserving
+        ``.games``, ``.score``, ``.score_rate``, and point-estimate MLE) and
+        ``pair_outcomes`` (2-game pair sums in ``{0.0, 0.5, 1.0, 1.5, 2.0}``)
+        so ``estimate_bradley_terry_elo`` performs paired-cluster bootstrap.
+        """
+        counts = {"ll": ll, "ld": ld, "dd_wl": dd_wl, "wd": wd, "ww": ww}
+        for name, val in counts.items():
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ValueError(
+                    f"Pentanomial count {name!r} must be a non-negative integer, got {val!r}"
+                )
+        outcomes = (
+            (0.0, 0.0) * ll
+            + (0.0, 0.5) * ld
+            + (0.5, 0.5) * dd_wl
+            + (0.5, 1.0) * wd
+            + (1.0, 1.0) * ww
+        )
+        pair_outcomes = (0.0,) * ll + (0.5,) * ld + (1.0,) * dd_wl + (1.5,) * wd + (2.0,) * ww
+        return cls(
+            opponent=opponent,
+            anchor_elo=float(anchor_elo),
+            outcomes=outcomes,
+            pair_outcomes=pair_outcomes,
+        )
 
     @property
     def games(self) -> int:
@@ -305,7 +368,12 @@ def estimate_bradley_terry_elo(
         rng = np.random.default_rng(seed)
         anchors = np.array([res.anchor_elo for res in active], dtype=np.float64)
         counts = np.array([float(res.games) for res in active], dtype=np.float64)
-        outcome_arrays = [np.asarray(res.outcomes, dtype=np.float64) for res in active]
+        outcome_arrays = [
+            np.asarray(res.pair_outcomes, dtype=np.float64)
+            if res.pair_outcomes is not None and len(res.pair_outcomes) > 0
+            else np.asarray(res.outcomes, dtype=np.float64)
+            for res in active
+        ]
         min_anchor = float(np.min(anchors))
         max_anchor = float(np.max(anchors))
         lo = min_anchor - _ELO_CLAMP_MARGIN

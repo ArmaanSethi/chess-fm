@@ -54,6 +54,20 @@ mlx = [
 unsloth = [
     "unsloth @ git+https://github.com/unslothai/unsloth.git",
 ]
+pretrain = [
+    "safetensors>=0.4.0",
+    "numpy>=1.26.0",
+]
+engine = [
+    "onnx>=1.17.0",
+    "onnxruntime>=1.20.0",
+]
+tpu = [
+    "jax[tpu]>=0.4.35",
+    "flax>=0.10.0",
+    "optax>=0.2.4",
+    "safetensors>=0.4.0",
+]
 
 [project.scripts]
 chessfm-convert = "chessfm.data_generation.convert_to_training:main"
@@ -65,6 +79,7 @@ chessfm-train-grpo = "chessfm.rl.train_grpo:main"
 chessfm-evaluate = "chessfm.rl.evaluate:main"
 chessfm-coach = "chessfm.coach.server:main"
 chessfm-eval-suite = "chessfm.eval.suite:main"
+chessfm-uci = "chessfm.engine.uci:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -100,6 +115,8 @@ omit = [
     "*/chessfm/rl/train_grpo.py",            # GPU/torch GRPO training script
     "*/chessfm/benchmarks/*",                # GPU inference baselines
     "*/chessfm/data_generation/fetch_elite_data.py",  # live Lichess network fetch
+    "*/chessfm/chess_transformer/train.py",           # GPU/torch DDP pretraining CLI loop
+    "*/chessfm/chess_transformer/jax_tpu/train_jax.py",  # JAX/Flax TPU training CLI loop
 ]
 
 [tool.coverage.report]

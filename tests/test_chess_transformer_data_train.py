@@ -1,0 +1,932 @@
+"""Comprehensive CPU tests for ChessPos64 data pipeline, PyTorch training loop, and self-play RL.
+
+Covers:
+- ``chessfm.chess_transformer.data`` (ChessPos64 dtype, encode/decode, Gate D2 atomic shards,
+  R2RangeRingBuffer zero-disk streaming, ChessPos64Dataset & unpack_records_batch)
+- ``chessfm.chess_transformer.train`` (TrainConfig, WSDSchedule, Gate K3 bit-exact checkpoints,
+  train_step, run_training on Dense & Looped models, CLI)
+- ``chessfm.chess_transformer.selfplay_rl`` (adaptive temperature, forward KL, EMA advantage,
+  soft checkpoint entropy guard, EMA weight updates, selfplay_rl_step)
+"""
+
+from __future__ import annotations
+
+import builtins
+import copy
+import json
+import math
+import random
+from pathlib import Path
+from typing import Any
+
+import chess
+import numpy as np
+import pytest
+import torch
+
+from chessfm.chess_transformer.config import get_config
+from chessfm.chess_transformer.data import (
+    CHESSPOS64_DTYPE,
+    CHESSPOS64_SIZE,
+    UNLABELED_MLH,
+    VOCAB_SIZE,
+    ChessPos64Dataset,
+    R2RangeRingBuffer,
+    _unpack_to_planes_tensor,
+    decode_chesspos64_record,
+    encode_position_to_chesspos64,
+    unpack_records_batch,
+    validate_shard,
+    write_shard_atomic,
+)
+from chessfm.chess_transformer.heads import ChessMultiTaskLoss
+from chessfm.chess_transformer.model import ChessTransformer
+from chessfm.chess_transformer.move_vocab import MOVE_TO_IDX, legal_move_mask
+from chessfm.chess_transformer.selfplay_rl import (
+    SelfPlayRLConfig,
+    _expected_value_from_outputs,
+    compute_adaptive_temperature,
+    compute_ema_advantage,
+    compute_forward_kl_loss,
+    selfplay_rl_step,
+    update_ema_weights,
+    validate_soft_checkpoint_entropy,
+)
+from chessfm.chess_transformer.train import (
+    TrainConfig,
+    WSDSchedule,
+    _maybe_apply_qk_clip,
+    _unpack_loss_output,
+    load_checkpoint,
+    run_training,
+    save_checkpoint,
+    seed_everything,
+    train_step,
+)
+from chessfm.chess_transformer.train import (
+    main as train_main,
+)
+from chessfm.chess_transformer.train import (
+    parse_args as train_parse_args,
+)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+START_FEN = chess.STARTING_FEN
+BLACK_EP_FEN = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b Kq e3 5 2"
+MIDDLEGAME_WHITE_FEN = "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 6 5"
+ENDGAME_BLACK_FEN = "8/5pk1/6p1/8/3K4/8/5P2/8 b - - 12 40"
+
+
+def _make_sample_records(count: int = 8) -> np.ndarray:
+    """Build ``count`` valid, diverse ChessPos64 records."""
+    templates = [
+        (START_FEN, "e2e4", 35, (0.50, 0.35, 0.15), 40, ("e2e4", "e7e5")),
+        (BLACK_EP_FEN, "g8f6", 20, (0.40, 0.40, 0.20), UNLABELED_MLH, ("g8f6",)),
+        (MIDDLEGAME_WHITE_FEN, "d2d3", 15, (0.45, 0.40, 0.15), 55, ("d2d3", "d7d6")),
+        (ENDGAME_BLACK_FEN, "g7f6", -10, (0.20, 0.60, 0.20), 22, ()),
+    ]
+    rows = []
+    for i in range(count):
+        fen, move, cp, wdl, mlh, pv = templates[i % len(templates)]
+        rec = encode_position_to_chesspos64(
+            fen=fen,
+            target_move_uci=move,
+            cp_eval=cp + i,
+            wdl=wdl,
+            mlh_plies=mlh,
+            pv_moves=pv,
+            depth=18 + (i % 6),
+            source_id=i % 4,
+            soft_top2=(move,),
+            soft_probs=(200, 55, 0),
+        )
+        rows.append(rec[0])
+    return np.array(rows, dtype=CHESSPOS64_DTYPE)
+
+
+# ===========================================================================
+# 1. data.py — CHESSPOS64_DTYPE & Encode/Decode
+# ===========================================================================
+
+
+class TestChessPos64LayoutAndCodec:
+    def test_dtype_itemsize_and_exact_field_offsets(self) -> None:
+        assert CHESSPOS64_DTYPE.itemsize == CHESSPOS64_SIZE == 64
+        expected_offsets = {
+            "board_nibbles": 0,
+            "meta_flags": 32,
+            "ep_square": 33,
+            "rule50": 34,
+            "mlh_plies": 35,
+            "target_move": 36,
+            "pv_moves": 38,
+            "wdl_wd": 46,
+            "cp_eval": 50,
+            "depth_and_src": 52,
+            "soft_top2_moves": 54,
+            "soft_probs_u8": 58,
+            "game_hash_3b": 61,
+        }
+        actual_offsets = {name: CHESSPOS64_DTYPE.fields[name][1] for name in expected_offsets}
+        assert actual_offsets == expected_offsets
+        assert set(CHESSPOS64_DTYPE.names or ()) == set(expected_offsets)
+
+    def test_encode_decode_white_to_move_round_trip(self) -> None:
+        rec = encode_position_to_chesspos64(
+            fen=START_FEN,
+            target_move_uci="e2e4",
+            cp_eval=35,
+            wdl=(0.55, 0.30, 0.15),
+            mlh_plies=42,
+            pv_moves=("e2e4", "e7e5", "g1f3"),
+            depth=24,
+            source_id=3,
+            soft_top2=("e2e4", "d2d4"),
+            soft_probs=(180, 75, 0),
+            repetition=1,
+            cp_from_white=True,
+        )
+        assert rec.dtype == CHESSPOS64_DTYPE
+        assert rec.shape == (1,)
+
+        decoded = decode_chesspos64_record(rec)
+        # Also verify scalar np.void input produces identical result
+        decoded_scalar = decode_chesspos64_record(rec[0])
+        assert decoded_scalar["target_move"] == decoded["target_move"]
+
+        squares = decoded["board_squares"]
+        assert squares.shape == (64,)
+        assert squares[chess.E1] == 6  # own King
+        assert squares[chess.E8] == 12  # opp King
+        assert squares[chess.E2] == 1  # own Pawn
+        assert squares[chess.E7] == 7  # opp Pawn
+        assert decoded["castling_rights"] == (True, True, True, True)
+        assert decoded["orig_side_to_move"] == 0
+        assert decoded["repetition"] == 1
+        assert decoded["has_soft_labels"] is True
+        assert decoded["ep_square"] is None
+        assert decoded["rule50"] == 0
+        assert decoded["mlh_plies"] == 42
+        assert decoded["target_move_uci"] == "e2e4"
+        assert decoded["pv_moves_uci"] == ["e2e4", "e7e5", "g1f3"]
+        assert pytest.approx(sum(decoded["wdl"]), abs=1e-5) == 1.0
+        assert pytest.approx(decoded["wdl"][0], abs=1e-3) == 0.55
+        assert pytest.approx(decoded["wdl"][1], abs=1e-3) == 0.30
+        assert decoded["cp_eval"] == 35
+        assert decoded["depth"] == 24
+        assert decoded["source_id"] == 3
+        assert len(decoded["soft_top2_moves"]) == 2
+        assert decoded["soft_probs_u8"] == (180, 75, 0)
+        assert len(decoded["game_hash_hex"]) == 6
+
+    def test_encode_decode_black_to_move_vertical_flip_and_cp_negation(self) -> None:
+        rec = encode_position_to_chesspos64(
+            fen=BLACK_EP_FEN,
+            target_move_uci="g8f6",
+            cp_eval=120,
+            wdl=(0.25, 0.50, 0.25),
+            mlh_plies=UNLABELED_MLH,
+            pv_moves=("g8f6", "b1c3"),
+            cp_from_white=True,
+        )
+        decoded = decode_chesspos64_record(rec)
+        squares = decoded["board_squares"]
+        # Black king on e8 flips vertically to e1 as own king (code 6)
+        assert squares[chess.E1] == 6
+        # White king on e1 flips vertically to e8 as opp king (code 12)
+        assert squares[chess.E8] == 12
+        # Castling in FEN is "Kq": Black has Q only -> own=(False, True), White has K only -> opp=(True, False)
+        assert decoded["castling_rights"] == (False, True, True, False)
+        assert decoded["orig_side_to_move"] == 1
+        # EP square e3 (sq 20) flips vertically to e6 (sq 20 ^ 56 = 44)
+        assert decoded["ep_square"] == chess.E6
+        assert decoded["rule50"] == 5
+        assert decoded["mlh_plies"] is None
+        # g8f6 flips vertically to g1f3; b1c3 flips to b8c6
+        assert decoded["target_move_uci"] == "g1f3"
+        assert decoded["pv_moves_uci"] == ["g1f3", "b8c6"]
+        # cp_eval negated from White POV (+120) to Black STM POV (-120)
+        assert decoded["cp_eval"] == -120
+
+    def test_encode_black_cp_from_white_false_preserves_sign(self) -> None:
+        rec = encode_position_to_chesspos64(
+            fen=BLACK_EP_FEN,
+            target_move_uci="g8f6",
+            cp_eval=120,
+            cp_from_white=False,
+            mlh_plies=-5,
+            soft_probs=(255, 0, 0),
+        )
+        decoded = decode_chesspos64_record(rec)
+        assert decoded["cp_eval"] == 120
+        assert decoded["mlh_plies"] is None
+        assert decoded["soft_probs_u8"] == (255, 0, 0)
+        assert decoded["has_soft_labels"] is False
+
+    def test_encode_invalid_inputs_raise_value_error(self) -> None:
+        with pytest.raises(ValueError, match="Illegal target_move_uci"):
+            encode_position_to_chesspos64(START_FEN, "e2e5")
+
+        with pytest.raises(ValueError, match="Unknown UCI move"):
+            encode_position_to_chesspos64(START_FEN, "e2e4", pv_moves=("a1b4",))
+
+        with pytest.raises(ValueError, match="WDL probabilities"):
+            encode_position_to_chesspos64(START_FEN, "e2e4", wdl=(0.0, 0.0, 0.0))
+
+
+# ===========================================================================
+# 2. data.py — Gate D2 Atomic Shard Write & Validation
+# ===========================================================================
+
+
+class TestGateD2ShardValidation:
+    def test_write_shard_atomic_and_validate_valid_shard(self, tmp_path: Path) -> None:
+        records = _make_sample_records(6)
+        shard_path = tmp_path / "shard_000.bin"
+        manifest = write_shard_atomic(records, shard_path)
+
+        assert shard_path.exists()
+        assert not Path(f"{shard_path}.tmp").exists()
+        manifest_path = Path(f"{shard_path}.manifest.json")
+        assert manifest_path.exists()
+
+        loaded_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert loaded_manifest == manifest
+        assert manifest["format"] == "ChessPos64"
+        assert manifest["num_records"] == 6
+        assert manifest["byte_size"] == 6 * 64
+
+        report = validate_shard(shard_path)
+        assert report["valid"] is True
+        assert report["errors"] == []
+        assert report["sha256"] == manifest["sha256"]
+        assert report["num_records"] == 6
+        assert report["zero_boards"] == 0
+        assert report["invalid_king_boards"] == 0
+        assert report["rank18_pawn_boards"] == 0
+        assert report["invalid_target_moves"] == 0
+        assert report["invalid_pv_moves"] == 0
+        assert report["invalid_wdl"] == 0
+
+    def test_write_shard_atomic_rejects_empty_or_non_1d(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="non-empty 1D"):
+            write_shard_atomic(np.zeros(0, dtype=CHESSPOS64_DTYPE), tmp_path / "empty.bin")
+
+    def test_validate_shard_file_level_errors(self, tmp_path: Path) -> None:
+        missing = validate_shard(tmp_path / "does_not_exist.bin")
+        assert missing["valid"] is False
+        assert "does not exist" in missing["errors"][0]
+
+        empty_path = tmp_path / "empty.bin"
+        empty_path.write_bytes(b"")
+        empty_rep = validate_shard(empty_path)
+        assert empty_rep["valid"] is False
+        assert "empty" in empty_rep["errors"][0]
+
+        bad_len_path = tmp_path / "bad_len.bin"
+        bad_len_path.write_bytes(b"\x00" * 65)
+        bad_len_rep = validate_shard(bad_len_path)
+        assert bad_len_rep["valid"] is False
+        assert "multiple of 64" in bad_len_rep["errors"][0]
+
+    @pytest.mark.parametrize(
+        ("corruption_kind", "expected_field"),
+        [
+            ("zero_board", "zero_boards"),
+            ("missing_king", "invalid_king_boards"),
+            ("rank1_pawn", "rank18_pawn_boards"),
+            ("rank8_pawn", "rank18_pawn_boards"),
+            ("bad_target_move", "invalid_target_moves"),
+            ("bad_pv_move", "invalid_pv_moves"),
+            ("bad_wdl_sum", "invalid_wdl"),
+        ],
+    )
+    def test_validate_and_write_atomic_reject_corruptions(
+        self,
+        tmp_path: Path,
+        corruption_kind: str,
+        expected_field: str,
+    ) -> None:
+        records = _make_sample_records(3)
+        if corruption_kind == "zero_board":
+            records["board_nibbles"][0] = 0
+        elif corruption_kind == "missing_king":
+            # Clear own king on e1 (square 4 -> byte 2 low nibble)
+            records["board_nibbles"][0, 2] &= 0xF0
+        elif corruption_kind == "rank1_pawn":
+            # Place own pawn (code 1) on a1 (square 0 -> byte 0 low nibble)
+            records["board_nibbles"][0, 0] = (records["board_nibbles"][0, 0] & 0xF0) | 1
+        elif corruption_kind == "rank8_pawn":
+            # Place opp pawn (code 7) on h8 (square 63 -> byte 31 high nibble)
+            records["board_nibbles"][0, 31] = (records["board_nibbles"][0, 31] & 0x0F) | (7 << 4)
+        elif corruption_kind == "bad_target_move":
+            records["target_move"][0] = VOCAB_SIZE
+        elif corruption_kind == "bad_pv_move":
+            records["pv_moves"][0, 0] = VOCAB_SIZE + 5
+        elif corruption_kind == "bad_wdl_sum":
+            records["wdl_wd"][0] = (40000, 30000)
+
+        raw_path = tmp_path / f"corrupt_{corruption_kind}.bin"
+        raw_path.write_bytes(records.tobytes())
+        report = validate_shard(raw_path)
+        assert report["valid"] is False
+        assert report[expected_field] >= 1
+
+        atomic_target = tmp_path / f"atomic_{corruption_kind}.bin"
+        with pytest.raises(ValueError, match="Gate D2 shard validation failed"):
+            write_shard_atomic(records, atomic_target)
+        assert not atomic_target.exists()
+        assert not Path(f"{atomic_target}.tmp").exists()
+
+
+# ===========================================================================
+# 3. data.py — R2RangeRingBuffer
+# ===========================================================================
+
+
+class TestR2RangeRingBuffer:
+    def test_init_validation_errors(self) -> None:
+        with pytest.raises(ValueError, match="non-empty and equal length"):
+            R2RangeRingBuffer([], [])
+        with pytest.raises(ValueError, match="non-empty and equal length"):
+            R2RangeRingBuffer(["u1"], [64, 128])
+        with pytest.raises(ValueError, match="buffer_records"):
+            R2RangeRingBuffer(["u1"], [64], buffer_records=0)
+        with pytest.raises(ValueError, match="block_bytes"):
+            R2RangeRingBuffer(["u1"], [64], block_bytes=65)
+        with pytest.raises(ValueError, match="Each shard size"):
+            R2RangeRingBuffer(["u1"], [65], block_bytes=64)
+
+    def test_streaming_wrap_around_block_shuffling_and_zero_disk(self) -> None:
+        shard_a = _make_sample_records(6).tobytes()
+        shard_b = _make_sample_records(6).tobytes()
+        blobs = {"r2://bucket/shard_a.bin": shard_a, "r2://bucket/shard_b.bin": shard_b}
+        fetch_calls: list[tuple[str, int, int]] = []
+
+        def mock_fetcher(url: str, start: int, end: int) -> bytes:
+            fetch_calls.append((url, start, end))
+            return blobs[url][start : end + 1]
+
+        ring = R2RangeRingBuffer(
+            shard_urls=list(blobs.keys()),
+            shard_sizes=[len(shard_a), len(shard_b)],
+            buffer_records=5,  # intentionally smaller than total 12 records to force wrap-around
+            block_bytes=2 * CHESSPOS64_SIZE,
+            range_fetcher=mock_fetcher,
+            seed=123,
+        )
+        assert ring.capacity_bytes == 5 * 64
+        assert ring.disk_bytes_written == 0
+        assert ring.records_loaded == 0
+
+        # Lazy prefill via sample_batch
+        first_batch = ring.sample_batch(batch_size=3, refresh_blocks=1)
+        assert first_batch.shape == (3,)
+        assert first_batch.dtype == CHESSPOS64_DTYPE
+        assert ring.records_loaded == 4
+        assert ring.disk_bytes_written == 0
+
+        # Force wrap-around & full block-order reshuffle (>6 blocks across 2 shards)
+        for _ in range(8):
+            ring.fill_next_block()
+        assert ring.records_loaded == 5  # bounded at buffer_records
+        assert ring.bytes_fetched == len(fetch_calls) * 2 * 64
+        assert ring.disk_bytes_written == 0
+        assert len({url for url, _, _ in fetch_calls}) == 2
+
+        # iter_batches with refresh_every
+        batches = list(ring.iter_batches(batch_size=4, num_batches=5, refresh_every=2))
+        assert len(batches) == 5
+        assert all(b.shape == (4,) and b.dtype == CHESSPOS64_DTYPE for b in batches)
+
+    def test_ring_buffer_error_paths(self) -> None:
+        shard = _make_sample_records(2).tobytes()
+
+        def short_fetcher(url: str, start: int, end: int) -> bytes:
+            return shard[:10]
+
+        ring = R2RangeRingBuffer(
+            shard_urls=["r2://bucket/s.bin"],
+            shard_sizes=[len(shard)],
+            buffer_records=4,
+            block_bytes=64,
+            range_fetcher=short_fetcher,
+        )
+        with pytest.raises(OSError, match="returned 10 bytes"):
+            ring.fill_next_block()
+        with pytest.raises(ValueError, match="batch_size"):
+            ring.sample_batch(0)
+
+
+# ===========================================================================
+# 4. data.py — ChessPos64Dataset & Integration with Model + Loss
+# ===========================================================================
+
+
+class TestDatasetAndModelIntegration:
+    def test_dataset_multi_shard_indexing_and_errors(self, tmp_path: Path) -> None:
+        p1 = tmp_path / "s1.bin"
+        p2 = tmp_path / "s2.bin"
+        write_shard_atomic(_make_sample_records(3), p1)
+        write_shard_atomic(_make_sample_records(4), p2)
+
+        with pytest.raises(ValueError, match="At least one shard"):
+            ChessPos64Dataset([])
+
+        single_ds = ChessPos64Dataset(p1)
+        assert len(single_ds) == 3
+
+        ds = ChessPos64Dataset([p1, p2])
+        assert len(ds) == 7
+        x0, t0 = ds[0]
+        x_last, t_last = ds[-1]
+        assert x0.shape == (64, 112)
+        assert x_last.shape == (64, 112)
+        assert t0["wdl_targets"].shape == (3,)
+        assert t_last["pv_moves"].shape == (4,)
+
+        with pytest.raises(IndexError):
+            _ = ds[7]
+        with pytest.raises(IndexError):
+            _ = ds[-8]
+
+    def test_unpack_fallback_matches_board_encoding(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        records = _make_sample_records(4)
+        nibbles = torch.from_numpy(records["board_nibbles"].copy())
+        meta = torch.from_numpy(records["meta_flags"].copy())
+        ep = torch.from_numpy(records["ep_square"].copy())
+        rule50 = torch.from_numpy(records["rule50"].copy())
+
+        expected = _unpack_to_planes_tensor(nibbles, meta, ep, rule50)
+
+        real_import = builtins.__import__
+
+        def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "chessfm.chess_transformer.board_encoding":
+                raise ImportError("forced fallback")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", blocked_import)
+        fallback = _unpack_to_planes_tensor(nibbles, meta, ep, rule50)
+        assert torch.allclose(fallback, expected, atol=0.0)
+
+    def test_unpack_records_batch_integrates_with_transformer_and_loss(self) -> None:
+        records = _make_sample_records(4)
+        x_planes, targets = unpack_records_batch(records)
+        assert x_planes.shape == (4, 64, 112)
+        expected_keys = {
+            "target_move",
+            "wdl_targets",
+            "win_prob_01",
+            "cp_eval",
+            "mlh_plies",
+            "mlh_mask",
+            "pv_moves",
+            "has_soft_labels",
+            "soft_top2_moves",
+            "soft_probs",
+        }
+        assert expected_keys.issubset(targets.keys())
+        assert bool(targets["mlh_mask"][1].item()) is False  # UNLABELED_MLH
+        assert bool(targets["mlh_mask"][0].item()) is True
+
+        cfg = get_config("tiny_test")
+        model = ChessTransformer(cfg)
+        loss_fn = ChessMultiTaskLoss(cfg)
+        outputs = model(x_planes)
+        loss_out = loss_fn(outputs, targets)
+        assert isinstance(loss_out, dict) and "loss" in loss_out
+        loss = loss_out["loss"]
+        assert torch.isfinite(loss)
+        loss.backward()
+
+
+# ===========================================================================
+# 5. train.py — TrainConfig, WSDSchedule, Checkpoints, train_step, run_training
+# ===========================================================================
+
+
+class TestTrainModule:
+    def test_train_config_validation(self) -> None:
+        with pytest.raises(ValueError, match="precision"):
+            TrainConfig(precision="fp16")
+        with pytest.raises(ValueError, match="batch_size"):
+            TrainConfig(batch_size=0)
+        with pytest.raises(ValueError, match="total_steps"):
+            TrainConfig(total_steps=0)
+        with pytest.raises(ValueError, match="warmup_steps"):
+            TrainConfig(warmup_steps=-1)
+        with pytest.raises(ValueError, match="min_lr_ratio"):
+            TrainConfig(min_lr_ratio=1.5)
+
+    def test_wsd_schedule_phases_and_validation(self) -> None:
+        sched = WSDSchedule(total_steps=100, warmup_steps=10, cooldown_steps=20, min_lr_ratio=0.1)
+        # Warmup: linear ramp from 1/10 to 1.0
+        assert pytest.approx(sched(-5)) == 0.1
+        assert pytest.approx(sched(0)) == 0.1
+        assert pytest.approx(sched(4)) == 0.5
+        assert pytest.approx(sched(9)) == 1.0
+        # Stable plateau: steps 10..79
+        assert sched(10) == 1.0
+        assert sched(50) == 1.0
+        assert sched(79) == 1.0
+        # Cooldown: steps 80..99 cosine from 1.0 to 0.1
+        assert pytest.approx(sched(80)) == 1.0
+        assert pytest.approx(sched(90)) == 0.55  # midpoint of cosine [1.0, 0.1]
+        assert sched(99) < 0.12
+        assert sched(100) == 0.1
+        assert pytest.approx(sched.get_lr(90, 0.02)) == 0.02 * 0.55
+
+        # No cooldown -> always 1.0 after warmup
+        flat_sched = WSDSchedule(total_steps=10, warmup_steps=0, cooldown_steps=0)
+        assert flat_sched(0) == 1.0
+        assert flat_sched(9) == 1.0
+
+        with pytest.raises(ValueError, match="total_steps"):
+            WSDSchedule(total_steps=0)
+        with pytest.raises(ValueError, match="warmup_steps"):
+            WSDSchedule(total_steps=10, warmup_steps=-1)
+        with pytest.raises(ValueError, match="min_lr_ratio"):
+            WSDSchedule(total_steps=10, min_lr_ratio=-0.1)
+
+    def test_gate_k3_checkpoint_save_load_bit_exact_round_trip(self, tmp_path: Path) -> None:
+        seed_everything(77)
+        cfg = get_config("tiny_test")
+        model = ChessTransformer(cfg)
+        opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+        train_cfg = TrainConfig(model_preset="tiny_test", precision="fp32", total_steps=5)
+
+        # Take one step so optimizer state is populated
+        x_planes, targets = unpack_records_batch(_make_sample_records(2))
+        train_step(model, (x_planes, targets), ChessMultiTaskLoss(cfg), opt, precision="fp32")
+
+        ckpt_path = tmp_path / "gate_k3.pt"
+        save_checkpoint(
+            ckpt_path,
+            model=model,
+            optimizer=opt,
+            step=1,
+            config=train_cfg,
+            data_cursor={"shard": 0, "offset": 128},
+            metrics={"loss": 3.14},
+        )
+        assert ckpt_path.exists()
+        assert not Path(f"{ckpt_path}.tmp").exists()
+
+        # Sample RNG right after save
+        ref_py = random.random()
+        ref_np = float(np.random.rand())
+        ref_th = torch.rand(4)
+        orig_state = {k: v.clone() for k, v in model.state_dict().items()}
+
+        # Mutate weights & advance RNG
+        with torch.no_grad():
+            for p in model.parameters():
+                p.add_(1.0)
+        _ = random.random(), np.random.rand(), torch.rand(4)
+
+        meta = load_checkpoint(ckpt_path, model=model, optimizer=opt, restore_rng=True)
+        assert meta["step"] == 1
+        assert meta["config"]["model_preset"] == "tiny_test"
+        assert meta["data_cursor"] == {"shard": 0, "offset": 128}
+        assert meta["metrics"] == {"loss": 3.14}
+
+        for k, v in model.state_dict().items():
+            assert torch.equal(v, orig_state[k]), f"Weight mismatch at {k}"
+        assert random.random() == ref_py
+        assert float(np.random.rand()) == ref_np
+        assert torch.equal(torch.rand(4), ref_th)
+
+        # Also exercise dict config and None config paths
+        save_checkpoint(tmp_path / "dict_cfg.pt", model, opt, step=2, config={"a": 1})
+        save_checkpoint(tmp_path / "none_cfg.pt", model, opt, step=3, config=None)
+
+    def test_train_step_helpers_and_qk_clip(self) -> None:
+        # _unpack_loss_output variants
+        t = torch.tensor(1.5)
+        l1, m1 = _unpack_loss_output(t)
+        assert l1 is t and m1 == {}
+        l2, m2 = _unpack_loss_output((t, {"a": torch.tensor(2.0), "b": 3.0}))
+        assert l2 is t and m2 == {"a": 2.0, "b": 3.0}
+        l3, m3 = _unpack_loss_output({"loss": t, "c": torch.tensor(4.0)})
+        assert l3 is t and m3 == {"c": 4.0}
+        with pytest.raises(TypeError, match="Unsupported loss_fn return type"):
+            _unpack_loss_output(123)
+
+        # _maybe_apply_qk_clip branches
+        model = ChessTransformer(get_config("tiny_test"))
+        assert _maybe_apply_qk_clip(model, {"other": 1}, qk_clip_tau=10.0) is None
+        assert _maybe_apply_qk_clip(model, {"max_attn_logit": 5.0}, qk_clip_tau=0.0) is None
+        assert _maybe_apply_qk_clip(model, {"max_attn_logits": torch.tensor([20.0])}, 10.0) == 20.0
+        assert _maybe_apply_qk_clip(model, {"max_attn_logits": [torch.tensor(15.0)]}, 10.0) == 15.0
+        assert _maybe_apply_qk_clip(model, {"max_attn_logit": 8.0}, 10.0) == 8.0
+        assert _maybe_apply_qk_clip(model, {"max_attn_logits": []}, 10.0) is None
+
+        # Scalar max_attn_logit exceeding qk_clip_tau must trigger QK-Clip without TypeError
+        first_qkv = next(
+            mod.qkv_proj
+            for mod in model.modules()
+            if hasattr(mod, "qkv_proj") and isinstance(mod.qkv_proj, torch.nn.Linear)
+        )
+        qk_rows = (2 * first_qkv.weight.shape[0]) // 3
+        before_qk = first_qkv.weight[:qk_rows].detach().clone()
+        before_v = first_qkv.weight[qk_rows:].detach().clone()
+        assert _maybe_apply_qk_clip(model, {"max_attn_logit": 40.0}, 10.0) == 40.0
+        expected_gamma = math.sqrt(10.0 / 40.0)
+        assert torch.allclose(first_qkv.weight[:qk_rows], before_qk * expected_gamma, atol=1e-6)
+        assert torch.allclose(first_qkv.weight[qk_rows:], before_v, atol=0.0)
+
+        # Multi-layer regression: layer_max_attn_logits=[5.0, 200.0] must clip ONLY layer 1
+        ml_model = ChessTransformer(get_config("tiny_test"))
+        assert len(ml_model.blocks) == 2
+        w0_before = ml_model.blocks[0].qkv_proj.weight.detach().clone()
+        w1_before = ml_model.blocks[1].qkv_proj.weight.detach().clone()
+        ml_outputs = {
+            "layer_max_attn_logits": torch.tensor([5.0, 200.0]),
+            "max_attn_logit": torch.tensor(200.0),
+        }
+        returned_max = _maybe_apply_qk_clip(ml_model, ml_outputs, qk_clip_tau=100.0)
+        assert returned_max == pytest.approx(200.0)
+        # Layer 0 (5.0 <= 100.0) must be completely untouched
+        assert torch.equal(ml_model.blocks[0].qkv_proj.weight, w0_before)
+        # Layer 1 (200.0 > 100.0) Q/K rows scaled by sqrt(100/200), V rows untouched
+        w1_qk_rows = (2 * w1_before.shape[0]) // 3
+        gamma1 = math.sqrt(100.0 / 200.0)
+        assert torch.allclose(
+            ml_model.blocks[1].qkv_proj.weight[:w1_qk_rows],
+            w1_before[:w1_qk_rows] * gamma1,
+            atol=1e-6,
+        )
+        assert torch.equal(
+            ml_model.blocks[1].qkv_proj.weight[w1_qk_rows:],
+            w1_before[w1_qk_rows:],
+        )
+
+    def test_run_training_dense_and_looped_cpu_smoke(self, tmp_path: Path) -> None:
+        shard_path = tmp_path / "train.bin"
+        write_shard_atomic(_make_sample_records(4), shard_path)
+        ds = ChessPos64Dataset(shard_path)
+
+        # Dense 2-step CPU smoke (also triggers StopIteration wrap-around with batch_size=4)
+        dense_cfg = TrainConfig(
+            model_preset="tiny_test",
+            batch_size=4,
+            total_steps=2,
+            warmup_steps=1,
+            cooldown_steps=1,
+            precision="fp32",
+            checkpoint_dir=str(tmp_path / "dense_ckpts"),
+            save_every=2,
+            device="cpu",
+            use_muon=True,
+        )
+        dense_res = run_training(dense_cfg, ds)
+        assert dense_res["final_step"] == 2
+        assert math.isfinite(dense_res["final_loss"])
+        assert len(dense_res["history"]) == 2
+        assert dense_res["checkpoint_path"] is not None
+        assert Path(dense_res["checkpoint_path"]).exists()
+
+        # Looped 2-step CPU smoke with AdamW fallback and bf16 autocast
+        loop_cfg = TrainConfig(
+            model_preset="loop_tiny_test",
+            batch_size=2,
+            total_steps=2,
+            warmup_steps=1,
+            cooldown_steps=0,
+            precision="bf16",
+            grad_clip_norm=0.0,
+            checkpoint_dir=str(tmp_path / "loop_ckpts"),
+            save_every=0,
+            looped_mode=True,
+            num_loops=2,
+            device="cpu",
+            use_muon=False,
+        )
+        loop_res = run_training(loop_cfg, ds)
+        assert loop_res["final_step"] == 2
+        assert math.isfinite(loop_res["final_loss"])
+        assert loop_res["checkpoint_path"] is None
+
+    def test_train_cli_parse_args_and_main(self, tmp_path: Path) -> None:
+        shard_path = tmp_path / "cli.bin"
+        write_shard_atomic(_make_sample_records(2), shard_path)
+        argv = [
+            "--shards",
+            str(shard_path),
+            "--preset",
+            "tiny_test",
+            "--batch-size",
+            "2",
+            "--total-steps",
+            "1",
+            "--warmup-steps",
+            "0",
+            "--cooldown-steps",
+            "0",
+            "--precision",
+            "fp32",
+            "--save-every",
+            "0",
+            "--device",
+            "cpu",
+        ]
+        parsed = train_parse_args(argv)
+        assert parsed.preset == "tiny_test"
+        assert parsed.total_steps == 1
+
+        res = train_main(argv)
+        assert res["final_step"] == 1
+        assert math.isfinite(res["final_loss"])
+
+
+# ===========================================================================
+# 6. selfplay_rl.py — Stage A3 Prior-Directed Self-Play RL
+# ===========================================================================
+
+
+class TestSelfPlayRL:
+    def test_config_validation(self) -> None:
+        with pytest.raises(ValueError, match="kl_beta"):
+            SelfPlayRLConfig(kl_beta=-0.1)
+        with pytest.raises(ValueError, match="ema_decay"):
+            SelfPlayRLConfig(ema_decay=1.0)
+        with pytest.raises(ValueError, match="min_temp"):
+            SelfPlayRLConfig(min_temp=1.0, max_temp=0.5)
+        with pytest.raises(ValueError, match="max_plies"):
+            SelfPlayRLConfig(max_plies=0)
+
+    def test_compute_adaptive_temperature(self) -> None:
+        # Peaked 1-hot -> clamped to min_temp
+        peaked = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
+        assert pytest.approx(float(compute_adaptive_temperature(peaked, 0.25, 1.5).item())) == 0.25
+
+        # Uniform over 10 actions -> H = ln(10) ≈ 2.302 -> clamped to max_temp
+        uniform = torch.full((1, 10), 0.1)
+        assert pytest.approx(float(compute_adaptive_temperature(uniform, 0.25, 1.5).item())) == 1.5
+
+        # Uniform over 2 actions -> H = ln(2) ≈ 0.6931 within [0.25, 1.5]
+        two_way = torch.tensor([[0.5, 0.5, 0.0, 0.0]])
+        expected_h = math.log(2.0)
+        assert (
+            pytest.approx(float(compute_adaptive_temperature(two_way, 0.25, 1.5).item()), rel=1e-5)
+            == expected_h
+        )
+
+        with pytest.raises(ValueError, match="min_temp"):
+            compute_adaptive_temperature(two_way, min_temp=0.0, max_temp=1.0)
+
+    def test_compute_forward_kl_loss(self) -> None:
+        ref_probs = torch.tensor([[0.5, 0.3, 0.2, 0.0]])
+        legal_mask = torch.tensor([[True, True, True, False]])
+
+        # Identical distribution -> KL == 0
+        same_logits = torch.tensor([[math.log(0.5), math.log(0.3), math.log(0.2), 100.0]])
+        kl_zero = compute_forward_kl_loss(same_logits, ref_probs, legal_mask)
+        assert pytest.approx(float(kl_zero.item()), abs=1e-5) == 0.0
+
+        # Divergent distribution -> strictly positive & finite (with and without mask)
+        diff_logits = torch.tensor([[0.0, 0.0, 0.0, 50.0]])
+        kl_masked = compute_forward_kl_loss(diff_logits, ref_probs, legal_mask)
+        assert torch.isfinite(kl_masked) and float(kl_masked.item()) > 0.0
+
+        kl_unmasked = compute_forward_kl_loss(
+            torch.zeros((1, 4)), torch.tensor([[0.5, 0.5, 0.0, 0.0]])
+        )
+        assert torch.isfinite(kl_unmasked) and float(kl_unmasked.item()) > 0.0
+
+    def test_compute_ema_advantage(self) -> None:
+        next_v = torch.tensor([0.2, 0.8, 0.5])
+        curr_v = torch.tensor([0.6, 0.3, 0.5])
+        adv = compute_ema_advantage(next_v, curr_v)
+        expected = torch.tensor([0.2, -0.1, 0.0])
+        assert torch.allclose(adv, expected, atol=1e-6)
+
+    def test_validate_soft_checkpoint_entropy(self) -> None:
+        soft_probs = torch.tensor([[0.4, 0.3, 0.2, 0.1], [0.5, 0.5, 0.0, 0.0]])
+        ok_soft, ent_soft = validate_soft_checkpoint_entropy(soft_probs, min_entropy=0.15)
+        assert ok_soft is True
+        assert ent_soft > 0.5
+
+        peaked_probs = torch.tensor([[1.0, 0.0, 0.0, 0.0], [0.9999, 0.0001, 0.0, 0.0]])
+        ok_peaked, ent_peaked = validate_soft_checkpoint_entropy(peaked_probs, min_entropy=0.15)
+        assert ok_peaked is False
+        assert ent_peaked < 0.01
+
+    def test_update_ema_weights(self) -> None:
+        online = torch.nn.Linear(4, 2)
+        ema = copy.deepcopy(online)
+        with torch.no_grad():
+            online.weight.fill_(2.0)
+            ema.weight.fill_(1.0)
+        update_ema_weights(ema, online, decay=0.9)
+        assert torch.allclose(ema.weight, torch.full_like(ema.weight, 1.1))
+
+        with pytest.raises(ValueError, match="decay"):
+            update_ema_weights(ema, online, decay=1.0)
+
+    def test_expected_value_from_outputs_variants(self) -> None:
+        wdl_v = _expected_value_from_outputs({"wdl_logits": torch.tensor([[10.0, -10.0, -10.0]])})
+        assert pytest.approx(float(wdl_v.item()), abs=1e-3) == 1.0
+
+        hl_v = _expected_value_from_outputs({"hl_gauss_logits": torch.zeros((1, 16))})
+        assert pytest.approx(float(hl_v.item()), abs=1e-5) == 0.5
+
+        with pytest.raises(KeyError, match="wdl_logits"):
+            _expected_value_from_outputs({"policy_logits": torch.zeros((1, 4))})
+
+    def test_selfplay_rl_step_and_soft_checkpoint_rejection(self) -> None:
+        seed_everything(99)
+        cfg = get_config("tiny_test")
+        online = ChessTransformer(cfg)
+        ref = copy.deepcopy(online)
+        ema = copy.deepcopy(online)
+        opt = torch.optim.AdamW(online.parameters(), lr=1e-3)
+
+        records = _make_sample_records(2)
+        x_planes, _ = unpack_records_batch(records)
+
+        # Build valid legal masks and chosen legal actions
+        board_w = chess.Board(START_FEN)
+        board_b = chess.Board(BLACK_EP_FEN)
+        mask_w = torch.from_numpy(legal_move_mask(board_w))
+        mask_b = torch.from_numpy(legal_move_mask(board_b))
+        legal_masks = torch.stack([mask_w, mask_b], dim=0)
+        actions = torch.tensor([MOVE_TO_IDX["e2e4"], MOVE_TO_IDX["g1f3"]], dtype=torch.long)
+
+        ref_before = {k: v.clone() for k, v in ref.state_dict().items()}
+        ema_before = {k: v.clone() for k, v in ema.state_dict().items()}
+
+        metrics = selfplay_rl_step(
+            online_model=online,
+            ref_model=ref,
+            ema_model=ema,
+            optimizer=opt,
+            states=x_planes,
+            next_states=x_planes,
+            actions=actions,
+            legal_masks=legal_masks,
+            config=SelfPlayRLConfig(kl_beta=0.05, ema_decay=0.9),
+        )
+        expected_metric_keys = {
+            "total_loss",
+            "pg_loss",
+            "forward_kl",
+            "value_loss",
+            "mean_advantage",
+            "ref_entropy",
+            "mean_adaptive_temp",
+            "grad_norm",
+        }
+        assert set(metrics.keys()) == expected_metric_keys
+        assert all(math.isfinite(v) for v in metrics.values())
+        # Ref model remains frozen
+        for k, v in ref.state_dict().items():
+            assert torch.equal(v, ref_before[k])
+        # EMA weights moved
+        assert any(
+            not torch.equal(ema.state_dict()[k], ema_before[k])
+            for k in ema.state_dict()
+            if ema.state_dict()[k].is_floating_point()
+        )
+
+        # Terminal step with done_mask + terminal_values + grad_clip_norm=0
+        term_metrics = selfplay_rl_step(
+            online_model=online,
+            ref_model=ref,
+            ema_model=ema,
+            optimizer=opt,
+            states=x_planes,
+            next_states=x_planes,
+            actions=actions,
+            legal_masks=legal_masks,
+            config=SelfPlayRLConfig(grad_clip_norm=0.0),
+            done_mask=torch.tensor([True, False]),
+            terminal_values=torch.tensor([1.0, 0.5]),
+        )
+        assert math.isfinite(term_metrics["total_loss"])
+
+        # Peaked 1-hot ref model should be rejected when require_soft_checkpoint=True
+        class _PeakedRefModel(torch.nn.Module):
+            def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+                bsz = x.shape[0]
+                logits = torch.full((bsz, VOCAB_SIZE), -100.0)
+                logits[0, MOVE_TO_IDX["e2e4"]] = 100.0
+                logits[1, MOVE_TO_IDX["g1f3"]] = 100.0
+                return {"policy_logits": logits, "wdl_logits": torch.zeros((bsz, 3))}
+
+        with pytest.raises(ValueError, match="soft/Boltzmann WSD checkpoint"):
+            selfplay_rl_step(
+                online_model=online,
+                ref_model=_PeakedRefModel(),
+                ema_model=ema,
+                optimizer=opt,
+                states=x_planes,
+                next_states=x_planes,
+                actions=actions,
+                legal_masks=legal_masks,
+                config=SelfPlayRLConfig(require_soft_checkpoint=True, min_checkpoint_entropy=0.15),
+            )
