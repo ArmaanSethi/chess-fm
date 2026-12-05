@@ -357,6 +357,33 @@ class TestQuantizationOrtParityAndCLI:
         assert res_loop["max_abs_diff"] < 1e-5
         assert res_loop["top1_agreement"] == 1.0
 
+        # 2b. Mocked ORT where ONNX pruned unused 'e' from ouro_halt core_step.onnx
+        class _FakePrunedELoopSession(_FakeLoopSession):
+            def get_inputs(self) -> list[types.SimpleNamespace]:
+                if self.name == "core_step.onnx":
+                    return [types.SimpleNamespace(name="h_prev")]
+                if self.name == "prelude.onnx":
+                    return [types.SimpleNamespace(name="board_planes")]
+                return [types.SimpleNamespace(name="h_final")]
+
+            def run(self, output_names: list[str], feed: dict[str, object]) -> list[object]:
+                if self.name == "core_step.onnx":
+                    if "e" in feed:
+                        raise ValueError("Invalid input name: e")
+                    h = torch.from_numpy(feed["h_prev"])  # type: ignore[arg-type]
+                    with torch.inference_mode():
+                        return [core_w(h, h).numpy()]
+                return super().run(output_names, feed)
+
+        fake_ort_pruned = types.ModuleType("onnxruntime")
+        fake_ort_pruned.InferenceSession = _FakePrunedELoopSession  # type: ignore[attr-defined]
+        with patch.dict(sys.modules, {"onnxruntime": fake_ort_pruned}):
+            res_pruned = export_mod.verify_onnx_ort_parity(
+                loop_model, loop_dir, num_loops=4, is_looped=True, quant="fp32"
+            )
+        assert res_pruned["passed"] is True
+        assert res_pruned["policy_kl"] < 1e-5
+
         # 3. Mocked ORT for dense model
         dense_model = _tiny_dense_model()
         dense_dir = tmp_path / "dense_ort"

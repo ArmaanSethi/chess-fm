@@ -540,11 +540,19 @@ def verify_onnx_ort_parity(
             sess_pre = ort.InferenceSession(str(prelude_file), providers=providers)
             sess_core = ort.InferenceSession(str(core_file), providers=providers)
             sess_coda = ort.InferenceSession(str(coda_file), providers=providers)
+            core_input_names = (
+                {inp.name for inp in sess_core.get_inputs()}
+                if hasattr(sess_core, "get_inputs")
+                else {"h_prev", "e"}
+            )
 
             e_np = sess_pre.run(["e"], {"board_planes": x_np})[0]
             h_np = e_np
             for _ in range(int(num_loops)):
-                h_np = sess_core.run(["h_next"], {"h_prev": h_np, "e": e_np})[0]
+                core_feed = {"h_prev": h_np}
+                if "e" in core_input_names:
+                    core_feed["e"] = e_np
+                h_np = sess_core.run(["h_next"], core_feed)[0]
             ort_policy_np, ort_wdl_np, ort_mlh_np = sess_coda.run(
                 ["policy_logits", "wdl_logits", "mlh"], {"h_final": h_np}
             )
