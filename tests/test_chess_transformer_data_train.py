@@ -1343,6 +1343,69 @@ class TestStageAFixesRegressions:
         )
         assert captured_train_shards == [[train_shard.resolve()]]
 
+    def test_val_dir_file_same_dir_and_colocated_auto_discovery(self, tmp_path: Path) -> None:
+        """Verify colocated val_*.bin auto-discovery, file --val-dir, and --val-dir == --data-dir."""
+        data_dir = tmp_path / "chesspos64"
+        data_dir.mkdir()
+        train_shard = data_dir / "shard_000.bin"
+        val_shard = data_dir / "val_shard.bin"
+        write_shard_atomic(_make_sample_records(6), train_shard)
+        write_shard_atomic(_make_sample_records(4), val_shard)
+
+        base_args = [
+            "--data-dir",
+            str(data_dir),
+            "--val-every",
+            "1",
+            "--val-batches",
+            "1",
+            "--preset",
+            "tiny_test",
+            "--batch-size",
+            "2",
+            "--steps",
+            "1",
+            "--precision",
+            "fp32",
+            "--save-every",
+            "0",
+            "--device",
+            "cpu",
+        ]
+
+        # Case 1: --val-dir points directly to a file (val_shard.bin)
+        rep_file = tmp_path / "rep_file.json"
+        res_file = train_main(
+            [*base_args, "--val-dir", str(val_shard), "--report-out", str(rep_file)]
+        )
+        assert res_file["final_step"] == 1
+        assert len(res_file["val_history"]) == 1
+        data_file = json.loads(rep_file.read_text(encoding="utf-8"))
+        assert data_file["val_shards_count"] == 1
+        assert math.isfinite(data_file["final_val_loss"])
+        assert 0.0 <= data_file["final_val_top1"] <= 1.0
+
+        # Case 2: --val-dir resolves to the same directory as --data-dir (must only glob val_*.bin)
+        rep_same = tmp_path / "rep_same.json"
+        res_same = train_main(
+            [*base_args, "--val-dir", str(data_dir), "--report-out", str(rep_same)]
+        )
+        assert res_same["final_step"] == 1
+        assert len(res_same["val_history"]) == 1
+        data_same = json.loads(rep_same.read_text(encoding="utf-8"))
+        assert data_same["val_shards_count"] == 1
+        assert math.isfinite(data_same["final_val_loss"])
+
+        # Case 3: both --val-shards and --val-dir omitted -> auto-discover colocated val_*.bin
+        rep_auto = tmp_path / "rep_auto.json"
+        res_auto = train_main([*base_args, "--report-out", str(rep_auto)])
+        assert res_auto["final_step"] == 1
+        assert len(res_auto["val_history"]) == 1
+        data_auto = json.loads(rep_auto.read_text(encoding="utf-8"))
+        assert data_auto["val_shards_count"] == 1
+        assert math.isfinite(data_auto["final_val_loss"])
+        assert len(data_auto["val_history"]) == 1
+
     def test_data_board_encoding_and_packer_import_without_torch(self) -> None:
         """Shard packer and ChessPos64 schema/leakage utilities must import without PyTorch."""
         import subprocess

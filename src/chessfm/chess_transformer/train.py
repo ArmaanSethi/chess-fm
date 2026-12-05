@@ -1075,6 +1075,12 @@ def run_training(
         "pv_loss": float(last_synced_metrics.get("pv_loss", 0.0)),
         "max_attn_logit": round(max_attn_logit_seen, 4),
         "qk_clip_triggers": int(qk_clip_triggers),
+        "val_shards_count": len(config.val_shards),
+        "val_history": val_history,
+        "final_val_loss": float(val_history[-1]["val_loss"]) if val_history else None,
+        "final_val_policy_loss": float(val_history[-1]["val_policy_loss"]) if val_history else None,
+        "final_val_top1": float(val_history[-1]["val_top1"]) if val_history else None,
+        "final_val_wdl_loss": float(val_history[-1]["val_wdl_loss"]) if val_history else None,
     }
 
     report_path_str: str | None = None
@@ -1250,8 +1256,21 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
     val_shard_paths: list[str] = list(args.val_shards) if args.val_shards else []
     if not val_shard_paths and args.val_dir:
         vdir = Path(args.val_dir)
-        if vdir.is_dir():
-            val_shard_paths = [str(p) for p in sorted(vdir.glob("*.bin"))]
+        if vdir.is_file():
+            val_shard_paths = [str(vdir)]
+        elif vdir.is_dir():
+            if args.data_dir and vdir.resolve() == Path(args.data_dir).resolve():
+                val_shard_paths = [str(p) for p in sorted(vdir.glob("val_*.bin"))]
+            else:
+                val_shard_paths = [str(p) for p in sorted(vdir.glob("*.bin"))]
+    elif not val_shard_paths and not args.val_dir and args.data_dir:
+        data_dir_path = Path(args.data_dir)
+        if data_dir_path.is_dir():
+            all_bins = sorted(data_dir_path.glob("*.bin"))
+            named_val = [p for p in all_bins if p.name.startswith("val_")]
+            non_val = [p for p in all_bins if not p.name.startswith("val_")]
+            if named_val and non_val:
+                val_shard_paths = [str(p) for p in named_val]
 
     cfg = TrainConfig(
         model_preset=args.preset,
