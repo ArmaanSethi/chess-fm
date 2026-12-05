@@ -365,36 +365,55 @@ class ChessMultiTaskLoss(nn.Module):
         else:
             wdl_loss = zero
 
-        # 4. Moves-Left Head (MLH) Smooth-L1 loss (masked when mlh_plies == 255 or < 0)
+        # 4. Moves-Left Head (MLH) Smooth-L1 loss (masked when mlh_plies == 255 or < 0; sync-free)
         if "mlh_plies" in targets:
             raw_mlh = targets["mlh_plies"].long()
             valid = (raw_mlh >= 0) & (raw_mlh < 255)
-            if bool(valid.any()):
-                pred_mlh = outputs["mlh"].float().squeeze(-1)[valid]
-                clamped = raw_mlh[valid].float().clamp(0.0, float(self.config.mlh_max_plies))
-                target_mlh = torch.log1p(clamped)
-                mlh_loss = F.smooth_l1_loss(pred_mlh, target_mlh)
-            else:
-                mlh_loss = zero
+            valid_f = valid.to(torch.float32)
+            pred_mlh = outputs["mlh"].float().squeeze(-1)
+            clamped = raw_mlh.clamp(0, int(self.config.mlh_max_plies)).float()
+            target_mlh = torch.log1p(clamped)
+            per_elem = F.smooth_l1_loss(pred_mlh, target_mlh, reduction="none")
+            mlh_loss = (per_elem * valid_f).sum() / valid_f.sum().clamp_min(1.0)
         else:
             mlh_loss = zero
 
-        # 5. Multi-Ply PV auxiliary loss (masked when pv_moves == 65535 or < 0)
+        # 5. Multi-Ply PV auxiliary loss (masked when pv_moves == 65535 or < 0; sync-free)
         if "pv_moves" in targets:
             pv_moves = targets["pv_moves"].long()
             pv_logits = outputs["pv_logits"].float()  # (B, K, 2, 64)
             horizon = min(self.config.pv_horizon, pv_moves.shape[1])
+            move_from_sq = (
+                self.move_from_sq
+                if self.move_from_sq.device == device
+                else self.move_from_sq.to(device)
+            )
+            move_to_sq = (
+                self.move_to_sq if self.move_to_sq.device == device else self.move_to_sq.to(device)
+            )
             pv_loss = zero
             for k in range(horizon):
                 moves_k = pv_moves[:, k]
                 valid_k = (moves_k >= 0) & (moves_k < VOCAB_SIZE)
-                if bool(valid_k.any()):
-                    idx_k = moves_k[valid_k]
-                    from_t = self.move_from_sq[idx_k]
-                    to_t = self.move_to_sq[idx_k]
-                    loss_from = F.cross_entropy(pv_logits[valid_k, k, 0], from_t)
-                    loss_to = F.cross_entropy(pv_logits[valid_k, k, 1], to_t)
-                    pv_loss = pv_loss + (self.pv_gamma**k) * 0.5 * (loss_from + loss_to)
+                safe_idx = torch.where(valid_k, moves_k, torch.zeros_like(moves_k))
+                from_t = torch.where(
+                    valid_k, move_from_sq[safe_idx], torch.full_like(safe_idx, -100)
+                )
+                to_t = torch.where(valid_k, move_to_sq[safe_idx], torch.full_like(safe_idx, -100))
+                denom_k = valid_k.to(torch.float32).sum().clamp_min(1.0)
+                loss_from = (
+                    F.cross_entropy(
+                        pv_logits[:, k, 0], from_t, ignore_index=-100, reduction="none"
+                    ).sum()
+                    / denom_k
+                )
+                loss_to = (
+                    F.cross_entropy(
+                        pv_logits[:, k, 1], to_t, ignore_index=-100, reduction="none"
+                    ).sum()
+                    / denom_k
+                )
+                pv_loss = pv_loss + (self.pv_gamma**k) * 0.5 * (loss_from + loss_to)
         else:
             pv_loss = zero
 

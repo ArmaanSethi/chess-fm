@@ -12,6 +12,9 @@ Covers ``chessfm.chess_transformer.jax_tpu`` and ``chessfm.chess_transformer.jax
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -39,9 +42,17 @@ from chessfm.chess_transformer.jax_tpu.train_jax import (
     build_flax_chess_transformer,
     build_jax_optimizer,
     classify_param_for_optimizer,
+    classify_param_group,
+    cp_to_win_prob_01_np,
+    hl_gauss_targets_np,
+    load_safetensors_as_flax_tree,
+    load_safetensors_metadata,
     make_sharded_train_step,
+    pack_records_for_device,
     parse_args,
     run_jax_training,
+    unflatten_flax_params,
+    unpack_chesspos64_numpy,
 )
 from chessfm.chess_transformer.looped_model import LoopChessTransformer
 from chessfm.chess_transformer.model import ChessTransformer
@@ -58,6 +69,31 @@ class TestLazyImportSafety:
         assert isinstance(HAS_OPTAX, bool)
         assert jax_tpu_pkg.HAS_JAX is HAS_JAX
         assert jax_tpu_pkg.export_flax_to_safetensors is export_flax_to_safetensors
+
+    def test_zero_torch_import_in_fresh_subprocess(self) -> None:
+        """Importing train_jax must NEVER transitively import torch (Fix B2)."""
+        code = (
+            "import sys; "
+            "import chessfm.chess_transformer.jax_tpu.train_jax as tj; "
+            "assert 'torch' not in sys.modules, 'torch leaked into JAX import path!'; "
+            "assert tj.CHESSPOS64_DTYPE.itemsize == 64"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+    def test_chess_transformer_pep562_lazy_exports(self) -> None:
+        import chessfm.chess_transformer as ct
+
+        assert ct.ChessTransformer is ChessTransformer
+        assert ct.get_config is get_config
+        assert "ChessTransformer" in dir(ct)
+        with pytest.raises(AttributeError, match="no attribute"):
+            _ = ct.nonexistent_symbol_xyz
 
     def test_require_jax_stack_raises_clear_import_error_when_missing(
         self, monkeypatch: pytest.MonkeyPatch
@@ -556,3 +592,562 @@ class TestFlaxPyTorchWeightParity:
 
         with pytest.raises(FileNotFoundError):
             LocalShardBatchIterator(tmp_path / "missing_dir")
+
+
+# ===========================================================================
+# 5. Stage C Production Hardening Regressions (Fixes B1–B16)
+# ===========================================================================
+
+
+class TestStageCHardeningRegressions:
+    def test_unflatten_flax_params_and_load_safetensors_as_flax_tree(self, tmp_path: Path) -> None:
+        torch.manual_seed(17)
+        cfg = get_config("loop_tiny_test")
+        model = LoopChessTransformer(cfg).eval()
+        pt_orig = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}
+        flat_flax = pytorch_to_flax_state_dict(pt_orig)
+
+        nested = unflatten_flax_params(flat_flax, wrap_params=True)
+        assert set(nested.keys()) == {"params"}
+        assert "embedder" in nested["params"]
+        assert "prelude_blocks_0" in nested["params"]
+        assert "core_blocks_0" in nested["params"]
+        assert "coda_blocks_0" in nested["params"]
+        assert "halting_gate" in nested["params"]
+
+        # Already-prefixed keys must not double-wrap "params"
+        prefixed = {f"params.{k}": v for k, v in flat_flax.items()}
+        nested_prefixed = unflatten_flax_params(prefixed, wrap_params=True)
+        assert set(nested_prefixed.keys()) == {"params"}
+        assert "params" not in nested_prefixed["params"]
+
+        out_path = tmp_path / "resume_ckpt.safetensors"
+        export_flax_to_safetensors(
+            nested,
+            out_path,
+            metadata={"preset": "loop_tiny_test", "step": "12345"},
+        )
+        meta = load_safetensors_metadata(out_path)
+        assert meta["step"] == "12345"
+        assert meta["preset"] == "loop_tiny_test"
+
+        restored = load_safetensors_as_flax_tree(out_path, template_params=nested, as_jax=False)
+        pt_back = flax_to_pytorch_state_dict(restored)
+        assert set(pt_back.keys()) == set(pt_orig.keys())
+        for k, arr in pt_orig.items():
+            assert float(np.max(np.abs(pt_back[k] - arr))) == 0.0
+
+        # Shape mismatch against template fails fast
+        bad_template = unflatten_flax_params(flat_flax, wrap_params=True)
+        bad_template["params"]["final_norm"]["scale"] = np.zeros((1,), dtype=np.float32)
+        with pytest.raises(ValueError, match="Shape mismatch"):
+            load_safetensors_as_flax_tree(out_path, template_params=bad_template, as_jax=False)
+
+    @pytest.mark.parametrize(
+        ("key", "shape", "expected_group", "expected_binary"),
+        [
+            ("halting_gate.proj.kernel", (512, 1), "adamw_nodecay", "adamw"),
+            ("halting_gate.norm.scale", (512,), "adamw_nodecay", "adamw"),
+            ("mor_router.kernel", (512, 1), "adamw_nodecay", "adamw"),
+            ("loop_embed.embedding", (64, 512), "adamw_nodecay", "adamw"),
+            ("loop_res_scales", (64, 512), "adamw_nodecay", "adamw"),
+            ("embedder.proj.kernel", (112, 512), "adamw_nodecay", "adamw"),
+            ("embedder.pos_emb.embedding", (64, 512), "adamw_nodecay", "adamw"),
+            ("shared_smolgen_proj.kernel", (128, 4096), "adamw_nodecay", "adamw"),
+            ("blocks_0.smolgen.fc1.kernel", (1024, 128), "adamw_nodecay", "adamw"),
+            ("blocks_0.gab.rel_table", (8, 15, 15), "adamw_nodecay", "adamw"),
+            ("heads.policy_head.weight", (64, 512, 68), "adamw_decay", "adamw"),
+            ("heads.value_head.hl_gauss_proj.kernel", (256, 128), "adamw_decay", "adamw"),
+            ("heads.value_head.hl_gauss_proj.bias", (128,), "adamw_nodecay", "adamw"),
+            ("blocks_0.qkv_proj.kernel", (512, 1536), "muon", "muon"),
+            ("core_blocks_0.ffn.w_down.kernel", (1536, 512), "muon", "muon"),
+            ("input_injector.proj.kernel", (1024, 512), "muon", "muon"),
+        ],
+    )
+    def test_gate_k4_three_group_classification(
+        self,
+        key: str,
+        shape: tuple[int, ...],
+        expected_group: str,
+        expected_binary: str,
+    ) -> None:
+        assert classify_param_group(key, shape) == expected_group
+        assert classify_param_for_optimizer(key, shape) == expected_binary
+
+    @pytest.mark.parametrize("regime", ["none", "ouro_halt", "huginn_dory", "mor_expert_choice"])
+    def test_gate_k4_classification_matches_pytorch_hybrid_optimizer(self, regime: str) -> None:
+        from chessfm.chess_transformer.muon import build_hybrid_optimizer
+
+        if regime == "none":
+            model: torch.nn.Module = ChessTransformer(get_config("tiny_test"))
+        else:
+            model = LoopChessTransformer(replace(get_config("loop_tiny_test"), loop_regime=regime))
+
+        opt = build_hybrid_optimizer(model)
+        pt_groups: dict[int, str] = {}
+        if opt.muon is not None:
+            for g in opt.muon.param_groups:
+                for p in g["params"]:
+                    pt_groups[id(p)] = "muon"
+        if opt.adamw is not None:
+            for g in opt.adamw.param_groups:
+                label = "adamw_decay" if float(g["weight_decay"]) > 0.0 else "adamw_nodecay"
+                for p in g["params"]:
+                    pt_groups[id(p)] = label
+
+        for pt_name, param in model.named_parameters():
+            flax_dict = pytorch_to_flax_state_dict({pt_name: param.detach().cpu().numpy()})
+            flax_key, flax_arr = next(iter(flax_dict.items()))
+            jax_group = classify_param_group(f"params.{flax_key}", tuple(flax_arr.shape))
+            assert jax_group == pt_groups[id(param)], (
+                f"Gate K4 mismatch on {pt_name} (flax={flax_key}, shape={flax_arr.shape}): "
+                f"jax={jax_group} vs pt={pt_groups[id(param)]}"
+            )
+
+    def test_loop_embed_and_all_arch_variants_bijective_round_trip(self) -> None:
+        torch.manual_seed(55)
+        variants: list[tuple[type[torch.nn.Module], Any]] = [
+            (
+                LoopChessTransformer,
+                replace(get_config("loop_tiny_test"), loop_regime="uploop_loopres"),
+            ),
+            (
+                LoopChessTransformer,
+                replace(
+                    get_config("loop_tiny_test"),
+                    loop_regime="huginn_dory",
+                    injection_type="ortho_inj",
+                ),
+            ),
+            (
+                LoopChessTransformer,
+                replace(
+                    get_config("loop_tiny_test"),
+                    loop_regime="huginn_dory",
+                    injection_type="dory_ngpt",
+                ),
+            ),
+            (
+                ChessTransformer,
+                replace(
+                    get_config("tiny_test"),
+                    bias_type="smolgen_gab",
+                    policy_head_type="lc0_attn",
+                ),
+            ),
+            (ChessTransformer, replace(get_config("tiny_test"), bias_type="bias64")),
+        ]
+        for model_cls, cfg in variants:
+            model = model_cls(cfg).eval()
+            pt_orig = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}
+            flax_state = pytorch_to_flax_state_dict(pt_orig)
+            if cfg.loop_regime == "uploop_loopres":
+                assert "loop_embed.embedding" in flax_state
+                assert "loop_embed.kernel" not in flax_state
+                assert flax_state["loop_embed.embedding"].shape == (cfg.max_loops, cfg.d_model)
+            pt_back = flax_to_pytorch_state_dict(flax_state)
+            assert set(pt_back.keys()) == set(pt_orig.keys())
+            for k, orig_arr in pt_orig.items():
+                assert np.array_equal(pt_back[k], orig_arr), f"Mismatch on {k}"
+
+    def test_pure_numpy_unpack_and_hl_gauss_bit_exact_with_pytorch(self) -> None:
+        from chessfm.chess_transformer.board_encoding import unpack_chesspos64_to_planes
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64
+        from chessfm.chess_transformer.heads import cp_to_win_prob_01, hl_gauss_targets
+
+        recs = np.concatenate(
+            [
+                encode_position_to_chesspos64(
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    "e2e4",
+                    cp_eval=35,
+                    repetition=0,
+                ),
+                encode_position_to_chesspos64(
+                    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+                    "e7e5",
+                    cp_eval=-120,
+                    repetition=1,
+                ),
+                encode_position_to_chesspos64(
+                    "r3k2r/pppq1ppp/2npbn2/4p3/4P3/2NPBN2/PPPQ1PPP/R3K2R w Kq - 120 25",
+                    "e1g1",
+                    cp_eval=32000,
+                    repetition=2,
+                ),
+                encode_position_to_chesspos64(
+                    "8/8/8/8/8/6k1/4q3/6K1 w - - 50 80",
+                    "g1h1",
+                    cp_eval=-32000,
+                    repetition=0,
+                ),
+            ]
+        )
+        packed = pack_records_for_device(recs)
+        np_planes = unpack_chesspos64_numpy(
+            packed["board_nibbles"],
+            packed["meta_flags"],
+            packed["ep_square"],
+            packed["rule50"],
+        )
+        pt_planes = unpack_chesspos64_to_planes(
+            torch.from_numpy(packed["board_nibbles"]),
+            torch.from_numpy(packed["meta_flags"]),
+            torch.from_numpy(packed["ep_square"]),
+            torch.from_numpy(packed["rule50"]),
+        ).numpy()
+        assert np_planes.shape == (4, 64, 112)
+        assert float(np.max(np.abs(np_planes - pt_planes))) == 0.0
+
+        wp_np = cp_to_win_prob_01_np(packed["cp_eval"])
+        wp_pt = cp_to_win_prob_01(torch.from_numpy(packed["cp_eval"].astype(np.float32))).numpy()
+        assert float(np.max(np.abs(wp_np - wp_pt))) < 1e-6
+
+        hl_np = hl_gauss_targets_np(wp_np, num_bins=128, sigma=0.75 / 128)
+        hl_pt = hl_gauss_targets(torch.from_numpy(wp_pt), num_bins=128, sigma=0.75 / 128).numpy()
+        assert float(np.max(np.abs(hl_np - hl_pt))) < 1e-6
+
+    def test_local_shard_batch_iterator_train_val_split_and_non_overlap(
+        self, tmp_path: Path
+    ) -> None:
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
+        from chessfm.chess_transformer.jax_tpu.train_jax import LocalShardBatchIterator
+
+        fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        for idx, cp_val in enumerate((10, 20, 999)):
+            recs = np.concatenate(
+                [encode_position_to_chesspos64(fen, "e2e4", cp_eval=cp_val) for _ in range(8)]
+            )
+            write_shard_atomic(recs, tmp_path / f"shard_{idx:03d}.bin")
+
+        it = LocalShardBatchIterator(tmp_path, seed=7, val_shards=1, block_records=4)
+        assert len(it.train_shard_paths) == 2
+        assert len(it.val_shard_paths) == 1
+        assert it.val_shard_paths[0].name == "shard_002.bin"
+        assert set(it.train_shard_paths).isdisjoint(set(it.val_shard_paths))
+        assert it.total_records == 16
+        assert it.val_total_records == 8
+
+        train_cps = set()
+        for batch in it.iter_batches(batch_size=4, num_steps=10, refresh_every=2):
+            train_cps.update(int(c) for c in batch["cp_eval"].tolist())
+        assert train_cps <= {10, 20}
+        assert 999 not in train_cps
+
+        val_batches = list(it.iter_val_batches(batch_size=4, max_batches=10))
+        assert len(val_batches) == 2
+        val_cps = {int(c) for b in val_batches for c in b["cp_eval"].tolist()}
+        assert val_cps == {999}
+
+        # Explicit val_dir overrides trailing-shard split
+        val_dir = tmp_path / "dedicated_val"
+        val_dir.mkdir()
+        val_recs = np.concatenate(
+            [encode_position_to_chesspos64(fen, "e2e4", cp_eval=-777) for _ in range(6)]
+        )
+        write_shard_atomic(val_recs, val_dir / "val_shard.bin")
+        it2 = LocalShardBatchIterator(tmp_path, seed=7, val_shards=1, val_dir=val_dir)
+        assert len(it2.train_shard_paths) == 3
+        assert len(it2.val_shard_paths) == 1
+        assert it2.val_total_records == 6
+
+    def test_kaggle_runner_extended_cli_and_single_process_export(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import importlib.util
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "kaggle_tpu_train.py"
+        spec = importlib.util.spec_from_file_location("kaggle_tpu_train_ext", script_path)
+        assert spec is not None and spec.loader is not None
+        k_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(k_mod)
+
+        assert k_mod.SESSION_BUDGET_HOURS == pytest.approx(8.2)
+
+        argv = [
+            "--preset",
+            "loop_50m",
+            "--data-dir",
+            "/kaggle/input/chessfm-chesspos64-156m",
+            "--val-dir",
+            "/kaggle/input/val/val_shard.bin",
+            "--val-shards",
+            "1",
+            "--steps",
+            "488000",
+            "--batch-size",
+            "2048",
+            "--warmup-steps",
+            "1000",
+            "--cooldown-steps",
+            "48000",
+            "--lr-muon",
+            "0.02",
+            "--lr-adamw",
+            "0.0003",
+            "--log-every",
+            "100",
+            "--eval-every",
+            "2000",
+            "--loop-regime",
+            "ouro_halt",
+            "--session-budget-hours",
+            "8.2",
+            "--export-safetensors",
+            "--export-ref-logits",
+            "/kaggle/working/checkpoints/ref_logits.json",
+            "--dry-run",
+        ]
+        k_mod.main(argv)
+        out = capsys.readouterr().out
+        cmd_lines = [line for line in out.splitlines() if line.startswith(">>> ")]
+        # Single-process export: exactly ONE train_jax invocation!
+        assert len(cmd_lines) == 1
+        cmd_tokens = cmd_lines[0][4:].split()
+        parsed_jax = parse_args(cmd_tokens[3:])
+        assert parsed_jax.preset == "loop_50m"
+        assert parsed_jax.looped_mode is True
+        assert parsed_jax.loop_regime == "ouro_halt"
+        assert parsed_jax.warmup_steps == 1000
+        assert parsed_jax.cooldown_steps == 48000
+        assert parsed_jax.lr_muon == pytest.approx(0.02)
+        assert parsed_jax.lr_adamw == pytest.approx(0.0003)
+        assert parsed_jax.log_every == 100
+        assert parsed_jax.eval_every == 2000
+        assert parsed_jax.val_shards == 1
+        assert parsed_jax.val_dir == "/kaggle/input/val/val_shard.bin"
+        assert parsed_jax.session_budget_hours == pytest.approx(8.2)
+        assert parsed_jax.export_safetensors == "/kaggle/working/checkpoints/loop_50m.safetensors"
+        assert parsed_jax.export_ref_logits == "/kaggle/working/checkpoints/ref_logits.json"
+
+    def test_notebook_and_kernel_metadata_production_guards(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        nb = json.loads(
+            (repo_root / "notebooks" / "kaggle_tpu_v5e8_chessfm_v2.ipynb").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert nb["nbformat"] == 4
+        code_cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+        assert len(code_cells) == 5
+
+        cell1, cell2, cell3, cell4, cell5 = code_cells
+        assert "SESSION_BUDGET_HOURS = 8.2" in cell1
+        assert "SMOKE_TEST = False" in cell1
+        assert "25_000" in cell1 and "48_000" in cell1
+
+        # Fix B1 & B3: pin jax constraints BEFORE pip install, and NEVER import jax in Jupyter kernel
+        assert "/tmp/jax-constraints.txt" in cell2
+        assert "git" in cell2 and "rev-parse" in cell2
+        assert "subprocess.run([sys.executable" in cell2
+        assert "jax.devices('tpu')" in cell2
+        assert "\nimport jax\n" not in cell2
+
+        # Fix B6 & B12: auto-discovery of shards and prior session checkpoints
+        assert "latest.safetensors" in cell3
+        assert "latest_opt_state.msgpack" in cell3
+
+        # Cell 4: passes extended flags and supports SMOKE_TEST resume check
+        assert "--cooldown-steps" in cell4
+        assert "--export-ref-logits" in cell4
+        assert "if SMOKE_TEST:" in cell4
+
+        # Cell 5: verifies required artifacts and < 2.0 GB working disk budget
+        assert "latest_opt_state.msgpack" in cell5
+        assert "train_state.json" in cell5
+        assert "total_gb < 2.0" in cell5
+
+        meta_example = json.loads(
+            (repo_root / "notebooks" / "kernel-metadata.example.json").read_text(encoding="utf-8")
+        )
+        assert meta_example["machine_shape"] == "TpuV5E8"
+        assert meta_example["enable_tpu"] is True
+        assert meta_example["enable_gpu"] is False
+        assert meta_example["is_private"] is True
+        assert meta_example["enable_internet"] is True
+
+    def test_gate_k4_zero_mismatches_across_all_7_configs_including_uploop_loopres(self) -> None:
+        """Gate K4 3-group classification must have 0 mismatches across all 7 configs."""
+        from chessfm.chess_transformer.muon import build_hybrid_optimizer
+
+        variants: list[tuple[str, dict[str, Any], bool]] = [
+            ("tiny_test", {}, False),
+            ("loop_tiny_test", {"loop_regime": "ouro_halt"}, True),
+            (
+                "loop_tiny_test",
+                {"loop_regime": "huginn_dory", "injection_type": "concat"},
+                True,
+            ),
+            (
+                "loop_tiny_test",
+                {"loop_regime": "huginn_dory", "injection_type": "ortho_inj"},
+                True,
+            ),
+            (
+                "loop_tiny_test",
+                {"loop_regime": "huginn_dory", "injection_type": "dory_ngpt"},
+                True,
+            ),
+            ("loop_tiny_test", {"loop_regime": "mor_expert_choice"}, True),
+            ("loop_tiny_test", {"loop_regime": "uploop_loopres"}, True),
+        ]
+
+        for preset, overrides, is_looped in variants:
+            cfg = get_config(preset, **overrides)
+            model = LoopChessTransformer(cfg) if is_looped else ChessTransformer(cfg)
+            opt = build_hybrid_optimizer(model)
+
+            pt_group_by_id: dict[int, str] = {}
+            if opt.muon is not None:
+                for grp in opt.muon.param_groups:
+                    for p in grp["params"]:
+                        pt_group_by_id[id(p)] = "muon"
+            if opt.adamw is not None:
+                for grp in opt.adamw.param_groups:
+                    glabel = "adamw_decay" if grp.get("weight_decay", 0.0) > 0 else "adamw_nodecay"
+                    for p in grp["params"]:
+                        pt_group_by_id[id(p)] = glabel
+
+            pt_state = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}
+            flax_state = pytorch_to_flax_state_dict(pt_state)
+            flax_by_pt_name = {
+                pt_k: (fk, arr.shape)
+                for fk, arr in flax_state.items()
+                for pt_k in flax_to_pytorch_state_dict({fk: arr})
+            }
+
+            mismatches: list[str] = []
+            for pt_name, param in model.named_parameters():
+                if not param.requires_grad:
+                    continue
+                pt_grp = pt_group_by_id[id(param)]
+                flax_key, flax_shape = flax_by_pt_name[pt_name]
+                jax_grp = classify_param_group(f"params.{flax_key}", flax_shape)
+                if pt_grp != jax_grp:
+                    mismatches.append(f"{pt_name} ({flax_key}): PT={pt_grp} != JAX={jax_grp}")
+
+            assert not mismatches, f"Gate K4 mismatches on {preset}/{overrides}: {mismatches}"
+
+            if overrides.get("loop_regime") == "uploop_loopres":
+                named = dict(model.named_parameters())
+                assert pt_group_by_id[id(named["loop_embed.weight"])] == "adamw_nodecay"
+                assert pt_group_by_id[id(named["loop_res_scales"])] == "adamw_nodecay"
+
+    def test_moonlight_muon_masked_node_and_tpu_static_invariants(self) -> None:
+        """Verify _scale_by_moonlight_muon survives 0-field MaskedNode + TPU static invariants."""
+        import inspect
+        from typing import NamedTuple
+
+        class _FakeMaskedNode(NamedTuple):
+            pass
+
+        class _FakeArray:
+            def __init__(self, arr: np.ndarray) -> None:
+                self._arr = np.asarray(arr, dtype=np.float32)
+                self.shape = self._arr.shape
+                self.ndim = self._arr.ndim
+
+            @property
+            def T(self) -> _FakeArray:
+                return _FakeArray(self._arr.T)
+
+            def astype(self, _dtype: Any) -> _FakeArray:
+                return _FakeArray(self._arr)
+
+            def __add__(self, other: Any) -> _FakeArray:
+                o = other._arr if isinstance(other, _FakeArray) else other
+                return _FakeArray(self._arr + o)
+
+            def __radd__(self, other: Any) -> _FakeArray:
+                return self.__add__(other)
+
+            def __mul__(self, other: Any) -> _FakeArray:
+                o = other._arr if isinstance(other, _FakeArray) else other
+                return _FakeArray(self._arr * o)
+
+            def __rmul__(self, other: Any) -> _FakeArray:
+                return self.__mul__(other)
+
+            def __truediv__(self, other: Any) -> _FakeArray:
+                o = other._arr if isinstance(other, _FakeArray) else other
+                return _FakeArray(self._arr / o)
+
+            def __matmul__(self, other: _FakeArray) -> _FakeArray:
+                return _FakeArray(self._arr @ other._arr)
+
+        def _tree_map(fn: Any, *trees: Any) -> Any:
+            first = trees[0]
+            if isinstance(first, _FakeMaskedNode):
+                return first
+            if isinstance(first, dict):
+                return {k: _tree_map(fn, *(t[k] for t in trees)) for k in first}
+            return fn(*trees)
+
+        class _FakeTreeUtil:
+            tree_map = staticmethod(_tree_map)
+
+        class _FakeJax:
+            tree_util = _FakeTreeUtil()
+
+        class _FakeLinalg:
+            @staticmethod
+            def norm(x: _FakeArray) -> _FakeArray:
+                return _FakeArray(np.asarray(np.linalg.norm(x._arr), dtype=np.float32))
+
+        class _FakeJnp:
+            bfloat16 = np.float32
+            float32 = np.float32
+            linalg = _FakeLinalg()
+
+            @staticmethod
+            def zeros_like(x: _FakeArray, dtype: Any = None) -> _FakeArray:
+                del dtype
+                return _FakeArray(np.zeros_like(x._arr, dtype=np.float32))
+
+            @staticmethod
+            def asarray(val: Any, dtype: Any = None) -> _FakeArray:
+                del dtype
+                return _FakeArray(np.asarray(val, dtype=np.float32))
+
+        class _FakeOptax:
+            @staticmethod
+            def GradientTransformation(init_fn: Any, update_fn: Any) -> tuple[Any, Any]:
+                return init_fn, update_fn
+
+        init_fn, update_fn = train_jax._scale_by_moonlight_muon(
+            _FakeJax(), _FakeJnp(), _FakeOptax(), momentum=0.95, nesterov=True, ns_steps=5
+        )
+        rng = np.random.default_rng(123)
+        masked_tree = {
+            "qkv_kernel": _FakeArray(rng.standard_normal((8, 12)).astype(np.float32)),
+            "embedder_masked": _FakeMaskedNode(),
+            "norm_masked": {"scale": _FakeMaskedNode()},
+        }
+        state = init_fn(masked_tree)
+        new_updates, new_state = update_fn(masked_tree, state, masked_tree)
+        assert isinstance(new_updates["embedder_masked"], _FakeMaskedNode)
+        assert isinstance(new_state["embedder_masked"], _FakeMaskedNode)
+        assert isinstance(new_updates["norm_masked"]["scale"], _FakeMaskedNode)
+        assert new_updates["qkv_kernel"].shape == (8, 12)
+        assert np.all(np.isfinite(new_updates["qkv_kernel"]._arr))
+
+        # Static checks on build_jax_optimizer, shard_map steps, FlaxRMSNorm, and _export_ref_logits
+        opt_src = inspect.getsource(build_jax_optimizer)
+        assert "optax.contrib.muon(" not in opt_src
+        assert "_scale_by_moonlight_muon(" in opt_src
+
+        train_step_src = inspect.getsource(make_sharded_train_step)
+        eval_step_src = inspect.getsource(train_jax.make_sharded_eval_step)
+        assert "from_sq_np = np.asarray(MOVE_FROM_SQ" in train_step_src
+        assert "from_sq_arr = jnp.asarray(from_sq_np)" in train_step_src
+        assert "from_sq_np = np.asarray(MOVE_FROM_SQ" in eval_step_src
+        assert "from_sq_arr = jnp.asarray(from_sq_np)" in eval_step_src
+
+        flax_src = inspect.getsource(build_flax_chess_transformer)
+        assert "(x_f32 * rms * scale.astype(jnp.float32)).astype(self.dtype)" in flax_src
+
+        ref_src = inspect.getsource(train_jax._export_ref_logits)
+        assert '"input_tensor": x_ref.tolist()' in ref_src
+        assert '"rng_backend": "numpy"' in ref_src
+        assert '"num_loops"' in ref_src
+        assert '"mlh"' in ref_src

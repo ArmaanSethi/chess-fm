@@ -39,6 +39,7 @@ VALID_PRESETS: tuple[str, ...] = (
 DEFAULT_PRESET = "scale_50m"
 DEFAULT_OUTPUT = "/kaggle/working/checkpoints"
 DEFAULT_SESSION_BUDGET_HOURS = 8.5
+SESSION_BUDGET_HOURS = 8.2  # Recommended Kaggle TPU v5e-8 budget under 9h hard cap
 KAGGLE_WORKING_MAX_GB = 18.0
 TPU_V5E8_PEAK_BF16_TFLOPS = 1576.0  # 8 chips x 197 TFLOPS BF16
 
@@ -126,15 +127,26 @@ def build_jax_train_cmd(
     *,
     preset: str = DEFAULT_PRESET,
     data_dir: str = "",
+    val_dir: str = "",
+    val_shards: int | None = None,
     r2_base_url: str = "",
     num_shards: int = 16,
     steps: int = 10000,
     batch_size: int = 1024,
+    warmup_steps: int | None = None,
+    cooldown_steps: int | None = None,
+    lr_muon: float | None = None,
+    lr_adamw: float | None = None,
+    log_every: int | None = None,
+    eval_every: int | None = None,
     output_dir: str = DEFAULT_OUTPUT,
     session_budget_hours: float = DEFAULT_SESSION_BUDGET_HOURS,
     looped: bool = False,
+    loop_regime: str = "",
     checkpoint_path: str = "",
     save_every: int = 2000,
+    export_safetensors_path: str = "",
+    export_ref_logits_path: str = "",
     python_bin: str = sys.executable,
 ) -> list[str]:
     """Build the ``chessfm.chess_transformer.jax_tpu.train_jax`` CLI command."""
@@ -172,12 +184,34 @@ def build_jax_train_cmd(
     ]
     if looped or preset.startswith("loop_"):
         cmd.append("--looped")
+    if loop_regime:
+        cmd.extend(["--loop-regime", loop_regime])
+    if warmup_steps is not None:
+        cmd.extend(["--warmup-steps", str(warmup_steps)])
+    if cooldown_steps is not None:
+        cmd.extend(["--cooldown-steps", str(cooldown_steps)])
+    if lr_muon is not None:
+        cmd.extend(["--lr-muon", str(lr_muon)])
+    if lr_adamw is not None:
+        cmd.extend(["--lr-adamw", str(lr_adamw)])
+    if log_every is not None:
+        cmd.extend(["--log-every", str(log_every)])
+    if eval_every is not None:
+        cmd.extend(["--eval-every", str(eval_every)])
     if data_dir:
         cmd.extend(["--data-dir", str(data_dir)])
+    if val_dir:
+        cmd.extend(["--val-dir", str(val_dir)])
+    if val_shards is not None:
+        cmd.extend(["--val-shards", str(val_shards)])
     if r2_base_url:
         cmd.extend(["--r2-base-url", r2_base_url])
     if checkpoint_path:
         cmd.extend(["--checkpoint-path", str(checkpoint_path)])
+    if export_safetensors_path:
+        cmd.extend(["--export-safetensors", str(export_safetensors_path)])
+    if export_ref_logits_path:
+        cmd.extend(["--export-ref-logits", str(export_ref_logits_path)])
     return cmd
 
 
@@ -193,7 +227,7 @@ def build_export_cmd(
         raise ValueError(f"Unknown preset {preset!r}. Choose from: {', '.join(VALID_PRESETS)}")
 
     resolved_output = output_path or str(Path(checkpoint_dir) / f"{preset}.safetensors")
-    return [
+    cmd = [
         python_bin,
         "-m",
         "chessfm.chess_transformer.jax_tpu.train_jax",
@@ -204,6 +238,9 @@ def build_export_cmd(
         "--export-safetensors",
         resolved_output,
     ]
+    if preset.startswith("loop_"):
+        cmd.append("--looped")
+    return cmd
 
 
 def _run_cmd(cmd: list[str], dry_run: bool = False) -> None:
@@ -230,6 +267,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Local or Kaggle Private Dataset mount (/kaggle/input/...) containing ChessPos64 *.bin shards",
     )
     parser.add_argument(
+        "--val-dir",
+        type=str,
+        default="",
+        help="Optional directory or file path for held-out validation shard(s)",
+    )
+    parser.add_argument(
+        "--val-shards",
+        type=int,
+        default=None,
+        help="Optional number of trailing shards in --data-dir to reserve for validation",
+    )
+    parser.add_argument(
         "--r2-base-url",
         type=str,
         default="",
@@ -253,6 +302,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1024,
         help="Global batch size across 8 TPU v5e chips (default: 1024)",
     )
+    parser.add_argument("--warmup-steps", type=int, default=None)
+    parser.add_argument("--cooldown-steps", type=int, default=None)
+    parser.add_argument("--lr-muon", type=float, default=None)
+    parser.add_argument("--lr-adamw", type=float, default=None)
+    parser.add_argument("--log-every", type=int, default=None)
+    parser.add_argument("--eval-every", type=int, default=None)
     parser.add_argument(
         "--output-dir",
         type=str,
@@ -277,15 +332,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Force looped recurrent mode (auto-enabled for loop_* presets)",
     )
     parser.add_argument(
+        "--loop-regime",
+        type=str,
+        default="",
+        choices=["", "none", "ouro_halt", "huginn_dory", "mor_expert_choice", "uploop_loopres"],
+        help="Optional loop_regime override forwarded to train_jax.py",
+    )
+    parser.add_argument(
         "--export-safetensors",
         action="store_true",
-        help="Export final checkpoint to .safetensors for PyTorch/ONNX parity",
+        help="Export final checkpoint to .safetensors in-process for PyTorch/ONNX parity",
+    )
+    parser.add_argument(
+        "--export-ref-logits",
+        type=str,
+        default="",
+        help="Optional JSON path to save deterministic FP32 reference logits for Gate K6 parity",
     )
     parser.add_argument(
         "--session-budget-hours",
         type=float,
         default=DEFAULT_SESSION_BUDGET_HOURS,
-        help=f"Max wall-clock budget before graceful checkpoint exit (default: {DEFAULT_SESSION_BUDGET_HOURS}h)",
+        help=(
+            f"Max wall-clock budget before graceful checkpoint exit "
+            f"(default: {DEFAULT_SESSION_BUDGET_HOURS}h; Kaggle 9h cap recommended: {SESSION_BUDGET_HOURS}h)"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -317,27 +388,32 @@ def main(argv: list[str] | None = None) -> None:
     if not args.dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    export_path = str(out_dir / f"{args.preset}.safetensors") if args.export_safetensors else ""
     train_cmd = build_jax_train_cmd(
         preset=args.preset,
         data_dir=args.data_dir,
+        val_dir=args.val_dir,
+        val_shards=args.val_shards,
         r2_base_url=args.r2_base_url,
         num_shards=args.num_shards,
         steps=args.steps,
         batch_size=args.batch_size,
+        warmup_steps=args.warmup_steps,
+        cooldown_steps=args.cooldown_steps,
+        lr_muon=args.lr_muon,
+        lr_adamw=args.lr_adamw,
+        log_every=args.log_every,
+        eval_every=args.eval_every,
         output_dir=str(out_dir),
         session_budget_hours=args.session_budget_hours,
         looped=args.looped,
+        loop_regime=args.loop_regime,
         checkpoint_path=args.checkpoint_path,
         save_every=args.save_every,
+        export_safetensors_path=export_path,
+        export_ref_logits_path=args.export_ref_logits,
     )
     _run_cmd(train_cmd, dry_run=args.dry_run)
-
-    if args.export_safetensors:
-        export_cmd = build_export_cmd(
-            preset=args.preset,
-            checkpoint_dir=str(out_dir),
-        )
-        _run_cmd(export_cmd, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

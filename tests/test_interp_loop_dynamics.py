@@ -567,3 +567,42 @@ def test_sustained_multi_loop_intervention():
         sustained_multi_loop_intervention(model, x, lambda h, _: h, 2, 1, 4)
     with pytest.raises(ValueError, match="0 <= start_loop"):
         sustained_multi_loop_intervention(model, x, lambda h, _: h, 0, 4, 4)
+
+
+def test_real_loop_model_trajectory_interp_ouro_and_mor():
+    gen = torch.Generator().manual_seed(77)
+    x = torch.randn((3, 64, 16), generator=gen)
+    pv_mask = np.zeros((3, 64), dtype=np.float32)
+    pv_mask[:, :6] = 1.0
+
+    # 1. Ouro regime: square_recursion_counts is None -> per-square cumulative delta heatmap works
+    ouro_model = _tiny_loop_model(loop_regime="ouro_halt", seed=7)
+    with torch.inference_mode():
+        _, traj_ouro = ouro_model.forward_trajectory(x, num_loops=4, compute_all_loop_outputs=True)
+    assert traj_ouro["square_recursion_counts"] is None
+    deltas_ouro = compute_step_deltas(traj_ouro["states"])
+    delta_heatmap = deltas_ouro["per_square_deltas"].sum(dim=1)
+    assert delta_heatmap.shape == (3, 64)
+    align_ouro = compute_mor_tactical_alignment(delta_heatmap, pv_mask)
+    assert 0.0 <= align_ouro["pooled_auroc"] <= 1.0
+    assert 0.0 <= align_ouro["mean_iou"] <= 1.0
+
+    fp_ouro = detect_cyclic_fixed_points(traj_ouro["states"], periods=(1, 2, 4))
+    assert fp_ouro["best_period"] in (1, 2, 4)
+    sylv_ouro = analyze_sylvester_oscillation(
+        traj_ouro["states"], loop_outputs=traj_ouro["loop_outputs"]
+    )
+    assert sylv_ouro["batch_size"] == 3
+    ll_ouro = loop_logit_lens(traj_ouro["loop_outputs"], target_move_idx=[0, 1, 2])
+    assert len(ll_ouro["per_loop_accuracy"]) == 4
+
+    # 2. MoR regime: square_recursion_counts is populated (B, 64) and aligns with PV mask API
+    mor_model = _tiny_loop_model(loop_regime="mor_expert_choice", seed=8)
+    with torch.inference_mode():
+        _, traj_mor = mor_model.forward_trajectory(x, num_loops=4, compute_all_loop_outputs=True)
+    counts = traj_mor["square_recursion_counts"]
+    assert counts is not None
+    assert counts.shape == (3, 64)
+    align_mor = compute_mor_tactical_alignment(counts, pv_mask)
+    assert 0.0 <= align_mor["pooled_auroc"] <= 1.0
+    assert 0.0 <= align_mor["mean_iou"] <= 1.0

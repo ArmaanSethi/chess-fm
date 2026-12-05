@@ -13,9 +13,13 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from typing import Any, TextIO
 
 import chess
+import torch
+import torch.nn as nn
 
 from chessfm.coach.classifier import win_prob_from_cp
 from chessfm.engine.mcts import (
@@ -362,6 +366,86 @@ def make_coach_analyzer_fn(
     return _analyzer
 
 
+def resolve_torch_device(device: str | torch.device = "auto") -> torch.device:
+    """Resolve ``'auto'`` to CUDA, MPS, or CPU, otherwise return ``torch.device(device)``."""
+    if isinstance(device, torch.device):
+        return device
+    if str(device).lower() == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    return torch.device(device)
+
+
+def _strip_orig_mod_prefix(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Strip ``_orig_mod.`` prefix emitted by ``torch.compile`` checkpoints if present."""
+    if not any(k.startswith("_orig_mod.") for k in state_dict):
+        return state_dict
+    return {
+        (k[len("_orig_mod.") :] if k.startswith("_orig_mod.") else k): v
+        for k, v in state_dict.items()
+    }
+
+
+def load_chess_transformer_checkpoint(
+    checkpoint_path: str | Path,
+    preset: str,
+    looped: bool = False,
+    loop_regime: str | None = None,
+    device: str | torch.device = "cpu",
+    strict: bool = True,
+) -> nn.Module:
+    """Load a ``ChessTransformer`` or ``LoopChessTransformer`` from ``.safetensors`` or ``.pt``.
+
+    Supports:
+    - Flat ``.safetensors`` state dicts (from PyTorch or JAX ``export_flax_to_safetensors``).
+    - ``.pt`` / ``.pth`` Gate K3 checkpoints containing ``{"model_state_dict": ...}``,
+      ``{"state_dict": ...}``, or raw state dicts.
+    """
+    from chessfm.chess_transformer.config import get_config
+    from chessfm.chess_transformer.looped_model import LoopChessTransformer
+    from chessfm.chess_transformer.model import ChessTransformer
+
+    ckpt_path = Path(checkpoint_path)
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+
+    cfg = get_config(preset)
+    if loop_regime is not None:
+        cfg = replace(cfg, loop_regime=loop_regime)
+    if looped and not cfg.is_looped:
+        cfg = replace(cfg, loop_regime="ouro_halt")
+
+    model: nn.Module = LoopChessTransformer(cfg) if cfg.is_looped else ChessTransformer(cfg)
+
+    if ckpt_path.suffix.lower() == ".safetensors":
+        from safetensors.torch import load_file
+
+        state_dict = load_file(str(ckpt_path), device="cpu")
+    else:
+        payload = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        if not isinstance(payload, dict):
+            raise ValueError(
+                f"Expected checkpoint dict or state_dict in {ckpt_path}, got {type(payload).__name__}"
+            )
+        if "model_state_dict" in payload and isinstance(payload["model_state_dict"], dict):
+            state_dict = payload["model_state_dict"]
+        elif "state_dict" in payload and isinstance(payload["state_dict"], dict):
+            state_dict = payload["state_dict"]
+        else:
+            state_dict = payload
+
+    state_dict = _strip_orig_mod_prefix(state_dict)
+    model.load_state_dict(state_dict, strict=strict)
+
+    target_device = resolve_torch_device(device)
+    model.to(target_device)
+    model.eval()
+    return model
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ChessFM v2 UCI Engine")
     parser.add_argument("--nodes", type=int, default=64, help="Default MCTS node budget")
@@ -375,6 +459,46 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--syzygy-path", type=str, default=None, help="Path to Syzygy tablebases")
     parser.add_argument("--hash-mb", type=int, default=64, help="Transposition table size in MB")
     parser.add_argument("--contempt", type=float, default=0.0, help="Draw contempt in [-1, 1]")
+    parser.add_argument(
+        "--checkpoint",
+        type=str,
+        default=None,
+        help="Path to .safetensors or .pt ChessTransformer checkpoint",
+    )
+    parser.add_argument(
+        "--preset",
+        type=str,
+        default="loop_50m",
+        help="ChessTransformer configuration preset name (default: loop_50m)",
+    )
+    parser.add_argument(
+        "--looped",
+        action="store_true",
+        help="Instantiate LoopChessTransformer (auto-enabled for looped presets)",
+    )
+    parser.add_argument(
+        "--loop-regime",
+        type=str,
+        default=None,
+        help="Optional loop regime override (ouro_halt, huginn_dory, mor_expert_choice, uploop_loopres)",
+    )
+    parser.add_argument(
+        "--loops",
+        type=int,
+        default=None,
+        help="Recurrent loop count R for LoopChessTransformer inference",
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default="auto",
+        help="Inference device (auto, cpu, cuda, mps)",
+    )
+    parser.add_argument(
+        "--no-gumbel-noise",
+        action="store_true",
+        help="Disable Gumbel root noise for deterministic MCTS selection",
+    )
     return parser.parse_args(argv)
 
 
@@ -386,9 +510,28 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         search_mode=args.search_mode,
         contempt=args.contempt,
+        gumbel_noise=not args.no_gumbel_noise,
     )
+    backend: BatchInferenceBackend
+    if args.checkpoint is not None:
+        target_device = resolve_torch_device(args.device)
+        model = load_chess_transformer_checkpoint(
+            args.checkpoint,
+            preset=args.preset,
+            looped=args.looped,
+            loop_regime=args.loop_regime,
+            device=target_device,
+        )
+        backend = PyTorchInferenceBackend(
+            model,
+            device=target_device,
+            num_loops=args.loops,
+        )
+    else:
+        backend = UniformHeuristicBackend()
+
     mcts = BatchedMCTSEngine(
-        backend=UniformHeuristicBackend(),
+        backend=backend,
         config=cfg,
         tt=TranspositionTable.from_hash_mb(args.hash_mb),
         syzygy=SyzygyProber(args.syzygy_path),

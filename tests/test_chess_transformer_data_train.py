@@ -930,3 +930,415 @@ class TestSelfPlayRL:
                 legal_masks=legal_masks,
                 config=SelfPlayRLConfig(require_soft_checkpoint=True, min_checkpoint_entropy=0.15),
             )
+
+
+# ===========================================================================
+# 7. Stage A Regression Tests (Fixes A1, A6, A7, A9, A10)
+# ===========================================================================
+
+
+class TestStageAFixesRegressions:
+    def test_multitask_loss_branchless_all_masked_and_partial_matches_exact(self) -> None:
+        """Fix A1 & A9: branchless MLH/PV return exact 0.0 when all masked and exact mean otherwise."""
+        cfg = get_config("tiny_test", pv_horizon=3)
+        loss_fn = ChessMultiTaskLoss(cfg)
+        bsz = 3
+        outputs = {
+            "policy_logits": torch.randn(bsz, cfg.num_policy_moves, requires_grad=True),
+            "hl_gauss_logits": torch.randn(bsz, cfg.hl_gauss_bins, requires_grad=True),
+            "wdl_logits": torch.randn(bsz, 3, requires_grad=True),
+            "mlh": torch.randn(bsz, 1, requires_grad=True),
+            "pv_logits": torch.randn(bsz, 3, 2, 64, requires_grad=True),
+        }
+
+        # All MLH and PV masked -> exact 0.0 (no NaN!)
+        all_masked_targets = {
+            "target_move": torch.tensor([0, 1, 2], dtype=torch.long),
+            "wdl_targets": torch.full((bsz, 3), 1.0 / 3.0),
+            "win_prob_01": torch.full((bsz,), 0.5),
+            "mlh_plies": torch.full((bsz,), 255, dtype=torch.long),
+            "pv_moves": torch.full((bsz, 3), 65535, dtype=torch.long),
+        }
+        out_masked = loss_fn(outputs, all_masked_targets)
+        assert torch.isfinite(out_masked["loss"])
+        assert float(out_masked["mlh_loss"].item()) == 0.0
+        assert float(out_masked["pv_loss"].item()) == 0.0
+
+        # Partially valid MLH & PV -> finite, strictly positive, backward clean
+        partial_targets = dict(all_masked_targets)
+        partial_targets["mlh_plies"] = torch.tensor([25, 255, 50], dtype=torch.long)
+        partial_targets["pv_moves"] = torch.tensor(
+            [[10, 65535, 20], [65535, 65535, 65535], [30, 40, 65535]], dtype=torch.long
+        )
+        out_partial = loss_fn(outputs, partial_targets)
+        assert torch.isfinite(out_partial["loss"])
+        assert float(out_partial["mlh_loss"].item()) > 0.0
+        assert float(out_partial["pv_loss"].item()) > 0.0
+        out_partial["loss"].backward()
+        assert outputs["pv_logits"].grad is not None
+
+    def test_run_training_moves_loss_fn_to_target_device(self, tmp_path: Path) -> None:
+        """Fix A1: run_training calls loss_fn.to(device) when loss_fn is an nn.Module."""
+        shard_path = tmp_path / "dev_test.bin"
+        write_shard_atomic(_make_sample_records(4), shard_path)
+        ds = ChessPos64Dataset(shard_path)
+
+        cfg = get_config("tiny_test")
+        moved_devices: list[torch.device] = []
+
+        class _TrackingLoss(ChessMultiTaskLoss):
+            def to(self, *args: Any, **kwargs: Any) -> _TrackingLoss:
+                if args:
+                    moved_devices.append(torch.device(args[0]))
+                return super().to(*args, **kwargs)
+
+        loss_fn = _TrackingLoss(cfg)
+        train_cfg = TrainConfig(
+            model_preset="tiny_test",
+            batch_size=2,
+            total_steps=1,
+            warmup_steps=0,
+            cooldown_steps=0,
+            precision="fp32",
+            save_every=0,
+            device="cpu",
+        )
+        res = run_training(train_cfg, ds, loss_fn=loss_fn)
+        assert res["final_step"] == 1
+        assert moved_devices == [torch.device("cpu")]
+
+    def test_vectorized_win_prob_and_fast_shard_batch_loader_parity_and_prefetch(
+        self, tmp_path: Path
+    ) -> None:
+        """Fix A6: vectorized win_prob, GPU-side raw unpack parity, and FastShardBatchLoader."""
+        from chessfm.chess_transformer.data import (
+            FastShardBatchLoader,
+            _cp_to_win_prob_01_np,
+            unpack_raw_batch_on_device,
+            unpack_records_to_raw_tensors,
+        )
+        from chessfm.coach.classifier import win_prob_from_cp
+
+        cps = np.array([-32000, -1000, -120, 0, 120, 1000, 32000], dtype=np.float32)
+        vec = _cp_to_win_prob_01_np(cps)
+        assert float(vec[0]) == 0.0
+        assert float(vec[-1]) == 1.0
+        for c, v in zip(cps[1:-1], vec[1:-1], strict=True):
+            assert pytest.approx(float(v), abs=1e-6) == win_prob_from_cp(float(c)) / 100.0
+
+        # Raw on-device unpack matches unpack_records_batch bit-for-bit
+        recs = _make_sample_records(6)
+        x_ref, t_ref = unpack_records_batch(recs)
+        raw_x, raw_t = unpack_records_to_raw_tensors(recs)
+        x_dev, t_dev = unpack_raw_batch_on_device(raw_x, raw_t, torch.device("cpu"))
+        assert torch.allclose(x_dev, x_ref, atol=0.0)
+        for k in t_ref:
+            assert torch.equal(t_dev[k], t_ref[k])
+
+        # FastShardBatchLoader determinism, state restore, and background prefetch parity
+        p1 = tmp_path / "f1.bin"
+        p2 = tmp_path / "f2.bin"
+        write_shard_atomic(_make_sample_records(5), p1)
+        write_shard_atomic(_make_sample_records(5), p2)
+
+        loader_sync = FastShardBatchLoader(
+            [p1, p2],
+            batch_size=3,
+            seed=99,
+            block_records=4,
+            unpack_on_device=True,
+            prefetch_batches=0,
+        )
+        loader_pre = FastShardBatchLoader(
+            [p1, p2],
+            batch_size=3,
+            seed=99,
+            block_records=4,
+            unpack_on_device=True,
+            prefetch_batches=2,
+        )
+        try:
+            b1_sync = loader_sync.next_batch()
+            b1_pre = loader_pre.next_batch()
+            assert torch.equal(b1_sync[0]["board_nibbles"], b1_pre[0]["board_nibbles"])
+            assert loader_sync.get_state() == loader_pre.get_state()
+
+            # Save state after batch 1, draw batch 2, then restore and re-draw batch 2
+            saved_state = loader_pre.get_state()
+            b2_expected = loader_pre.next_batch()
+            loader_pre.set_state(saved_state)
+            b2_restored = loader_pre.next_batch()
+            assert torch.equal(b2_expected[0]["board_nibbles"], b2_restored[0]["board_nibbles"])
+            assert torch.equal(b2_expected[1]["target_move"], b2_restored[1]["target_move"])
+        finally:
+            loader_sync.close()
+            loader_pre.close()
+
+    def test_gate_k3_bit_exact_resume_on_fast_shard_batch_loader(self, tmp_path: Path) -> None:
+        """Fix A10: Uninterrupted 4-step run matches 2-step + checkpoint + 2-step --resume bit-for-bit."""
+        from chessfm.chess_transformer.data import FastShardBatchLoader
+
+        shard_path = tmp_path / "k3.bin"
+        write_shard_atomic(_make_sample_records(12), shard_path)
+
+        # Uninterrupted 4-step reference run
+        ref_loader = FastShardBatchLoader(
+            shard_path, batch_size=3, seed=77, block_records=6, unpack_on_device=True
+        )
+        ref_cfg = TrainConfig(
+            model_preset="tiny_test",
+            batch_size=3,
+            total_steps=4,
+            warmup_steps=1,
+            cooldown_steps=1,
+            precision="fp32",
+            checkpoint_dir=str(tmp_path / "ref_ckpts"),
+            save_every=0,
+            seed=77,
+            device="cpu",
+            optimizer_type="adamw",
+        )
+        ref_model = ChessTransformer(get_config("tiny_test"))
+        seed_everything(77)
+        ref_model = ChessTransformer(get_config("tiny_test"))
+        ref_res = run_training(ref_cfg, model=ref_model, train_loader=ref_loader)
+
+        # Split run: 2 steps -> save checkpoint -> resume to step 4
+        split_ckpt_dir = tmp_path / "split_ckpts"
+        part1_loader = FastShardBatchLoader(
+            shard_path, batch_size=3, seed=77, block_records=6, unpack_on_device=True
+        )
+        part1_cfg = copy.deepcopy(ref_cfg)
+        part1_cfg.total_steps = 2
+        part1_cfg.checkpoint_dir = str(split_ckpt_dir)
+        part1_cfg.save_every = 2
+        seed_everything(77)
+        part1_model = ChessTransformer(get_config("tiny_test"))
+        part1_res = run_training(part1_cfg, model=part1_model, train_loader=part1_loader)
+        ckpt_path = part1_res["checkpoint_path"]
+        assert ckpt_path is not None and Path(ckpt_path).exists()
+
+        part2_loader = FastShardBatchLoader(
+            shard_path, batch_size=3, seed=77, block_records=6, unpack_on_device=True
+        )
+        part2_cfg = copy.deepcopy(ref_cfg)
+        part2_cfg.checkpoint_dir = str(split_ckpt_dir)
+        part2_cfg.save_every = 0
+        part2_cfg.resume_from = ckpt_path
+        seed_everything(999)  # intentionally different initial seed before resume restores RNG
+        part2_model = ChessTransformer(get_config("tiny_test"))
+        part2_res = run_training(part2_cfg, model=part2_model, train_loader=part2_loader)
+
+        assert part2_res["final_step"] == 4
+        assert pytest.approx(part2_res["final_loss"], abs=1e-6) == ref_res["final_loss"]
+        for k, v in ref_model.state_dict().items():
+            assert torch.equal(part2_model.state_dict()[k], v), f"Resume weight mismatch at {k}"
+
+    def test_speed_probe_report_json_and_synthetic_mlh_pv_active(self, tmp_path: Path) -> None:
+        """Fix A7: --speed-probe writes complete JSON telemetry and exercises MLH & PV losses."""
+        report_path = tmp_path / "k5_report.json"
+        sf_path = tmp_path / "exported.safetensors"
+        argv = [
+            "--speed-probe",
+            "--preset",
+            "tiny_test",
+            "--batch-size",
+            "4",
+            "--steps",
+            "4",
+            "--warmup-probe-steps",
+            "1",
+            "--warmup-steps",
+            "1",
+            "--cooldown-steps",
+            "0",
+            "--precision",
+            "fp32",
+            "--optimizer",
+            "normuon",
+            "--save-every",
+            "0",
+            "--log-every",
+            "2",
+            "--device",
+            "cpu",
+            "--report-out",
+            str(report_path),
+            "--export-safetensors",
+            str(sf_path),
+        ]
+        res = train_main(argv)
+        assert res["final_step"] == 4
+        assert report_path.is_file()
+        assert sf_path.is_file()
+
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        for key in (
+            "steps_per_sec",
+            "pos_per_sec",
+            "mfu_pct",
+            "ouro_adjusted_mfu_pct",
+            "peak_vram_gb",
+            "all_losses_finite",
+            "max_attn_logit",
+            "qk_clip_triggers",
+            "mlh_loss",
+            "pv_loss",
+        ):
+            assert key in report, f"Missing key {key} in speed_probe_report.json"
+        assert report["all_losses_finite"] is True
+        assert report["steps_per_sec"] > 0.0
+        assert report["pos_per_sec"] > 0.0
+        assert report["mlh_loss"] > 0.0
+        assert report["pv_loss"] > 0.0
+
+        # Exported safetensors loads cleanly with strict=True
+        from safetensors.torch import load_file
+
+        reloaded = ChessTransformer(get_config("tiny_test"))
+        reloaded.load_state_dict(load_file(str(sf_path)), strict=True)
+
+    def test_val_eval_and_cuda_rng_restore_cast(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Fix A6 & A10: periodic validation eval + _restore_rng_states casts CUDA states to uint8."""
+        from chessfm.chess_transformer.train import _restore_rng_states
+
+        train_shard = tmp_path / "train.bin"
+        val_shard = tmp_path / "val.bin"
+        write_shard_atomic(_make_sample_records(6), train_shard)
+        write_shard_atomic(_make_sample_records(4), val_shard)
+
+        res = train_main(
+            [
+                "--shards",
+                str(train_shard),
+                "--val-shards",
+                str(val_shard),
+                "--val-every",
+                "2",
+                "--preset",
+                "tiny_test",
+                "--batch-size",
+                "2",
+                "--steps",
+                "2",
+                "--precision",
+                "fp32",
+                "--save-every",
+                "0",
+                "--device",
+                "cpu",
+            ]
+        )
+        assert len(res["val_history"]) == 1
+        vh = res["val_history"][0]
+        assert math.isfinite(vh["val_loss"])
+        assert math.isfinite(vh["val_policy_loss"])
+        assert 0.0 <= vh["val_top1"] <= 1.0
+        assert math.isfinite(vh["val_wdl_loss"])
+
+        # Verify _restore_rng_states coerces CUDA RNG tensors to cpu uint8
+        received_states: list[torch.Tensor] = []
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+        monkeypatch.setattr(
+            torch.cuda,
+            "set_rng_state_all",
+            lambda states: received_states.extend(states),
+        )
+        _restore_rng_states({"torch_cuda": [torch.ones(16, dtype=torch.int64)]})
+        assert len(received_states) == 1
+        assert received_states[0].dtype == torch.uint8
+        assert received_states[0].device.type == "cpu"
+
+    def test_train_step_no_sync_still_applies_qk_clip_on_device(self) -> None:
+        """Non-synced steps (CUDA fast path) must still apply branchless QK-Clip every step."""
+        from dataclasses import replace
+
+        from chessfm.chess_transformer.looped_model import LoopChessTransformer
+
+        torch.manual_seed(17)
+        cfg = replace(get_config("loop_tiny_test"), use_qk_norm=False, loop_regime="ouro_halt")
+        model = LoopChessTransformer(cfg)
+        loss_fn = ChessMultiTaskLoss(cfg)
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.0)
+
+        # Inflate core_blocks[0] Q/K rows so attention logits strongly exceed tau=100.0
+        core_qkv = model.core_blocks[0].qkv_proj
+        qk_rows = (2 * core_qkv.weight.shape[0]) // 3
+        with torch.no_grad():
+            core_qkv.weight[:qk_rows].mul_(100.0)
+        core_qk_before = core_qkv.weight[:qk_rows].detach().clone()
+        core_v_before = core_qkv.weight[qk_rows:].detach().clone()
+        prelude_before = model.prelude_blocks[0].qkv_proj.weight.detach().clone()
+
+        batch = unpack_records_batch(_make_sample_records(4))
+        step_out = train_step(
+            model=model,
+            batch=batch,
+            loss_fn=loss_fn,
+            optimizer=optimizer,
+            qk_clip_tau=100.0,
+            precision="fp32",
+            sync_metrics=False,
+        )
+
+        clip_cnt_t = step_out["_qk_clip_count_tensor"]
+        assert isinstance(clip_cnt_t, torch.Tensor)
+        assert int(clip_cnt_t.item()) >= 1
+        assert float(step_out["_max_logit_tensor"].item()) > 100.0
+        # Inflated Q/K rows were scaled down substantially; V rows and non-exceeding prelude untouched
+        assert float(core_qkv.weight[:qk_rows].norm().item()) < float(
+            core_qk_before.norm().item() * 0.5
+        )
+        assert torch.equal(core_qkv.weight[qk_rows:], core_v_before)
+        assert torch.equal(model.prelude_blocks[0].qkv_proj.weight, prelude_before)
+
+    def test_data_dir_excludes_val_shards(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--data-dir discovery must exclude val_*.bin and explicit --val-shards."""
+        import chessfm.chess_transformer.data as data_mod
+        import chessfm.chess_transformer.train as train_mod
+
+        train_shard = tmp_path / "shard_000.bin"
+        val_named = tmp_path / "val_shard.bin"
+        explicit_val = tmp_path / "holdout.bin"
+        write_shard_atomic(_make_sample_records(4), train_shard)
+        write_shard_atomic(_make_sample_records(4), val_named)
+        write_shard_atomic(_make_sample_records(4), explicit_val)
+
+        captured_train_shards: list[list[Path]] = []
+        real_loader = data_mod.FastShardBatchLoader
+
+        def _capture_loader(shard_paths: Any, *args: Any, **kwargs: Any) -> Any:
+            captured_train_shards.append([Path(p).resolve() for p in shard_paths])
+            return real_loader(shard_paths, *args, **kwargs)
+
+        monkeypatch.setattr(data_mod, "FastShardBatchLoader", _capture_loader)
+        monkeypatch.setattr(
+            train_mod,
+            "run_training",
+            lambda cfg, *args, **kwargs: {"final_step": 0, "val_shards": cfg.val_shards},
+        )
+
+        train_main(
+            [
+                "--data-dir",
+                str(tmp_path),
+                "--val-shards",
+                str(explicit_val),
+                "--preset",
+                "tiny_test",
+                "--batch-size",
+                "2",
+                "--steps",
+                "1",
+                "--precision",
+                "fp32",
+                "--device",
+                "cpu",
+            ]
+        )
+        assert captured_train_shards == [[train_shard.resolve()]]

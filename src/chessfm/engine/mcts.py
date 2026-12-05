@@ -708,6 +708,12 @@ class BatchedMCTSEngine:
         if len(legal_moves) == 1:
             return legal_moves[0], nodes_used
 
+        remaining_budget = max(0, target_nodes - nodes_used)
+        if remaining_budget == 0:
+            # 0-search pure neural policy evaluation: deterministic legal prior argmax
+            best_move = max(legal_moves, key=lambda mv: root.children[mv].prior)
+            return best_move, nodes_used
+
         logits: dict[chess.Move, float] = {
             m: math.log(max(ch.prior, 1e-12)) for m, ch in root.children.items()
         }
@@ -723,7 +729,6 @@ class BatchedMCTSEngine:
             :m_top
         ]
 
-        remaining_budget = max(0, target_nodes - nodes_used)
         num_phases = max(1, math.ceil(math.log2(max(len(candidates), 2))))
 
         def _sigma_scores(cands: list[chess.Move]) -> dict[chess.Move, float]:

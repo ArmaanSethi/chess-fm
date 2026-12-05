@@ -207,6 +207,8 @@ def _is_muon_parameter(name: str, param: torch.nn.Parameter, muon_smolgen: bool)
             "halting",
             "router",
             "norm",
+            "loop_embed",
+            "loop_res_scales",
         )
     ):
         return False

@@ -960,3 +960,550 @@ class TestPackLichessShardsAndKaggleDataDir:
         assert "4" in cmd
         with pytest.raises(ValueError, match="kaggle_dataset"):
             modal_mod.build_pack_shards_cmd(upload_kaggle=True, kaggle_dataset="")
+
+    def test_parallel_parquet_packer_parity_single_validate_cleanup_quota_and_val_shard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Fixes B2-B6: parallel row-group pack matches fast_encode bit-for-bit, validates once, cleans temp files, balances quota, and packs val_shard.bin."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        from chessfm.chess_transformer import data as data_mod
+        from chessfm.chess_transformer.data import CHESSPOS64_DTYPE, validate_shard
+
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+        import importlib
+
+        pack_mod = importlib.import_module("pack_lichess_shards")
+
+        # Build 2 synthetic multi-row-group Parquet files + 1 held-out validation Parquet file
+        fens_a = [
+            # Duplicate FEN: higher depth=35 must win over depth=20
+            (
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "e2e4 e7e5",
+                20,
+                100,
+                30,
+                None,
+            ),
+            (
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "d2d4 d7d5",
+                35,
+                900,
+                40,
+                None,
+            ),
+            # Below min_depth=10 -> must be filtered out in C++
+            ("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1", "e7e5", 8, 50, 10, None),
+            (
+                "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+                "c7c5 g1f3",
+                28,
+                800,
+                None,
+                -3,
+            ),
+        ]
+        fens_b = [
+            (
+                "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2",
+                "g1f3 d7d6",
+                24,
+                500,
+                25,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+                "d7d6 d2d4",
+                26,
+                600,
+                -15,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3",
+                "d2d4 c5d4",
+                30,
+                700,
+                35,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp2pppp/3p4/8/3pP3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 4",
+                "f3d4 g8f6",
+                32,
+                900,
+                45,
+                None,
+            ),
+        ]
+        # Held-out val file includes an exact vertical-flip duplicate to verify Gate D1 dedup
+        fens_val = [
+            ("8/5pk1/6p1/8/3K4/8/5P2/8 w - - 0 40", "d4d5 g7f6", 25, 400, 15, None),
+            # Vertical flip of the exact position above (colors swapped, ranks mirrored) -> must dedup
+            ("8/5p2/8/3k4/8/6P1/5PK1/8 b - - 0 40", "d5d4 g2f3", 22, 300, -15, None),
+            ("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e2e4 e8d7", 30, 600, 120, None),
+        ]
+
+        def _write_multi_rg_parquet(path: Path, rows: list[tuple[Any, ...]]) -> Path:
+            schema = pa.schema(
+                [
+                    ("fen", pa.string()),
+                    ("line", pa.string()),
+                    ("depth", pa.uint8()),
+                    ("knodes", pa.int32()),
+                    ("cp", pa.int16()),
+                    ("mate", pa.int8()),
+                ]
+            )
+            with pq.ParquetWriter(str(path), schema) as writer:
+                mid = max(1, len(rows) // 2)
+                for chunk in (rows[:mid], rows[mid:]):
+                    if not chunk:
+                        continue
+                    cols = list(zip(*chunk, strict=True))
+                    tbl = pa.table(
+                        {
+                            "fen": pa.array(cols[0], type=pa.string()),
+                            "line": pa.array(cols[1], type=pa.string()),
+                            "depth": pa.array(cols[2], type=pa.uint8()),
+                            "knodes": pa.array(cols[3], type=pa.int32()),
+                            "cp": pa.array(cols[4], type=pa.int16()),
+                            "mate": pa.array(cols[5], type=pa.int8()),
+                        }
+                    )
+                    writer.write_table(tbl)
+            return path
+
+        pq_a = _write_multi_rg_parquet(tmp_path / "data_0000.parquet", fens_a)
+        pq_b = _write_multi_rg_parquet(tmp_path / "data_0001.parquet", fens_b)
+        pq_val = _write_multi_rg_parquet(tmp_path / "data_0019.parquet", fens_val)
+
+        # Spy on validate_shard to verify Fix B4 (exactly 1 validate_shard call per shard!)
+        validate_calls = 0
+        orig_validate = data_mod.validate_shard
+
+        def _counting_validate(path: Any) -> dict[str, Any]:
+            nonlocal validate_calls
+            validate_calls += 1
+            return orig_validate(path)
+
+        monkeypatch.setattr(data_mod, "validate_shard", _counting_validate)
+
+        # Also test ephemeral cleanup via a simulated cache copy + downloader
+        cache_dir = tmp_path / "pq_cache"
+        cache_dir.mkdir()
+        downloaded_copies: list[Path] = []
+
+        def _fake_download(src_path: str) -> str:
+            dst = cache_dir / Path(src_path).name
+            dst.write_bytes(Path(src_path).read_bytes())
+            downloaded_copies.append(dst)
+            return str(dst)
+
+        # File A yields only 2 unique rows while uniform quota is ceil(6/2)=3 -> remainder carries to File B (4 rows)!
+        out_dir = tmp_path / "packed_parallel"
+        summary = pack_mod.pack_parquet_files_parallel(
+            [str(pq_a), str(pq_b)],
+            out_dir,
+            max_positions=6,
+            shard_size=4,
+            min_depth=10,
+            workers=2,
+            uniform_per_file=True,
+            cleanup_parquet=True,
+            cache_dir=str(cache_dir),
+            downloader=_fake_download,
+        )
+        assert summary["all_valid"] is True
+        assert summary["total_positions"] == 6
+        assert summary["num_shards"] == 2
+        assert summary["workers"] == 2
+        # Fix B4: 2 shards -> validate_shard called EXACTLY twice (once inside write_shard_atomic per shard)
+        assert validate_calls == 2
+        # Fix B3: zero leftover temp Parquet files in cache_dir
+        assert all(not p.exists() for p in downloaded_copies)
+
+        # Bit-exact parity against single-threaded fast_encode_lichess_row
+        packed_0 = np.fromfile(out_dir / "shard_000.bin", dtype=CHESSPOS64_DTYPE)
+        packed_1 = np.fromfile(out_dir / "shard_001.bin", dtype=CHESSPOS64_DTYPE)
+        packed_all = np.concatenate([packed_0, packed_1])
+        expected_rows = [
+            {
+                "fen": fens_a[1][0],
+                "line": fens_a[1][1],
+                "depth": fens_a[1][2],
+                "cp": fens_a[1][4],
+                "mate": fens_a[1][5],
+            },
+            {
+                "fen": fens_a[3][0],
+                "line": fens_a[3][1],
+                "depth": fens_a[3][2],
+                "cp": fens_a[3][4],
+                "mate": fens_a[3][5],
+            },
+            *[{"fen": r[0], "line": r[1], "depth": r[2], "cp": r[4], "mate": r[5]} for r in fens_b],
+        ]
+        ref_arr = np.zeros(len(expected_rows), dtype=CHESSPOS64_DTYPE)
+        for i, row in enumerate(expected_rows):
+            assert pack_mod.fast_encode_lichess_row(row, ref_arr, i) is True
+        assert packed_all.tobytes() == ref_arr.tobytes()
+
+        # Fix B6: held-out val_shard.bin deduplicates symmetry mirrors -> 2 unique positions
+        val_dir = tmp_path / "val_out"
+        val_manifest = pack_mod.pack_val_shard_from_parquet(
+            pq_val, val_dir, val_positions=10, min_depth=10
+        )
+        assert val_manifest["valid"] is True
+        assert val_manifest["num_records"] == 2
+        assert validate_shard(val_dir / "val_shard.bin")["valid"] is True
+
+    def test_modal_stage_ab_d_hardening_secrets_and_cli_contracts(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Fixes A4, B1, and Stage A/B/D Modal runners: images, secrets without leaking, CLI contracts."""
+        source = (REPO_ROOT / "scripts" / "modal_train.py").read_text(encoding="utf-8")
+        assert '"build-essential"' in source
+        assert '"kaggle>=2.0.0"' in source
+        assert '"onnxconverter-common"' in source
+        assert "cpu=4.0" in source and "memory=16384" in source
+        assert "cpu=8.0" in source and "memory=32768" in source
+
+        monkeypatch.setitem(sys.modules, "modal", _make_modal_stub())
+        modal_mod = _load_script_module("modal_train_stage_abd", "modal_train.py")
+
+        # Fix B1: KAGGLE_API_TOKEN loads from fallback token file without printing token value
+        fake_token_file = tmp_path / "access_token"
+        secret_val = "KGAT_FAKE_TEST_TOKEN_DO_NOT_LOG"
+        fake_token_file.write_text(f"{secret_val}\n", encoding="utf-8")
+        secrets = modal_mod._build_runtime_secret_dict(env={}, kaggle_token_path=fake_token_file)
+        assert secrets["KAGGLE_API_TOKEN"] == secret_val
+        assert secrets["WANDB_DISABLED"] == "true"
+        captured_io = capsys.readouterr()
+        assert secret_val not in captured_io.out
+        assert secret_val not in captured_io.err
+
+        # Cross-parser contract: all new train.py flags from build_pretrain_cmd parse cleanly
+        from chessfm.chess_transformer import train as pt_train
+
+        pretrain_cmd = modal_mod.build_pretrain_cmd(
+            preset="loop_50m",
+            steps=200,
+            batch_size=512,
+            lr=3e-4,
+            looped=True,
+            speed_probe=True,
+            compile_model=True,
+            compile_mode="max-autotune-no-cudagraphs",
+            optimizer="normuon",
+            lr_muon=0.02,
+            bias_type="smolgen_gab",
+            loop_regime="huginn_dory",
+            injection_type="dory_ngpt",
+            num_loops=4,
+            warmup_steps=10,
+            cooldown_steps=20,
+            val_dir="/vol/data/chesspos64_val",
+            val_every=50,
+            log_every=10,
+            save_every=100,
+            seed=123,
+            precision="bf16",
+            resume="/vol/checkpoints/step_0000100.pt",
+            report_out="/vol/checkpoints/k5/speed_probe_report.json",
+            warmup_probe_steps=15,
+            export_safetensors="/vol/checkpoints/loop_50m.safetensors",
+            python_bin="python",
+        )
+        parsed_pt = pt_train.parse_args(pretrain_cmd[3:])
+        assert parsed_pt.compile_model is True
+        assert parsed_pt.compile_mode == "max-autotune-no-cudagraphs"
+        assert parsed_pt.optimizer == "normuon"
+        assert parsed_pt.bias_type == "smolgen_gab"
+        assert parsed_pt.loop_regime == "huginn_dory"
+        assert parsed_pt.injection_type == "dory_ngpt"
+        assert parsed_pt.num_loops == 4
+        assert parsed_pt.val_dir == "/vol/data/chesspos64_val"
+        assert parsed_pt.val_every == 50
+        assert parsed_pt.resume == "/vol/checkpoints/step_0000100.pt"
+        assert parsed_pt.report_out == "/vol/checkpoints/k5/speed_probe_report.json"
+        assert parsed_pt.warmup_probe_steps == 15
+        assert parsed_pt.export_safetensors == "/vol/checkpoints/loop_50m.safetensors"
+
+        # Cross-parser contract: all new pack_lichess_shards.py flags parse cleanly
+        pack_mod = _load_script_module(
+            "pack_lichess_shards_cli", REPO_ROOT / "scripts" / "pack_lichess_shards.py"
+        )
+        pack_cmd = modal_mod.build_pack_shards_cmd(
+            output_dir="/vol/data/chesspos64",
+            max_positions=156_000_000,
+            shard_size=1_000_000,
+            workers=14,
+            cache_dir="/tmp/pq_cache",
+            cleanup_parquet=True,
+            uniform_per_file=True,
+            val_positions=100_000,
+            val_dir="/vol/data/chesspos64_val",
+            python_bin="python",
+        )
+        parsed_pack = pack_mod.parse_args(pack_cmd[2:])
+        assert parsed_pack.workers == 14
+        assert parsed_pack.cache_dir == "/tmp/pq_cache"
+        assert parsed_pack.cleanup_parquet is True
+        assert parsed_pack.uniform_per_file is True
+        assert parsed_pack.val_positions == 100_000
+        assert parsed_pack.val_dir == "/vol/data/chesspos64_val"
+
+        # Stage D command builders match PROJECT.md Interface Contracts
+        onnx_cmd = modal_mod.build_export_chessformer_onnx_cmd(
+            checkpoint="/vol/checkpoints/loop_50m.safetensors",
+            output_dir="/vol/exports/loop_50m_onnx",
+            preset="loop_50m",
+            looped=True,
+            loop_regime="ouro_halt",
+            quant="q4f16",
+            verify_ort=True,
+            report_out="/vol/exports/loop_50m_onnx/report.json",
+            python_bin="python",
+        )
+        assert onnx_cmd[:3] == ["python", "-m", "chessfm.engine.export_onnx"]
+        assert "--quant" in onnx_cmd and "q4f16" in onnx_cmd
+        assert "--verify-ort" in onnx_cmd
+
+        eval_cmd = modal_mod.build_v2_eval_interp_cmd(
+            checkpoint="/vol/checkpoints/loop_50m.safetensors",
+            output_dir="/vol/results/v2_eval",
+            preset="loop_50m",
+            looped=True,
+            loop_regime="ouro_halt",
+            loops="1,2,4,8,16,32,64",
+            run_e7=True,
+            run_interp=True,
+            run_sf_match=True,
+            sf_games=20,
+            sf_elo=1500,
+            python_bin="python",
+        )
+        assert eval_cmd[:2] == ["python", "scripts/run_v2_eval_and_interp.py"]
+        assert (
+            "--run-e7" in eval_cmd and "--run-interp" in eval_cmd and "--run-sf-match" in eval_cmd
+        )
+
+        # Routing verification for new tasks in main()
+        routed: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setattr(
+            modal_mod.run_pretrain_batch_h100,
+            "remote",
+            lambda **kw: routed.append(("batch_h100", kw)) or [{"status": "ok"}],
+        )
+        monkeypatch.setattr(
+            modal_mod.run_upload_kaggle,
+            "remote",
+            lambda **kw: routed.append(("upload_kaggle", kw)) or "ok",
+        )
+        monkeypatch.setattr(
+            modal_mod.run_export_chessformer_onnx,
+            "remote",
+            lambda **kw: routed.append(("export_cf_onnx", kw)) or "/vol/exports/cf",
+        )
+        monkeypatch.setattr(
+            modal_mod.run_v2_eval_interp_l4,
+            "remote",
+            lambda **kw: routed.append(("v2_eval_interp", kw)) or "/vol/results/v2",
+        )
+
+        modal_mod.main(task="pretrain-batch", gpu="h100", jobs_json='[["--speed-probe"]]')
+        modal_mod.main(
+            task="upload-kaggle",
+            kaggle_dataset="example-user/chessfm-chesspos64-156m",
+            dry_run=True,
+        )
+        modal_mod.main(
+            task="export-chessformer-onnx",
+            model="/vol/checkpoints/loop_50m.safetensors",
+            preset="loop_50m",
+            looped=True,
+        )
+        modal_mod.main(
+            task="v2-eval-interp",
+            model="/vol/checkpoints/loop_50m.safetensors",
+            preset="loop_50m",
+            looped=True,
+        )
+        assert [r[0] for r in routed] == [
+            "batch_h100",
+            "upload_kaggle",
+            "export_cf_onnx",
+            "v2_eval_interp",
+        ]
+
+    def test_packer_early_stop_prefetch_cleanup_and_local_val_guards(self, tmp_path: Path) -> None:
+        """Early max_positions exit cleans prefetched Parquet; local-parquets+cleanup+val works."""
+        pa = pytest.importorskip("pyarrow")
+        pq = pytest.importorskip("pyarrow.parquet")
+
+        pack_mod = _load_script_module(
+            "pack_lichess_shards_cleanup_guards", "pack_lichess_shards.py"
+        )
+
+        rows_0 = [
+            (
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "e2e4 e7e5 g1f3",
+                20,
+                1000,
+                30,
+                None,
+            ),
+            (
+                "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+                "e7e5 g1f3 b8c6",
+                22,
+                1200,
+                -20,
+                None,
+            ),
+            (
+                "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2",
+                "g1f3 b8c6 f1b5",
+                24,
+                1400,
+                25,
+                None,
+            ),
+        ]
+        rows_1 = [
+            (
+                "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+                "f1b5 a7a6 b5a4",
+                25,
+                1500,
+                35,
+                None,
+            ),
+            (
+                "r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4",
+                "b5a4 g8f6 e1g1",
+                26,
+                1600,
+                40,
+                None,
+            ),
+        ]
+
+        def _write_pq(path: Path, rows: list[tuple[Any, ...]]) -> None:
+            table = pa.table(
+                {
+                    "fen": [r[0] for r in rows],
+                    "line": [r[1] for r in rows],
+                    "depth": pa.array([r[2] for r in rows], type=pa.int32()),
+                    "knodes": pa.array([r[3] for r in rows], type=pa.int64()),
+                    "cp": pa.array([r[4] for r in rows], type=pa.int32()),
+                    "mate": pa.array([r[5] for r in rows], type=pa.int32()),
+                }
+            )
+            pq.write_table(table, path)
+
+        src_0 = tmp_path / "src_0.parquet"
+        src_1 = tmp_path / "src_1.parquet"
+        src_2 = tmp_path / "src_2.parquet"
+        _write_pq(src_0, rows_0)
+        _write_pq(src_1, rows_1)
+        _write_pq(src_2, rows_1)
+
+        # 1. Early exit on max_positions=2 must clean up eagerly prefetched src_1 copy
+        cache_dir = tmp_path / "dl_cache"
+        cache_dir.mkdir()
+        downloaded: list[Path] = []
+
+        def _fake_dl(src: str) -> str:
+            dst = cache_dir / Path(src).name
+            dst.write_bytes(Path(src).read_bytes())
+            downloaded.append(dst)
+            return str(dst)
+
+        out_early = tmp_path / "out_early"
+        summary = pack_mod.pack_parquet_files_parallel(
+            [str(src_0), str(src_1), str(src_2)],
+            out_early,
+            max_positions=2,
+            shard_size=10,
+            min_depth=10,
+            workers=1,
+            uniform_per_file=False,
+            cleanup_parquet=True,
+            cache_dir=str(cache_dir),
+            downloader=_fake_dl,
+        )
+        assert summary["total_positions"] == 2
+        assert list(cache_dir.glob("*.parquet")) == []
+        assert all(not p.exists() for p in downloaded)
+
+        # 2. Single --local-parquets + --cleanup-parquet + --val-positions must not crash or leak
+        single_pq = tmp_path / "single_local.parquet"
+        single_pq.write_bytes(src_0.read_bytes())
+        out_single = tmp_path / "out_single"
+        val_single = tmp_path / "val_single"
+        res_single = pack_mod.main(
+            [
+                "--local-parquets",
+                str(single_pq),
+                "--output-dir",
+                str(out_single),
+                "--max-positions",
+                "3",
+                "--shard-size",
+                "10",
+                "--workers",
+                "1",
+                "--cleanup-parquet",
+                "--val-positions",
+                "2",
+                "--val-dir",
+                str(val_single),
+            ]
+        )
+        assert res_single["total_positions"] == 3
+        assert res_single["val_manifest"]["valid"] is True
+        assert (val_single / "val_shard.bin").is_file()
+        assert not single_pq.exists()
+
+        # 3. Multi --local-parquets + --cleanup-parquet + --val-positions cleans BOTH train & val
+        multi_a = tmp_path / "multi_a.parquet"
+        multi_b = tmp_path / "multi_b.parquet"
+        multi_a.write_bytes(src_0.read_bytes())
+        multi_b.write_bytes(src_1.read_bytes())
+        out_multi = tmp_path / "out_multi"
+        val_multi = tmp_path / "val_multi"
+        res_multi = pack_mod.main(
+            [
+                "--local-parquets",
+                str(multi_a),
+                str(multi_b),
+                "--output-dir",
+                str(out_multi),
+                "--max-positions",
+                "3",
+                "--shard-size",
+                "10",
+                "--workers",
+                "1",
+                "--cleanup-parquet",
+                "--val-positions",
+                "2",
+                "--val-dir",
+                str(val_multi),
+            ]
+        )
+        assert res_multi["total_positions"] == 3
+        assert res_multi["val_manifest"]["valid"] is True
+        assert (val_multi / "val_shard.bin").is_file()
+        assert not multi_a.exists()
+        assert not multi_b.exists()

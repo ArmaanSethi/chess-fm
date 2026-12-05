@@ -258,39 +258,57 @@ class LoopChessTransformer(nn.Module):
         idx = min(max(loop_idx, 0), len(schedule) - 1)
         return max(1, min(int(schedule[idx]), self.config.seq_len))
 
+    def _run_core_blocks_with_logits(
+        self,
+        h: torch.Tensor,
+        active_indices: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        block_maxes: list[torch.Tensor] = []
+        for block in self.core_blocks:
+            h, block_max = block(h, active_indices=active_indices)
+            block_maxes.append(block_max)
+        return h, block_maxes
+
     def _run_core_blocks(
         self,
         h: torch.Tensor,
         active_indices: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        max_logit = h.new_zeros(())
-        for block in self.core_blocks:
-            h, block_max = block(h, active_indices=active_indices)
-            max_logit = torch.maximum(max_logit, block_max)
+        h, block_maxes = self._run_core_blocks_with_logits(h, active_indices=active_indices)
+        max_logit = torch.stack(block_maxes).amax() if block_maxes else h.new_zeros(())
         return h, max_logit
+
+    def _forward_prelude_with_logits(
+        self,
+        x: torch.Tensor,
+    ) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        h = self.embedder(x)
+        prelude_maxes: list[torch.Tensor] = []
+        for block in self.prelude_blocks:
+            h, block_max = block(h)
+            prelude_maxes.append(block_max)
+        return h, prelude_maxes
 
     def forward_prelude(self, x: torch.Tensor) -> torch.Tensor:
         """Encode input planes ``(B, 64, C_in)`` through embedder and prelude blocks."""
-        h = self.embedder(x)
-        for block in self.prelude_blocks:
-            h, _ = block(h)
+        h, _ = self._forward_prelude_with_logits(x)
         return h
 
-    def _forward_core_step_with_meta(
+    def _forward_core_step_full(
         self,
         h: torch.Tensor,
         e: torch.Tensor,
         loop_idx: int = 0,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
-        """Run one recurrent core iteration, returning ``(h_next, max_attn_logit, mor_mask, mor_scores)``."""
+    ) -> tuple[torch.Tensor, list[torch.Tensor], torch.Tensor | None, torch.Tensor | None]:
+        """Run one recurrent core iteration, returning ``(h_next, core_block_maxes, mor_mask, mor_scores)``."""
         regime = self.config.loop_regime
         mor_mask: torch.Tensor | None = None
         mor_scores: torch.Tensor | None = None
 
         if regime == "huginn_dory" and self.input_injector is not None:
             h_in = self.input_injector(h, e)
-            h_next, max_logit = self._run_core_blocks(h_in)
-            return h_next, max_logit, None, None
+            h_next, block_maxes = self._run_core_blocks_with_logits(h_in)
+            return h_next, block_maxes, None, None
 
         if regime == "mor_expert_choice" and self.mor_router is not None:
             batch_size, seq_len, d_model = h.shape
@@ -298,22 +316,24 @@ class LoopChessTransformer(nn.Module):
             k_r = self._mor_capacity(loop_idx)
 
             if k_r >= seq_len:
-                h_updated, max_logit = self._run_core_blocks(h)
+                h_updated, block_maxes = self._run_core_blocks_with_logits(h)
                 mor_mask = torch.ones((batch_size, seq_len), dtype=h.dtype, device=h.device)
-                h_next = h + (h_updated - h) * mor_scores.unsqueeze(-1)
-                return h_next, max_logit, mor_mask, mor_scores
+                h_next = h + ((h_updated - h) * mor_scores.unsqueeze(-1)).to(h.dtype)
+                return h_next, block_maxes, mor_mask, mor_scores
 
             topk_vals, topk_idx = torch.topk(mor_scores, k=k_r, dim=-1)  # (B, k_r)
             gather_idx = topk_idx.unsqueeze(-1).expand(-1, -1, d_model)  # (B, k_r, d)
             h_active = torch.gather(h, dim=1, index=gather_idx)  # (B, k_r, d)
-            h_updated, max_logit = self._run_core_blocks(h_active, active_indices=topk_idx)
+            h_updated, block_maxes = self._run_core_blocks_with_logits(
+                h_active, active_indices=topk_idx
+            )
 
-            gated_delta = (h_updated - h_active) * topk_vals.unsqueeze(-1)
+            gated_delta = ((h_updated - h_active) * topk_vals.unsqueeze(-1)).to(h.dtype)
             h_next = h.scatter_add(1, gather_idx, gated_delta)
 
             mor_mask = torch.zeros((batch_size, seq_len), dtype=h.dtype, device=h.device)
             mor_mask.scatter_(1, topk_idx, 1.0)
-            return h_next, max_logit, mor_mask, mor_scores
+            return h_next, block_maxes, mor_mask, mor_scores
 
         if (
             regime == "uploop_loopres"
@@ -323,14 +343,27 @@ class LoopChessTransformer(nn.Module):
             r_clamped = min(max(loop_idx, 0), self.config.max_loops - 1)
             idx_t = torch.tensor(r_clamped, device=h.device, dtype=torch.long)
             h_in = h + self.loop_embed(idx_t).view(1, 1, -1)
-            h_core, max_logit = self._run_core_blocks(h_in)
+            h_core, block_maxes = self._run_core_blocks_with_logits(h_in)
             scale = self.loop_res_scales[r_clamped].view(1, 1, -1)
-            h_next = h + scale * (h_core - h)
-            return h_next, max_logit, None, None
+            h_next = h + (scale * (h_core - h)).to(h.dtype)
+            return h_next, block_maxes, None, None
 
         # Default / ouro_halt / none: standard recurrent core iteration
-        h_next, max_logit = self._run_core_blocks(h)
-        return h_next, max_logit, None, None
+        h_next, block_maxes = self._run_core_blocks_with_logits(h)
+        return h_next, block_maxes, None, None
+
+    def _forward_core_step_with_meta(
+        self,
+        h: torch.Tensor,
+        e: torch.Tensor,
+        loop_idx: int = 0,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        """Run one recurrent core iteration, returning ``(h_next, max_attn_logit, mor_mask, mor_scores)``."""
+        h_next, block_maxes, mor_mask, mor_scores = self._forward_core_step_full(
+            h, e, loop_idx=loop_idx
+        )
+        max_logit = torch.stack(block_maxes).amax() if block_maxes else h.new_zeros(())
+        return h_next, max_logit, mor_mask, mor_scores
 
     def forward_core_step(
         self,
@@ -339,18 +372,27 @@ class LoopChessTransformer(nn.Module):
         loop_idx: int = 0,
     ) -> torch.Tensor:
         """Run one recurrent core iteration (also used by split ONNX WebGPU export)."""
-        h_next, _, _, _ = self._forward_core_step_with_meta(h, e, loop_idx=loop_idx)
+        h_next, _, _, _ = self._forward_core_step_full(h, e, loop_idx=loop_idx)
         return h_next
+
+    def _forward_coda_with_logits(
+        self,
+        h: torch.Tensor,
+    ) -> tuple[dict[str, torch.Tensor], list[torch.Tensor]]:
+        coda_maxes: list[torch.Tensor] = []
+        for block in self.coda_blocks:
+            h, block_max = block(h)
+            coda_maxes.append(block_max)
+        h = self.final_norm(h)
+        outputs = self.heads(h)
+        outputs["max_attn_logit"] = (
+            torch.stack(coda_maxes).amax() if coda_maxes else h.new_zeros(())
+        )
+        return outputs, coda_maxes
 
     def forward_coda(self, h: torch.Tensor) -> dict[str, torch.Tensor]:
         """Apply coda blocks, final RMSNorm, and multi-task output heads."""
-        max_logit = h.new_zeros(())
-        for block in self.coda_blocks:
-            h, block_max = block(h)
-            max_logit = torch.maximum(max_logit, block_max)
-        h = self.final_norm(h)
-        outputs = self.heads(h)
-        outputs["max_attn_logit"] = max_logit
+        outputs, _ = self._forward_coda_with_logits(h)
         return outputs
 
     def _resolve_num_loops(self, num_loops: int | None) -> int:
@@ -411,14 +453,15 @@ class LoopChessTransformer(nn.Module):
     ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
         """Run full prelude -> R core loops -> coda and return ``(outputs, trajectory)``."""
         r_total = self._resolve_num_loops(num_loops)
-        e = self.forward_prelude(x)
+        e, prelude_maxes = self._forward_prelude_with_logits(x)
         h = e
 
         states: list[torch.Tensor] = [h]
         loop_outputs: list[dict[str, torch.Tensor]] = []
         mor_masks: list[torch.Tensor] = []
         mor_scores: list[torch.Tensor] = []
-        max_logit = h.new_zeros(())
+        core_maxes: list[torch.Tensor] | None = None
+        coda_maxes: list[torch.Tensor] | None = None
 
         # Truncated BPTT for Huginn/Dory during training: detach first R - k loops.
         detach_before = 0
@@ -434,17 +477,23 @@ class LoopChessTransformer(nn.Module):
         for loop_idx in range(r_total):
             if detach_before > 0 and loop_idx < detach_before:
                 with torch.no_grad():
-                    h, step_max, mask, scores = self._forward_core_step_with_meta(
+                    h, step_core_maxes, mask, scores = self._forward_core_step_full(
                         h, e, loop_idx=loop_idx
                     )
                 if loop_idx == detach_before - 1:
                     h = h.detach()
             else:
-                h, step_max, mask, scores = self._forward_core_step_with_meta(
+                h, step_core_maxes, mask, scores = self._forward_core_step_full(
                     h, e, loop_idx=loop_idx
                 )
 
-            max_logit = torch.maximum(max_logit, step_max)
+            if core_maxes is None:
+                core_maxes = list(step_core_maxes)
+            else:
+                core_maxes = [
+                    torch.maximum(prev, cur)
+                    for prev, cur in zip(core_maxes, step_core_maxes, strict=True)
+                ]
             states.append(h)
 
             if mask is not None:
@@ -452,22 +501,37 @@ class LoopChessTransformer(nn.Module):
             if scores is not None:
                 mor_scores.append(scores)
             if eval_each_loop:
-                out_r = self.forward_coda(h)
-                out_r["max_attn_logit"] = torch.maximum(out_r["max_attn_logit"], max_logit)
+                out_r, step_coda_maxes = self._forward_coda_with_logits(h)
+                if coda_maxes is None:
+                    coda_maxes = list(step_coda_maxes)
+                else:
+                    coda_maxes = [
+                        torch.maximum(prev, cur)
+                        for prev, cur in zip(coda_maxes, step_coda_maxes, strict=True)
+                    ]
                 loop_outputs.append(out_r)
 
         if loop_outputs:
-            outputs = loop_outputs[-1]
+            outputs = dict(loop_outputs[-1])
         else:
-            outputs = self.forward_coda(h)
-            outputs["max_attn_logit"] = torch.maximum(outputs["max_attn_logit"], max_logit)
+            outputs, coda_maxes = self._forward_coda_with_logits(h)
             loop_outputs = [outputs]
+
+        all_block_maxes = prelude_maxes + (core_maxes or []) + (coda_maxes or [])
+        if all_block_maxes:
+            layer_max = torch.stack(all_block_maxes)
+            overall_max = layer_max.amax()
+        else:
+            layer_max = h.new_zeros((0,))
+            overall_max = h.new_zeros(())
+
+        outputs["layer_max_attn_logits"] = layer_max
+        outputs["max_attn_logit"] = overall_max
 
         halt_probs: torch.Tensor | None = None
         survival_probs: torch.Tensor | None = None
         if self.config.loop_regime == "ouro_halt" and self.halting_gate is not None:
             halt_probs, survival_probs = self._compute_halting_distribution(states[1:])
-            outputs = dict(outputs)
             outputs["halt_probs"] = halt_probs
 
         square_recursion_counts: torch.Tensor | None = None
@@ -483,7 +547,8 @@ class LoopChessTransformer(nn.Module):
             "mor_scores": mor_scores if mor_scores else None,
             "square_recursion_counts": square_recursion_counts,
             "num_loops": r_total,
-            "max_attn_logit": outputs["max_attn_logit"],
+            "max_attn_logit": overall_max,
+            "layer_max_attn_logits": layer_max,
         }
         return outputs, trajectory
 
@@ -491,9 +556,23 @@ class LoopChessTransformer(nn.Module):
         self,
         x: torch.Tensor,
         num_loops: int | None = None,
-    ) -> dict[str, torch.Tensor]:
-        """Forward pass returning multi-task head outputs dict."""
-        outputs, _ = self.forward_trajectory(x, num_loops=num_loops)
+        *,
+        return_loop_outputs: bool = False,
+    ) -> dict[str, Any]:
+        """Forward pass returning multi-task head outputs dict.
+
+        When ``return_loop_outputs=True``, includes ``"loop_outputs"`` (list of
+        per-loop head output dicts) for Ouro deep per-loop supervision while
+        keeping default ``forward()`` output keys 100% backward-compatible.
+        """
+        outputs, trajectory = self.forward_trajectory(
+            x,
+            num_loops=num_loops,
+            compute_all_loop_outputs=return_loop_outputs,
+        )
+        if return_loop_outputs:
+            outputs = dict(outputs)
+            outputs["loop_outputs"] = trajectory["loop_outputs"]
         return outputs
 
 

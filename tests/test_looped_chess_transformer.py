@@ -588,3 +588,158 @@ def test_upcycle_dense_to_loop_depth_splits(n_layers: int, exp_p: int, exp_k: in
         out = looped(x, num_loops=2)
     assert out["policy_logits"].shape == (1, 32)
     assert torch.isfinite(out["policy_logits"]).all()
+
+
+# ---------------------------------------------------------------------------
+# Stage A Regression Tests (Fixes A2, A3, A5, A8, A10)
+# ---------------------------------------------------------------------------
+
+
+def test_rmsnorm_and_chess_block_preserve_bf16_under_autocast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix A2: RMSNorm under BF16 autocast returns bf16 and keeps q/k/v in bf16 into SDPA."""
+    from chessfm.chess_transformer import model as model_mod
+    from chessfm.chess_transformer.model import ChessBlock
+    from chessfm.chess_transformer.smolgen import RMSNorm, attention_with_bias
+
+    norm = RMSNorm(32)
+    x_bf16 = torch.randn(2, 64, 32, dtype=torch.bfloat16)
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        y = norm(x_bf16)
+    assert y.dtype == torch.bfloat16
+
+    seen_dtypes: list[tuple[torch.dtype, torch.dtype, torch.dtype]] = []
+
+    def _spy_attn(q, k, v, *args, **kwargs):
+        seen_dtypes.append((q.dtype, k.dtype, v.dtype))
+        return attention_with_bias(q, k, v, *args, **kwargs)
+
+    monkeypatch.setattr(model_mod, "attention_with_bias", _spy_attn)
+    cfg = _tiny_loop_config(loop_regime="none")
+    block = ChessBlock(cfg)
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        h_out, _ = block(torch.randn(2, 64, cfg.d_model, dtype=torch.bfloat16))
+    assert seen_dtypes == [(torch.bfloat16, torch.bfloat16, torch.bfloat16)]
+    assert h_out.dtype == torch.bfloat16
+
+
+def test_ouro_halt_train_step_produces_nonzero_halting_gate_gradients() -> None:
+    """Fix A3: train_step uses Ouro deep per-loop supervision so halting_gate.proj trains."""
+    from chessfm.chess_transformer.heads import ChessMultiTaskLoss
+    from chessfm.chess_transformer.train import train_step
+
+    torch.manual_seed(101)
+    cfg = _tiny_loop_config(loop_regime="ouro_halt", default_loops=3, num_policy_moves=64)
+    model = LoopChessTransformer(cfg).train()
+    loss_fn = ChessMultiTaskLoss(cfg)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+
+    x = _dummy_board(batch_size=2, channels=cfg.input_channels, seed=11)
+    targets = {
+        "target_move": torch.tensor([1, 5], dtype=torch.long),
+        "wdl_targets": torch.tensor([[0.5, 0.3, 0.2], [0.2, 0.5, 0.3]], dtype=torch.float32),
+        "win_prob_01": torch.tensor([0.65, 0.45], dtype=torch.float32),
+        "mlh_plies": torch.tensor([24, 30], dtype=torch.long),
+        "pv_moves": torch.tensor([[2, 3], [4, 5]], dtype=torch.long),
+    }
+
+    assert model.halting_gate is not None
+    w_before = model.halting_gate.proj.weight.detach().clone()
+    metrics = train_step(model, (x, targets), loss_fn, opt, precision="fp32")
+
+    assert math.isfinite(metrics["loss"])
+    assert "ouro_expected_loss" in metrics
+    assert "ouro_entropy" in metrics
+    assert "ouro_mean_loops" in metrics
+    assert model.halting_gate.proj.weight.grad is not None
+    assert float(model.halting_gate.proj.weight.grad.abs().sum().item()) > 0.0
+    assert not torch.equal(model.halting_gate.proj.weight.detach(), w_before)
+
+
+def test_looped_model_emits_per_block_layer_max_attn_logits_and_qk_clip_clips_core_coda() -> None:
+    """Fix A8: LoopChessTransformer emits layer_max_attn_logits across prelude+core+coda."""
+    from chessfm.chess_transformer.train import _maybe_apply_qk_clip
+
+    torch.manual_seed(102)
+    cfg = _tiny_loop_config(
+        loop_regime="ouro_halt",
+        n_prelude=1,
+        n_core=2,
+        n_coda=1,
+        default_loops=3,
+    )
+    model = LoopChessTransformer(cfg).eval()
+    x = _dummy_board(batch_size=2, channels=cfg.input_channels, seed=12)
+
+    with torch.no_grad():
+        out, traj = model.forward_trajectory(x, num_loops=3)
+    expected_blocks = cfg.n_prelude + cfg.n_core + cfg.n_coda
+    assert "layer_max_attn_logits" in out
+    assert out["layer_max_attn_logits"].shape == (expected_blocks,)
+    assert torch.allclose(out["max_attn_logit"], out["layer_max_attn_logits"].amax(), atol=0.0)
+    assert torch.equal(traj["layer_max_attn_logits"], out["layer_max_attn_logits"])
+
+    # Clip ONLY core block 1 (index 2) and coda block 0 (index 3); leave prelude 0 & core 0 untouched
+    prelude0_before = model.prelude_blocks[0].qkv_proj.weight.detach().clone()
+    core0_before = model.core_blocks[0].qkv_proj.weight.detach().clone()
+    core1_before = model.core_blocks[1].qkv_proj.weight.detach().clone()
+    coda0_before = model.coda_blocks[0].qkv_proj.weight.detach().clone()
+
+    fake_out = {
+        "layer_max_attn_logits": torch.tensor([10.0, 20.0, 200.0, 400.0]),
+        "max_attn_logit": torch.tensor(400.0),
+    }
+    max_val = _maybe_apply_qk_clip(model, fake_out, qk_clip_tau=100.0)
+    assert max_val == pytest.approx(400.0)
+
+    assert torch.equal(model.prelude_blocks[0].qkv_proj.weight, prelude0_before)
+    assert torch.equal(model.core_blocks[0].qkv_proj.weight, core0_before)
+
+    qk_rows = (2 * core1_before.shape[0]) // 3
+    assert torch.allclose(
+        model.core_blocks[1].qkv_proj.weight[:qk_rows],
+        core1_before[:qk_rows] * math.sqrt(100.0 / 200.0),
+        atol=1e-6,
+    )
+    assert torch.equal(model.core_blocks[1].qkv_proj.weight[qk_rows:], core1_before[qk_rows:])
+    assert torch.allclose(
+        model.coda_blocks[0].qkv_proj.weight[:qk_rows],
+        coda0_before[:qk_rows] * math.sqrt(100.0 / 400.0),
+        atol=1e-6,
+    )
+    assert torch.equal(model.coda_blocks[0].qkv_proj.weight[qk_rows:], coda0_before[qk_rows:])
+
+
+@pytest.mark.parametrize("injection_type", ["concat", "ortho_inj", "dory_ngpt"])
+def test_huginn_dory_explicit_num_loops_traces_with_zero_dynamo_breaks(
+    injection_type: str,
+) -> None:
+    """Fix A5: Passing explicit num_loops to huginn_dory yields 0 torch._dynamo graph breaks."""
+    cfg = _tiny_loop_config(
+        loop_regime="huginn_dory",
+        injection_type=injection_type,
+        default_loops=3,
+        bptt_k=2,
+    )
+    model = LoopChessTransformer(cfg).train()
+    x = _dummy_board(batch_size=2, channels=cfg.input_channels, seed=13)
+
+    explanation = torch._dynamo.explain(model)(x, num_loops=3)
+    assert explanation.graph_break_count == 0
+
+
+def test_mor_expert_choice_bf16_autocast_scatter_add_safety() -> None:
+    """Fix A10: mor_expert_choice casts gated_delta to h.dtype under BF16 autocast."""
+    cfg = _tiny_loop_config(
+        loop_regime="mor_expert_choice",
+        default_loops=3,
+        mor_schedule=(64, 16, 8),
+    )
+    model = LoopChessTransformer(cfg).train()
+    x = _dummy_board(batch_size=2, channels=cfg.input_channels, seed=14)
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out = model(x, num_loops=3)
+    assert torch.isfinite(out["policy_logits"]).all()
+    out["policy_logits"].float().pow(2).mean().backward()
+    assert model.mor_router is not None and model.mor_router.weight.grad is not None

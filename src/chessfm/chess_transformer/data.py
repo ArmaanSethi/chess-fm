@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
+import threading
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -21,7 +23,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from chessfm.coach.classifier import win_prob_from_cp
+from chessfm.coach.classifier import _LICHESS_CP_COEFF
 
 # ---------------------------------------------------------------------------
 # Exact 64-byte ChessPos64 binary record layout (Spec 6.1)
@@ -667,29 +669,76 @@ def _unpack_to_planes_tensor(
     return planes
 
 
-def unpack_records_batch(
-    records: np.ndarray,
-) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-    """Vectorized unpack of a 1D ``CHESSPOS64_DTYPE`` batch into ``(x_planes, targets_dict)``."""
-    arr = np.ascontiguousarray(records, dtype=CHESSPOS64_DTYPE)
-    nibbles = torch.from_numpy(arr["board_nibbles"].copy())
-    meta = torch.from_numpy(arr["meta_flags"].copy())
-    ep = torch.from_numpy(arr["ep_square"].copy())
-    rule50 = torch.from_numpy(arr["rule50"].copy())
+def _cp_to_win_prob_01_np(cp: np.ndarray) -> np.ndarray:
+    """Vectorized NumPy conversion of centipawns to win probability in ``[0.0, 1.0]``."""
+    cp_f64 = np.asarray(cp, dtype=np.float64)
+    exponent = np.clip(-_LICHESS_CP_COEFF * cp_f64, -500.0, 500.0)
+    prob = 0.5 + 0.5 * (2.0 / (1.0 + np.exp(exponent)) - 1.0)
+    prob = np.where(cp_f64 > 30000.0, 1.0, prob)
+    prob = np.where(cp_f64 < -30000.0, 0.0, prob)
+    return np.clip(prob, 0.0, 1.0).astype(np.float32)
 
-    x_planes = _unpack_to_planes_tensor(nibbles, meta, ep, rule50)
 
+def unpack_chesspos64_to_planes_branchless(
+    board_nibbles: torch.Tensor,
+    meta_flags: torch.Tensor,
+    ep_square: torch.Tensor,
+    rule50: torch.Tensor,
+) -> torch.Tensor:
+    """Branchless, GPU-sync-free unpack of ``ChessPos64`` fields to ``(B, 64, 112)`` float32 planes."""
+    if board_nibbles.ndim != 2 or board_nibbles.shape[1] != 32:
+        raise ValueError(f"Expected board_nibbles shape (B, 32), got {tuple(board_nibbles.shape)}")
+
+    bsz = board_nibbles.shape[0]
+    device = board_nibbles.device
+
+    raw = board_nibbles.to(torch.long)
+    squares = torch.stack((raw & 0x0F, (raw >> 4) & 0x0F), dim=-1).reshape(bsz, NUM_SQUARES)
+    planes = torch.zeros((bsz, NUM_SQUARES, NUM_PLANES), dtype=torch.float32, device=device)
+
+    piece_codes = torch.arange(1, 13, device=device, dtype=torch.long).view(1, 1, 12)
+    cur_pieces = (squares.unsqueeze(-1) == piece_codes).to(torch.float32)
+    planes[:, :, 0:12] = cur_pieces
+
+    # Channel 12: branchless en-passant scatter (zero host-device sync)
+    ep = ep_square.to(torch.long)
+    has_ep = (ep < NUM_SQUARES).to(torch.float32).unsqueeze(1)
+    ep_safe = ep.clamp(0, NUM_SQUARES - 1).unsqueeze(1)
+    planes[:, :, 12].scatter_(1, ep_safe, has_ep)
+
+    # Channels 13..96: Mode 0 copies current pieces into all 7 history slots
+    planes[:, :, 13:97] = cur_pieces.repeat(1, 1, 7)
+
+    # Channels 97..98: repetition count bits 5..6
+    flags = meta_flags.to(torch.long)
+    rep_count = (flags >> 5) & 0x03
+    planes[:, :, 97] = (rep_count >= 1).to(torch.float32).unsqueeze(-1)
+    planes[:, :, 98] = (rep_count >= 2).to(torch.float32).unsqueeze(-1)
+
+    # Channels 105..108: 4 castling rights (own_K, own_Q, opp_K, opp_Q)
+    for bit in range(4):
+        planes[:, :, 105 + bit] = ((flags >> bit) & 1).to(torch.float32).unsqueeze(-1)
+
+    # Channel 109: original_side_to_move (bit 4)
+    planes[:, :, 109] = ((flags >> 4) & 1).to(torch.float32).unsqueeze(-1)
+    # Channel 110: normalized rule50
+    planes[:, :, 110] = (rule50.to(torch.float32).clamp(0.0, 100.0) / 100.0).unsqueeze(-1)
+    # Channel 111: history_valid_mask = 0.0 for Mode 0
+    return planes
+
+
+def _unpack_targets_from_records(arr: np.ndarray) -> dict[str, torch.Tensor]:
+    """Extract target tensors from a contiguous 1D ``CHESSPOS64_DTYPE`` array."""
     w = arr["wdl_wd"][:, 0].astype(np.float32) / WDL_SCALE
     d = arr["wdl_wd"][:, 1].astype(np.float32) / WDL_SCALE
     loss_p = np.clip(1.0 - w - d, 0.0, 1.0)
     wdl = np.stack([w, d, loss_p], axis=-1)
 
     cp = arr["cp_eval"].astype(np.float32)
-    win_prob = np.array([win_prob_from_cp(float(c)) / 100.0 for c in cp], dtype=np.float32)
-
+    win_prob = _cp_to_win_prob_01_np(cp)
     mlh_mask = arr["mlh_plies"] != UNLABELED_MLH
 
-    targets: dict[str, torch.Tensor] = {
+    return {
         "target_move": torch.from_numpy(arr["target_move"].astype(np.int64)),
         "wdl_targets": torch.from_numpy(wdl),
         "win_prob_01": torch.from_numpy(win_prob),
@@ -701,6 +750,59 @@ def unpack_records_batch(
         "soft_top2_moves": torch.from_numpy(arr["soft_top2_moves"].astype(np.int64)),
         "soft_probs": torch.from_numpy(arr["soft_probs_u8"].astype(np.float32) / 255.0),
     }
+
+
+def unpack_records_to_raw_tensors(
+    records: np.ndarray,
+    *,
+    pin_memory: bool = False,
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Pack a 1D ``CHESSPOS64_DTYPE`` batch into compact raw input tensors for GPU unpacking.
+
+    Transfers only ``35 B/pos`` (uint8 nibbles + flags + ep + rule50) instead of
+    ``28.6 KB/pos`` unpacked float32 planes, eliminating >99% of host-to-device bandwidth.
+    """
+    arr = np.ascontiguousarray(records, dtype=CHESSPOS64_DTYPE)
+    raw_inputs: dict[str, torch.Tensor] = {
+        "board_nibbles": torch.from_numpy(arr["board_nibbles"].copy()),
+        "meta_flags": torch.from_numpy(arr["meta_flags"].copy()),
+        "ep_square": torch.from_numpy(arr["ep_square"].copy()),
+        "rule50": torch.from_numpy(arr["rule50"].copy()),
+    }
+    targets = _unpack_targets_from_records(arr)
+    if pin_memory and torch.cuda.is_available():
+        raw_inputs = {k: v.pin_memory() for k, v in raw_inputs.items()}
+        targets = {k: v.pin_memory() for k, v in targets.items()}
+    return raw_inputs, targets
+
+
+def unpack_raw_batch_on_device(
+    raw_inputs: dict[str, torch.Tensor],
+    targets: dict[str, torch.Tensor],
+    device: torch.device,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    """Move compact raw tensors to ``device`` and unpack ``(B, 64, 112)`` planes directly on-device."""
+    nibbles = raw_inputs["board_nibbles"].to(device, non_blocking=True)
+    meta = raw_inputs["meta_flags"].to(device, non_blocking=True)
+    ep = raw_inputs["ep_square"].to(device, non_blocking=True)
+    rule50 = raw_inputs["rule50"].to(device, non_blocking=True)
+    x_planes = unpack_chesspos64_to_planes_branchless(nibbles, meta, ep, rule50)
+    dev_targets = {k: v.to(device, non_blocking=True) for k, v in targets.items()}
+    return x_planes, dev_targets
+
+
+def unpack_records_batch(
+    records: np.ndarray,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    """Vectorized unpack of a 1D ``CHESSPOS64_DTYPE`` batch into ``(x_planes, targets_dict)``."""
+    arr = np.ascontiguousarray(records, dtype=CHESSPOS64_DTYPE)
+    nibbles = torch.from_numpy(arr["board_nibbles"].copy())
+    meta = torch.from_numpy(arr["meta_flags"].copy())
+    ep = torch.from_numpy(arr["ep_square"].copy())
+    rule50 = torch.from_numpy(arr["rule50"].copy())
+
+    x_planes = _unpack_to_planes_tensor(nibbles, meta, ep, rule50)
+    targets = _unpack_targets_from_records(arr)
     return x_planes, targets
 
 
@@ -747,3 +849,281 @@ class ChessPos64Dataset(Dataset[tuple[torch.Tensor, dict[str, torch.Tensor]]]):
         x_planes, targets = unpack_records_batch(rec)
         squeezed_targets = {k: v.squeeze(0) for k, v in targets.items()}
         return x_planes.squeeze(0), squeezed_targets
+
+
+class FastShardBatchLoader:
+    """High-throughput memmap block-buffered ``ChessPos64`` batch loader.
+
+    Replaces per-sample Python ``DataLoader`` indexing (which allocates a 1.25 GB
+    ``randperm`` over 156M records and bottlenecks H100 at ~1,050 pos/s) with
+    sequential OS-friendly memmap block reads, deterministic O(1)-size Gate K3
+    cursor state (``get_state`` / ``set_state``), optional background prefetching,
+    and optional compact raw-tensor mode (``unpack_on_device=True``).
+    """
+
+    def __init__(
+        self,
+        shard_paths: str | Path | Sequence[str | Path],
+        batch_size: int,
+        *,
+        seed: int = 42,
+        shuffle: bool = True,
+        block_records: int = 16_384,
+        unpack_on_device: bool = True,
+        prefetch_batches: int = 0,
+        pin_memory: bool = False,
+        infinite: bool = True,
+    ) -> None:
+        if isinstance(shard_paths, (str, Path)):
+            paths = [Path(shard_paths)]
+        else:
+            paths = [Path(p) for p in shard_paths]
+        if not paths:
+            raise ValueError("At least one shard path is required")
+        if batch_size <= 0:
+            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        if block_records <= 0:
+            raise ValueError(f"block_records must be positive, got {block_records}")
+        if prefetch_batches < 0:
+            raise ValueError(f"prefetch_batches must be non-negative, got {prefetch_batches}")
+
+        self.shard_paths = tuple(paths)
+        self.batch_size = int(batch_size)
+        self.seed = int(seed)
+        self.shuffle = bool(shuffle)
+        self.block_records = int(block_records)
+        self.unpack_on_device = bool(unpack_on_device)
+        self.prefetch_batches = int(prefetch_batches)
+        self.pin_memory = bool(pin_memory)
+        self.infinite = bool(infinite)
+
+        self._memmaps: list[np.memmap] = []
+        self._blocks: list[tuple[int, int, int]] = []
+        total = 0
+        for p in self.shard_paths:
+            mm = np.memmap(p, dtype=CHESSPOS64_DTYPE, mode="r")
+            n = int(mm.shape[0])
+            if n == 0:
+                continue
+            self._memmaps.append(mm)
+            total += n
+            pos = 0
+            while pos < n:
+                end = min(pos + self.block_records, n)
+                self._blocks.append((len(self._memmaps) - 1, pos, end))
+                pos = end
+        if total == 0:
+            raise ValueError("All provided ChessPos64 shards are empty")
+        self._total = total
+
+        # Deterministic producer cursor state
+        self._epoch: int = -1
+        self._block_order: np.ndarray = np.arange(len(self._blocks), dtype=np.int64)
+        self._block_cursor: int = 0
+        self._in_block_cursor: int = 0
+        self._current_block_data: np.ndarray | None = None
+        self._steps_yielded: int = 0
+
+        # Committed cursor state (matches the last batch returned to the caller, even with prefetch)
+        self._committed_state: dict[str, Any] = self._snapshot_producer_state()
+
+        # Optional background prefetch thread state
+        self._prefetch_queue: queue.Queue[Any] | None = None
+        self._prefetch_stop: threading.Event | None = None
+        self._prefetch_thread: threading.Thread | None = None
+
+    def __len__(self) -> int:
+        return self._total
+
+    def _snapshot_producer_state(self) -> dict[str, Any]:
+        return {
+            "seed": self.seed,
+            "epoch": int(self._epoch),
+            "block_cursor": int(self._block_cursor),
+            "in_block_cursor": int(self._in_block_cursor),
+            "steps_yielded": int(self._steps_yielded),
+        }
+
+    def get_state(self) -> dict[str, Any]:
+        """Return a tiny, JSON/pickle-safe cursor dict for Gate K3 bit-exact resume."""
+        return dict(self._committed_state)
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        """Restore deterministic cursor state and reset any active prefetch queue."""
+        self.close()
+        self.seed = int(state.get("seed", self.seed))
+        self._epoch = int(state.get("epoch", -1))
+        self._block_cursor = int(state.get("block_cursor", 0))
+        self._in_block_cursor = int(state.get("in_block_cursor", 0))
+        self._steps_yielded = int(state.get("steps_yielded", 0))
+        self._current_block_data = None
+
+        if self._epoch >= 0:
+            self._block_order = self._make_block_order(self._epoch)
+        else:
+            self._block_order = np.arange(len(self._blocks), dtype=np.int64)
+        self._committed_state = self._snapshot_producer_state()
+
+    def _make_block_order(self, epoch: int) -> np.ndarray:
+        n_blocks = len(self._blocks)
+        if not self.shuffle:
+            return np.arange(n_blocks, dtype=np.int64)
+        rng = np.random.default_rng(self.seed + epoch * 1_000_003)
+        return rng.permutation(n_blocks).astype(np.int64)
+
+    def _load_current_block(self) -> np.ndarray:
+        if self._epoch < 0 or self._block_cursor >= len(self._block_order):
+            if not self.infinite and self._epoch >= 0:
+                raise StopIteration
+            self._epoch += 1
+            self._block_order = self._make_block_order(self._epoch)
+            self._block_cursor = 0
+            self._in_block_cursor = 0
+            self._current_block_data = None
+
+        if self._current_block_data is None:
+            b_idx = int(self._block_order[self._block_cursor])
+            shard_idx, start_rec, end_rec = self._blocks[b_idx]
+            raw_slice = np.array(
+                self._memmaps[shard_idx][start_rec:end_rec], dtype=CHESSPOS64_DTYPE
+            )
+            if self.shuffle and len(raw_slice) > 1:
+                rng = np.random.default_rng((self.seed, self._epoch, self._block_cursor))
+                raw_slice = raw_slice[rng.permutation(len(raw_slice))]
+            self._current_block_data = raw_slice
+        return self._current_block_data
+
+    def _draw_records_batch(self) -> np.ndarray:
+        chunks: list[np.ndarray] = []
+        remaining = self.batch_size
+        while remaining > 0:
+            try:
+                block = self._load_current_block()
+            except StopIteration:
+                if chunks:
+                    break
+                raise
+            avail = len(block) - self._in_block_cursor
+            if avail <= 0:
+                self._block_cursor += 1
+                self._in_block_cursor = 0
+                self._current_block_data = None
+                continue
+            take = min(remaining, avail)
+            chunks.append(block[self._in_block_cursor : self._in_block_cursor + take])
+            self._in_block_cursor += take
+            remaining -= take
+            if self._in_block_cursor >= len(block):
+                self._block_cursor += 1
+                self._in_block_cursor = 0
+                self._current_block_data = None
+
+        self._steps_yielded += 1
+        if len(chunks) == 1:
+            return np.ascontiguousarray(chunks[0], dtype=CHESSPOS64_DTYPE)
+        return np.ascontiguousarray(np.concatenate(chunks, axis=0), dtype=CHESSPOS64_DTYPE)
+
+    def _format_records(
+        self, recs: np.ndarray
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        if self.unpack_on_device:
+            return unpack_records_to_raw_tensors(recs, pin_memory=self.pin_memory)
+        x_planes, targets = unpack_records_batch(recs)
+        if self.pin_memory and torch.cuda.is_available():
+            x_planes = x_planes.pin_memory()
+            targets = {k: v.pin_memory() for k, v in targets.items()}
+        return x_planes, targets
+
+    def _start_prefetch(self) -> None:
+        if self._prefetch_thread is not None and self._prefetch_thread.is_alive():
+            return
+        q: queue.Queue[Any] = queue.Queue(maxsize=self.prefetch_batches)
+        stop_ev = threading.Event()
+        self._prefetch_queue = q
+        self._prefetch_stop = stop_ev
+
+        def _worker() -> None:
+            try:
+                while not stop_ev.is_set():
+                    try:
+                        recs = self._draw_records_batch()
+                    except StopIteration:
+                        while not stop_ev.is_set():
+                            try:
+                                q.put(("STOP", None), timeout=0.05)
+                                break
+                            except queue.Full:
+                                continue
+                        return
+                    formatted = self._format_records(recs)
+                    state_snap = self._snapshot_producer_state()
+                    while not stop_ev.is_set():
+                        try:
+                            q.put(("BATCH", (formatted, state_snap)), timeout=0.05)
+                            break
+                        except queue.Full:
+                            continue
+            except Exception as exc:  # pragma: no cover - defensive worker propagation
+                try:
+                    q.put(("ERR", exc), timeout=0.2)
+                except queue.Full:
+                    pass
+
+        t = threading.Thread(target=_worker, name="chesspos64-prefetch", daemon=True)
+        self._prefetch_thread = t
+        t.start()
+
+    def close(self) -> None:
+        """Stop any background prefetch worker cleanly."""
+        if self._prefetch_stop is not None:
+            self._prefetch_stop.set()
+        if self._prefetch_queue is not None:
+            while True:
+                try:
+                    self._prefetch_queue.get_nowait()
+                except queue.Empty:
+                    break
+        if self._prefetch_thread is not None and self._prefetch_thread.is_alive():
+            self._prefetch_thread.join(timeout=2.0)
+        self._prefetch_thread = None
+        self._prefetch_queue = None
+        self._prefetch_stop = None
+
+    def next_batch(
+        self,
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        """Return the next formatted batch and advance committed Gate K3 state."""
+        if self.prefetch_batches > 0:
+            self._start_prefetch()
+            assert self._prefetch_queue is not None
+            kind, payload = self._prefetch_queue.get()
+            if kind == "STOP":
+                self.close()
+                raise StopIteration
+            if kind == "ERR":  # pragma: no cover
+                self.close()
+                raise payload
+            batch, state_snap = payload
+            self._committed_state = state_snap
+            return batch
+
+        recs = self._draw_records_batch()
+        batch = self._format_records(recs)
+        self._committed_state = self._snapshot_producer_state()
+        return batch
+
+    def __iter__(
+        self,
+    ) -> Iterator[tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, torch.Tensor]]]:
+        return self
+
+    def __next__(
+        self,
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        return self.next_batch()
+
+    def __del__(self) -> None:  # pragma: no cover
+        try:
+            self.close()
+        except Exception:
+            pass

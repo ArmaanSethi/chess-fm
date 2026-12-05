@@ -101,8 +101,12 @@ VALID_TASKS = (
     "upload-hf",
     "pretrain-chessformer",
     "pretrain-loopchess",
+    "pretrain-batch",
     "k5-speed-probe",
     "pack-shards",
+    "upload-kaggle",
+    "export-chessformer-onnx",
+    "v2-eval-interp",
 )
 
 MODAL_FREE_TIER_MONTHLY_USD: float = 30.0
@@ -139,6 +143,26 @@ def build_pretrain_cmd(
     lr: float = 3e-4,
     looped: bool = False,
     speed_probe: bool = False,
+    compile_model: bool = False,
+    compile_mode: str = "",
+    optimizer: str = "",
+    lr_muon: float | None = None,
+    bias_type: str = "",
+    loop_regime: str = "",
+    injection_type: str = "",
+    num_loops: int | None = None,
+    warmup_steps: int | None = None,
+    cooldown_steps: int | None = None,
+    val_dir: str = "",
+    val_every: int | None = None,
+    log_every: int | None = None,
+    save_every: int | None = None,
+    seed: int | None = None,
+    precision: str = "",
+    resume: str = "",
+    report_out: str = "",
+    warmup_probe_steps: int | None = None,
+    export_safetensors: str = "",
     python_bin: str = sys.executable,
 ) -> list[str]:
     """Pure command builder for ChessFM v2 Option A pretraining and K5 speed probes."""
@@ -170,6 +194,46 @@ def build_pretrain_cmd(
         cmd.append("--looped")
     if speed_probe:
         cmd.append("--speed-probe")
+    if compile_model:
+        cmd.append("--compile")
+    if compile_mode:
+        cmd.extend(["--compile-mode", compile_mode])
+    if optimizer:
+        cmd.extend(["--optimizer", optimizer])
+    if lr_muon is not None:
+        cmd.extend(["--lr-muon", str(lr_muon)])
+    if bias_type:
+        cmd.extend(["--bias-type", bias_type])
+    if loop_regime:
+        cmd.extend(["--loop-regime", loop_regime])
+    if injection_type:
+        cmd.extend(["--injection-type", injection_type])
+    if num_loops is not None:
+        cmd.extend(["--num-loops", str(num_loops)])
+    if warmup_steps is not None:
+        cmd.extend(["--warmup-steps", str(warmup_steps)])
+    if cooldown_steps is not None:
+        cmd.extend(["--cooldown-steps", str(cooldown_steps)])
+    if val_dir:
+        cmd.extend(["--val-dir", str(val_dir)])
+    if val_every is not None and val_every > 0:
+        cmd.extend(["--val-every", str(val_every)])
+    if log_every is not None and log_every > 0:
+        cmd.extend(["--log-every", str(log_every)])
+    if save_every is not None and save_every >= 0:
+        cmd.extend(["--save-every", str(save_every)])
+    if seed is not None and seed >= 0:
+        cmd.extend(["--seed", str(seed)])
+    if precision:
+        cmd.extend(["--precision", precision])
+    if resume:
+        cmd.extend(["--resume", str(resume)])
+    if report_out:
+        cmd.extend(["--report-out", str(report_out)])
+    if warmup_probe_steps is not None:
+        cmd.extend(["--warmup-probe-steps", str(warmup_probe_steps)])
+    if export_safetensors:
+        cmd.extend(["--export-safetensors", str(export_safetensors)])
     return cmd
 
 
@@ -181,6 +245,12 @@ def build_pack_shards_cmd(
     min_depth: int = 10,
     parquet_start: int = 0,
     parquet_end: int = 0,
+    workers: int = 0,
+    cache_dir: str = "",
+    cleanup_parquet: bool = False,
+    uniform_per_file: bool = False,
+    val_positions: int = 0,
+    val_dir: str = "",
     kaggle_dataset: str = "",
     upload_kaggle: bool = False,
     kaggle_version: bool = False,
@@ -194,6 +264,8 @@ def build_pack_shards_cmd(
         raise ValueError(f"shard_size must be positive, got {shard_size!r}")
     if upload_kaggle and not kaggle_dataset:
         raise ValueError("upload_kaggle=True requires a non-empty kaggle_dataset (<owner>/<slug>)")
+    if val_positions > 0 and not val_dir:
+        raise ValueError("val_positions > 0 requires a non-empty val_dir")
 
     cmd = [
         python_bin,
@@ -211,6 +283,16 @@ def build_pack_shards_cmd(
     ]
     if parquet_end > 0:
         cmd.extend(["--parquet-end", str(parquet_end)])
+    if workers > 0:
+        cmd.extend(["--workers", str(workers)])
+    if cache_dir:
+        cmd.extend(["--cache-dir", str(cache_dir)])
+    if cleanup_parquet:
+        cmd.append("--cleanup-parquet")
+    if uniform_per_file:
+        cmd.append("--uniform-per-file")
+    if val_positions > 0:
+        cmd.extend(["--val-positions", str(val_positions), "--val-dir", str(val_dir)])
     if kaggle_dataset:
         cmd.extend(["--kaggle-dataset", kaggle_dataset])
     if upload_kaggle:
@@ -219,6 +301,97 @@ def build_pack_shards_cmd(
         cmd.append("--kaggle-version")
     if dry_run:
         cmd.append("--dry-run")
+    return cmd
+
+
+def build_export_chessformer_onnx_cmd(
+    *,
+    checkpoint: str,
+    output_dir: str,
+    preset: str = "loop_50m",
+    looped: bool = False,
+    loop_regime: str = "",
+    quant: str = "q4f16",
+    verify_ort: bool = True,
+    report_out: str = "",
+    python_bin: str = sys.executable,
+) -> list[str]:
+    """Pure command builder for Stage D ChessTransformer/LoopChess ONNX WebGPU export."""
+    if not checkpoint:
+        raise ValueError("checkpoint path is required for ChessTransformer ONNX export")
+    cmd = [
+        python_bin,
+        "-m",
+        "chessfm.engine.export_onnx",
+        "--checkpoint",
+        str(checkpoint),
+        "--output-dir",
+        str(output_dir),
+        "--preset",
+        preset,
+        "--quant",
+        quant,
+    ]
+    if looped:
+        cmd.append("--looped")
+    if loop_regime:
+        cmd.extend(["--loop-regime", loop_regime])
+    if verify_ort:
+        cmd.append("--verify-ort")
+    if report_out:
+        cmd.extend(["--report-out", str(report_out)])
+    return cmd
+
+
+def build_v2_eval_interp_cmd(
+    *,
+    checkpoint: str,
+    output_dir: str,
+    preset: str = "loop_50m",
+    looped: bool = False,
+    loop_regime: str = "",
+    eval_data: str = "",
+    loops: str = "1,2,4,8,16,32,64",
+    run_e7: bool = True,
+    run_interp: bool = True,
+    run_sf_match: bool = False,
+    sf_games: int = 20,
+    sf_elo: int = 1500,
+    device: str = "auto",
+    ref_logits: str = "",
+    python_bin: str = sys.executable,
+) -> list[str]:
+    """Pure command builder for Stage D v2 evaluation, E7 extrapolation, and looped mech-interp."""
+    if not checkpoint:
+        raise ValueError("checkpoint path is required for v2 eval & interp")
+    cmd = [
+        python_bin,
+        "scripts/run_v2_eval_and_interp.py",
+        "--checkpoint",
+        str(checkpoint),
+        "--preset",
+        preset,
+        "--output-dir",
+        str(output_dir),
+        "--loops",
+        loops,
+        "--device",
+        device,
+    ]
+    if looped:
+        cmd.append("--looped")
+    if loop_regime:
+        cmd.extend(["--loop-regime", loop_regime])
+    if eval_data:
+        cmd.extend(["--eval-data", str(eval_data)])
+    if run_e7:
+        cmd.append("--run-e7")
+    if run_interp:
+        cmd.append("--run-interp")
+    if run_sf_match:
+        cmd.extend(["--run-sf-match", "--sf-games", str(sf_games), "--sf-elo", str(sf_elo)])
+    if ref_logits:
+        cmd.extend(["--ref-logits", str(ref_logits)])
     return cmd
 
 
@@ -251,26 +424,52 @@ def resolve_track_model(model: str = "", track: str = "", use_official_gemma: bo
     return DEFAULT_V1_MODEL
 
 
+def _build_runtime_secret_dict(
+    env: dict[str, str] | None = None,
+    kaggle_token_path: Path | None = None,
+) -> dict[str, str]:
+    """Assemble Modal runtime secrets from local env + optional ``~/.kaggle/access_token``.
+
+    Never prints or logs token values.
+    """
+    source_env = os.environ if env is None else env
+    secrets: dict[str, str] = {
+        key: source_env[key]
+        for key in (
+            "HF_TOKEN",
+            "WANDB_API_KEY",
+            "KAGGLE_USERNAME",
+            "KAGGLE_KEY",
+            "KAGGLE_API_TOKEN",
+        )
+        if source_env.get(key)
+    }
+    if "KAGGLE_API_TOKEN" not in secrets:
+        token_file = (
+            kaggle_token_path
+            if kaggle_token_path is not None
+            else (Path.home() / ".kaggle" / "access_token")
+        )
+        try:
+            if token_file.is_file():
+                token_val = token_file.read_text(encoding="utf-8").strip()
+                if token_val:
+                    secrets["KAGGLE_API_TOKEN"] = token_val
+        except OSError:
+            pass
+
+    if "WANDB_API_KEY" in secrets:
+        secrets.setdefault("WANDB_PROJECT", "chess-fm")
+    else:
+        secrets["WANDB_DISABLED"] = "true"
+        secrets["WANDB_MODE"] = "disabled"
+    return secrets
+
+
 # Forward optional runtime secrets (HF_TOKEN for Hub uploads / private repos,
-# WANDB_API_KEY for experiment tracking) strictly from the local environment.
-# When WANDB_API_KEY is absent, explicitly disable W&B so Hugging Face Trainer
-# does not block on interactive login prompts inside headless containers.
-_RUNTIME_SECRET_DICT: dict[str, str] = {
-    key: os.environ[key]
-    for key in (
-        "HF_TOKEN",
-        "WANDB_API_KEY",
-        "KAGGLE_USERNAME",
-        "KAGGLE_KEY",
-        "KAGGLE_API_TOKEN",
-    )
-    if os.environ.get(key)
-}
-if "WANDB_API_KEY" in _RUNTIME_SECRET_DICT:
-    _RUNTIME_SECRET_DICT.setdefault("WANDB_PROJECT", "chess-fm")
-else:
-    _RUNTIME_SECRET_DICT["WANDB_DISABLED"] = "true"
-    _RUNTIME_SECRET_DICT["WANDB_MODE"] = "disabled"
+# WANDB_API_KEY for experiment tracking, KAGGLE_API_TOKEN for Kaggle dataset uploads)
+# strictly from local env or ~/.kaggle/access_token without logging values.
+_RUNTIME_SECRET_DICT: dict[str, str] = _build_runtime_secret_dict()
 _SECRETS = [modal.Secret.from_dict(_RUNTIME_SECRET_DICT)]
 
 _REPO_IGNORE = [
@@ -343,7 +542,7 @@ vllm_image = _modern_base_image.pip_install("vllm").add_local_dir(
     str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE
 )
 
-# Dedicated CPU image for Transformers.js v3 WebGPU ONNX export & 4-bit quantization.
+# Dedicated CPU image for Transformers.js v3 / ChessFM v2 WebGPU ONNX export & 4-bit quantization.
 onnx_image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("git")
@@ -355,6 +554,9 @@ onnx_image = (
         "onnx>=1.17.0",
         "onnxruntime>=1.20.0",
         "onnxscript>=0.1.0",
+        "onnxconverter-common",
+        "python-chess>=1.10.0",
+        "safetensors>=0.4.0",
         "huggingface-hub>=0.28.0",
         "numpy<2.3",
     )
@@ -387,7 +589,7 @@ gguf_image = (
 # Dedicated PyTorch pretraining image for ChessFM v2 Option A (Dense / LoopChess / K5 probes).
 pretrain_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("git", "stockfish")
+    .apt_install("git", "stockfish", "build-essential")
     .env(_BASE_ENV)
     .pip_install(
         "torch>=2.5.0",
@@ -409,7 +611,7 @@ shard_pack_image = (
         "pyarrow>=17.0.0",
         "huggingface-hub>=0.28.0",
         "python-chess>=1.10.0",
-        "kaggle>=1.6.0",
+        "kaggle>=2.0.0",
         "six>=1.16.0",
     )
     .add_local_dir(str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE)
@@ -2377,6 +2579,26 @@ def _exec_pretrain(
     lr: float = 3e-4,
     looped: bool = False,
     speed_probe: bool = False,
+    compile_model: bool = False,
+    compile_mode: str = "",
+    optimizer: str = "",
+    lr_muon: float | None = None,
+    bias_type: str = "",
+    loop_regime: str = "",
+    injection_type: str = "",
+    num_loops: int | None = None,
+    warmup_steps: int | None = None,
+    cooldown_steps: int | None = None,
+    val_dir: str = "",
+    val_every: int | None = None,
+    log_every: int | None = None,
+    save_every: int | None = None,
+    seed: int | None = None,
+    precision: str = "",
+    resume: str = "",
+    report_out: str = "",
+    warmup_probe_steps: int | None = None,
+    export_safetensors: str = "",
 ) -> str:
     """Shared Option A pretraining / K5 speed-probe runner on ``pretrain_image``."""
     _ensure_installed()
@@ -2391,6 +2613,26 @@ def _exec_pretrain(
         lr=lr,
         looped=looped,
         speed_probe=speed_probe,
+        compile_model=compile_model,
+        compile_mode=compile_mode,
+        optimizer=optimizer,
+        lr_muon=lr_muon,
+        bias_type=bias_type,
+        loop_regime=loop_regime,
+        injection_type=injection_type,
+        num_loops=num_loops,
+        warmup_steps=warmup_steps,
+        cooldown_steps=cooldown_steps,
+        val_dir=val_dir,
+        val_every=val_every,
+        log_every=log_every,
+        save_every=save_every,
+        seed=seed,
+        precision=precision,
+        resume=resume,
+        report_out=report_out,
+        warmup_probe_steps=warmup_probe_steps,
+        export_safetensors=export_safetensors,
         python_bin="python",
     )
     _run(cmd)
@@ -2398,9 +2640,49 @@ def _exec_pretrain(
     return out_dir
 
 
+def _exec_pretrain_batch(jobs_json: str) -> list[dict]:
+    """Run multiple Option A pretrain/probe jobs sequentially in one warm GPU container."""
+    import json
+
+    _ensure_installed()
+    jobs = json.loads(jobs_json)
+    if not isinstance(jobs, list) or not jobs:
+        raise ValueError("jobs_json must decode to a non-empty JSON list of CLI arg lists or dicts")
+
+    results: list[dict] = []
+    for idx, job in enumerate(jobs):
+        t0 = time.monotonic()
+        if isinstance(job, list):
+            if not job:
+                raise ValueError(f"Job {idx} CLI arg list must be non-empty")
+            if job[0] == "python":
+                cmd = [str(x) for x in job]
+            else:
+                cmd = ["python", "-m", "chessfm.chess_transformer.train", *[str(x) for x in job]]
+            label = f"job_{idx}"
+        elif isinstance(job, dict):
+            job_kw = dict(job)
+            label = str(job_kw.pop("name", f"job_{idx}"))
+            output_subdir = str(job_kw.pop("output_subdir", f"pretrain_batch_{idx}"))
+            out_dir = str(job_kw.pop("output_dir", f"{VOL_MOUNT}/checkpoints/{output_subdir}"))
+            os.makedirs(out_dir, exist_ok=True)
+            cmd = build_pretrain_cmd(output_dir=out_dir, python_bin="python", **job_kw)
+        else:
+            raise TypeError(f"Unsupported job entry type at index {idx}: {type(job)!r}")
+
+        print(f"\n=== Warm Pretrain Batch [{idx + 1}/{len(jobs)}]: {label} ===", flush=True)
+        _run(cmd)
+        volume.commit()
+        elapsed = round(time.monotonic() - t0, 2)
+        results.append({"index": idx, "name": label, "elapsed_sec": elapsed, "status": "ok"})
+    return results
+
+
 @app.function(
     image=pretrain_image,
     gpu="L4",
+    cpu=4.0,
+    memory=16384,
     timeout=3600 * 6,
     volumes={VOL_MOUNT: volume},
     secrets=_SECRETS,
@@ -2414,6 +2696,26 @@ def run_pretrain_l4(
     lr: float = 3e-4,
     looped: bool = False,
     speed_probe: bool = False,
+    compile_model: bool = False,
+    compile_mode: str = "",
+    optimizer: str = "",
+    lr_muon: float | None = None,
+    bias_type: str = "",
+    loop_regime: str = "",
+    injection_type: str = "",
+    num_loops: int | None = None,
+    warmup_steps: int | None = None,
+    cooldown_steps: int | None = None,
+    val_dir: str = "",
+    val_every: int | None = None,
+    log_every: int | None = None,
+    save_every: int | None = None,
+    seed: int | None = None,
+    precision: str = "",
+    resume: str = "",
+    report_out: str = "",
+    warmup_probe_steps: int | None = None,
+    export_safetensors: str = "",
 ) -> str:
     """Run Option A pretraining micro-sweeps or K5 speed probes on Modal L4 ($30/mo Starter)."""
     return _exec_pretrain(
@@ -2425,12 +2727,34 @@ def run_pretrain_l4(
         lr=lr,
         looped=looped,
         speed_probe=speed_probe,
+        compile_model=compile_model,
+        compile_mode=compile_mode,
+        optimizer=optimizer,
+        lr_muon=lr_muon,
+        bias_type=bias_type,
+        loop_regime=loop_regime,
+        injection_type=injection_type,
+        num_loops=num_loops,
+        warmup_steps=warmup_steps,
+        cooldown_steps=cooldown_steps,
+        val_dir=val_dir,
+        val_every=val_every,
+        log_every=log_every,
+        save_every=save_every,
+        seed=seed,
+        precision=precision,
+        resume=resume,
+        report_out=report_out,
+        warmup_probe_steps=warmup_probe_steps,
+        export_safetensors=export_safetensors,
     )
 
 
 @app.function(
     image=pretrain_image,
     gpu="H100",
+    cpu=8.0,
+    memory=32768,
     timeout=3600 * 12,
     volumes={VOL_MOUNT: volume},
     secrets=_SECRETS,
@@ -2444,6 +2768,26 @@ def run_pretrain_h100(
     lr: float = 3e-4,
     looped: bool = False,
     speed_probe: bool = False,
+    compile_model: bool = False,
+    compile_mode: str = "",
+    optimizer: str = "",
+    lr_muon: float | None = None,
+    bias_type: str = "",
+    loop_regime: str = "",
+    injection_type: str = "",
+    num_loops: int | None = None,
+    warmup_steps: int | None = None,
+    cooldown_steps: int | None = None,
+    val_dir: str = "",
+    val_every: int | None = None,
+    log_every: int | None = None,
+    save_every: int | None = None,
+    seed: int | None = None,
+    precision: str = "",
+    resume: str = "",
+    report_out: str = "",
+    warmup_probe_steps: int | None = None,
+    export_safetensors: str = "",
 ) -> str:
     """Run Option A dense/looped pretraining or K5 speed probes on Modal H100."""
     return _exec_pretrain(
@@ -2455,14 +2799,62 @@ def run_pretrain_h100(
         lr=lr,
         looped=looped,
         speed_probe=speed_probe,
+        compile_model=compile_model,
+        compile_mode=compile_mode,
+        optimizer=optimizer,
+        lr_muon=lr_muon,
+        bias_type=bias_type,
+        loop_regime=loop_regime,
+        injection_type=injection_type,
+        num_loops=num_loops,
+        warmup_steps=warmup_steps,
+        cooldown_steps=cooldown_steps,
+        val_dir=val_dir,
+        val_every=val_every,
+        log_every=log_every,
+        save_every=save_every,
+        seed=seed,
+        precision=precision,
+        resume=resume,
+        report_out=report_out,
+        warmup_probe_steps=warmup_probe_steps,
+        export_safetensors=export_safetensors,
     )
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="L4",
+    cpu=4.0,
+    memory=16384,
+    timeout=3600 * 6,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pretrain_batch_l4(jobs_json: str) -> list[dict]:
+    """Run a multi-arm K1-K4 sweep inside a single warm L4 container."""
+    return _exec_pretrain_batch(jobs_json)
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=3600 * 6,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pretrain_batch_h100(jobs_json: str) -> list[dict]:
+    """Run a multi-arm K4/K5 sweep inside a single warm H100 container."""
+    return _exec_pretrain_batch(jobs_json)
 
 
 @app.function(
     image=shard_pack_image,
     cpu=16.0,
     memory=32768,
-    timeout=3600 * 4,
+    timeout=3600 * 2,
     volumes={VOL_MOUNT: volume},
     secrets=_SECRETS,
 )
@@ -2473,6 +2865,12 @@ def run_pack_shards(
     min_depth: int = 10,
     parquet_start: int = 0,
     parquet_end: int = 0,
+    workers: int = 14,
+    cache_dir: str = "/tmp/pq_cache",
+    cleanup_parquet: bool = True,
+    uniform_per_file: bool = True,
+    val_positions: int = 0,
+    val_subdir: str = "chesspos64_val",
     kaggle_dataset: str = "",
     upload_kaggle: bool = False,
     kaggle_version: bool = False,
@@ -2482,6 +2880,9 @@ def run_pack_shards(
     _ensure_installed()
     out_dir = f"{VOL_MOUNT}/data/{output_subdir}"
     os.makedirs(out_dir, exist_ok=True)
+    val_dir = f"{VOL_MOUNT}/data/{val_subdir}" if val_positions > 0 else ""
+    if val_dir:
+        os.makedirs(val_dir, exist_ok=True)
     cmd = build_pack_shards_cmd(
         output_dir=out_dir,
         max_positions=max_positions,
@@ -2489,10 +2890,144 @@ def run_pack_shards(
         min_depth=min_depth,
         parquet_start=parquet_start,
         parquet_end=parquet_end,
+        workers=workers,
+        cache_dir=cache_dir,
+        cleanup_parquet=cleanup_parquet,
+        uniform_per_file=uniform_per_file,
+        val_positions=val_positions,
+        val_dir=val_dir,
         kaggle_dataset=kaggle_dataset,
         upload_kaggle=upload_kaggle,
         kaggle_version=kaggle_version,
         dry_run=dry_run,
+        python_bin="python",
+    )
+    _run(cmd)
+    volume.commit()
+    return out_dir
+
+
+@app.function(
+    image=shard_pack_image,
+    cpu=2.0,
+    memory=4096,
+    timeout=3600 * 2,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_upload_kaggle(
+    data_subdir: str = "chesspos64",
+    kaggle_dataset: str = "",
+    kaggle_version: bool = False,
+    message: str = "Upload verified ChessPos64 shards",
+    dry_run: bool = False,
+) -> str:
+    """Upload packed ChessPos64 shards from Modal Volume to a Kaggle Private Dataset."""
+    if not kaggle_dataset:
+        raise ValueError("run_upload_kaggle requires a non-empty kaggle_dataset (<owner>/<slug>)")
+    _ensure_installed()
+    data_dir = data_subdir if data_subdir.startswith("/") else f"{VOL_MOUNT}/data/{data_subdir}"
+    if not os.path.isdir(data_dir):
+        raise FileNotFoundError(f"Shard directory does not exist on Modal volume: {data_dir}")
+
+    import sys as _sys
+
+    scripts_dir = str(Path(REMOTE_REPO) / "scripts")
+    if scripts_dir not in _sys.path:
+        _sys.path.insert(0, scripts_dir)
+    import pack_lichess_shards
+
+    pack_lichess_shards.upload_to_kaggle_dataset(
+        data_dir,
+        kaggle_dataset,
+        is_new=not kaggle_version,
+        message=message,
+        dry_run=dry_run,
+    )
+    return f"{kaggle_dataset} <- {data_dir}"
+
+
+@app.function(
+    image=onnx_image,
+    cpu=4.0,
+    memory=16384,
+    timeout=3600 * 2,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_export_chessformer_onnx(
+    checkpoint: str,
+    output_subdir: str = "chessformer_onnx",
+    preset: str = "loop_50m",
+    looped: bool = False,
+    loop_regime: str = "",
+    quant: str = "q4f16",
+    verify_ort: bool = True,
+    report_out: str = "",
+) -> str:
+    """Export trained ChessTransformer / LoopChessTransformer weights to WebGPU ONNX."""
+    _ensure_installed()
+    out_dir = f"{VOL_MOUNT}/exports/{output_subdir}"
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = build_export_chessformer_onnx_cmd(
+        checkpoint=checkpoint,
+        output_dir=out_dir,
+        preset=preset,
+        looped=looped,
+        loop_regime=loop_regime,
+        quant=quant,
+        verify_ort=verify_ort,
+        report_out=report_out or f"{out_dir}/onnx_export_report.json",
+        python_bin="python",
+    )
+    _run(cmd)
+    volume.commit()
+    return out_dir
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="L4",
+    cpu=4.0,
+    memory=16384,
+    timeout=3600 * 4,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_v2_eval_interp_l4(
+    checkpoint: str,
+    output_subdir: str = "v2_eval_interp",
+    preset: str = "loop_50m",
+    looped: bool = False,
+    loop_regime: str = "",
+    eval_data: str = "",
+    loops: str = "1,2,4,8,16,32,64",
+    run_e7: bool = True,
+    run_interp: bool = True,
+    run_sf_match: bool = False,
+    sf_games: int = 20,
+    sf_elo: int = 1500,
+    ref_logits: str = "",
+) -> str:
+    """Run Stage D Gate K6 / E7 loop extrapolation / Stockfish match / looped mech-interp on L4."""
+    _ensure_installed()
+    out_dir = f"{VOL_MOUNT}/results/{output_subdir}"
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = build_v2_eval_interp_cmd(
+        checkpoint=checkpoint,
+        output_dir=out_dir,
+        preset=preset,
+        looped=looped,
+        loop_regime=loop_regime,
+        eval_data=eval_data,
+        loops=loops,
+        run_e7=run_e7,
+        run_interp=run_interp,
+        run_sf_match=run_sf_match,
+        sf_games=sf_games,
+        sf_elo=sf_elo,
+        device="auto",
+        ref_logits=ref_logits,
         python_bin="python",
     )
     _run(cmd)
@@ -2595,6 +3130,39 @@ def main(
     kaggle_dataset: str = "",
     upload_kaggle: bool = False,
     kaggle_version: bool = False,
+    compile_model: bool = False,
+    compile_mode: str = "",
+    optimizer: str = "",
+    lr_muon: float = 0.0,
+    bias_type: str = "",
+    loop_regime: str = "",
+    injection_type: str = "",
+    num_loops: int = 0,
+    warmup_steps: int = -1,
+    cooldown_steps: int = -1,
+    val_dir: str = "",
+    val_every: int = 0,
+    log_every: int = 0,
+    save_every: int = -1,
+    precision: str = "",
+    resume_from: str = "",
+    report_out: str = "",
+    warmup_probe_steps: int = -1,
+    export_safetensors: str = "",
+    pack_workers: int = 14,
+    cache_dir: str = "/tmp/pq_cache",
+    cleanup_parquet: bool = True,
+    uniform_per_file: bool = True,
+    val_positions: int = 0,
+    val_subdir: str = "chesspos64_val",
+    looped: bool = False,
+    loops: str = "1,2,4,8,16,32,64",
+    run_e7: bool = True,
+    run_interp: bool = True,
+    run_sf_match: bool = False,
+    sf_games: int = 20,
+    sf_elo: int = 1500,
+    ref_logits: str = "",
 ) -> None:
     gpu_tier = gpu.strip().lower()
     if gpu_tier not in {"l4", "a100", "h100"}:
@@ -2605,7 +3173,13 @@ def main(
     )
     use_modern = requires_modern_stack(resolved_model)
     if gpu_tier == "h100":
-        h100_tasks = {"sft", "pretrain-chessformer", "pretrain-loopchess", "k5-speed-probe"}
+        h100_tasks = {
+            "sft",
+            "pretrain-chessformer",
+            "pretrain-loopchess",
+            "pretrain-batch",
+            "k5-speed-probe",
+        }
         if task not in h100_tasks:
             raise ValueError(
                 f"--gpu h100 is only supported for tasks {sorted(h100_tasks)} "
@@ -2965,23 +3539,73 @@ def main(
         )
     elif task in {"pretrain-chessformer", "pretrain-loopchess", "k5-speed-probe"}:
         pretrain_fn = run_pretrain_h100 if gpu_tier == "h100" else run_pretrain_l4
-        is_looped = task == "pretrain-loopchess"
+        is_looped = task == "pretrain-loopchess" or looped
         is_probe = task == "k5-speed-probe"
         resolved_preset = "loop_50m" if (is_looped and preset == "scale_50m") else preset
         resolved_data = (
             data if data != "data_generation/sft_train.jsonl" else f"{VOL_MOUNT}/data/chesspos64"
         )
-        out_dir_path = pretrain_fn.remote(
-            preset=resolved_preset,
-            data_dir=resolved_data,
-            output_subdir=output_subdir or task.replace("-", "_"),
-            steps=steps,
-            batch_size=batch_size if batch_size > 0 else (512 if gpu_tier == "h100" else 256),
-            lr=lr if lr > 0 else 3e-4,
-            looped=is_looped,
-            speed_probe=is_probe,
-        )
+        pretrain_kwargs: dict = {
+            "preset": resolved_preset,
+            "data_dir": resolved_data,
+            "output_subdir": output_subdir or task.replace("-", "_"),
+            "steps": steps,
+            "batch_size": batch_size if batch_size > 0 else (512 if gpu_tier == "h100" else 256),
+            "lr": lr if lr > 0 else 3e-4,
+            "looped": is_looped,
+            "speed_probe": is_probe,
+        }
+        if compile_model:
+            pretrain_kwargs["compile_model"] = True
+        if compile_mode:
+            pretrain_kwargs["compile_mode"] = compile_mode
+        if optimizer:
+            pretrain_kwargs["optimizer"] = optimizer
+        if lr_muon > 0:
+            pretrain_kwargs["lr_muon"] = lr_muon
+        if bias_type:
+            pretrain_kwargs["bias_type"] = bias_type
+        if loop_regime:
+            pretrain_kwargs["loop_regime"] = loop_regime
+        if injection_type:
+            pretrain_kwargs["injection_type"] = injection_type
+        if num_loops > 0:
+            pretrain_kwargs["num_loops"] = num_loops
+        if warmup_steps >= 0:
+            pretrain_kwargs["warmup_steps"] = warmup_steps
+        if cooldown_steps >= 0:
+            pretrain_kwargs["cooldown_steps"] = cooldown_steps
+        if val_dir:
+            pretrain_kwargs["val_dir"] = val_dir
+        if val_every > 0:
+            pretrain_kwargs["val_every"] = val_every
+        if log_every > 0:
+            pretrain_kwargs["log_every"] = log_every
+        if save_every >= 0:
+            pretrain_kwargs["save_every"] = save_every
+        if seed >= 0:
+            pretrain_kwargs["seed"] = seed
+        if precision:
+            pretrain_kwargs["precision"] = precision
+        if resume_from:
+            pretrain_kwargs["resume"] = resume_from
+        if report_out:
+            pretrain_kwargs["report_out"] = report_out
+        if warmup_probe_steps >= 0:
+            pretrain_kwargs["warmup_probe_steps"] = warmup_probe_steps
+        if export_safetensors:
+            pretrain_kwargs["export_safetensors"] = export_safetensors
+        out_dir_path = pretrain_fn.remote(**pretrain_kwargs)
         print(f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}")
+    elif task == "pretrain-batch":
+        if not jobs_json:
+            raise ValueError("pretrain-batch requires --jobs-json (JSON string or local path)")
+        payload = (
+            Path(jobs_json).read_text(encoding="utf-8") if Path(jobs_json).is_file() else jobs_json
+        )
+        batch_fn = run_pretrain_batch_h100 if gpu_tier == "h100" else run_pretrain_batch_l4
+        res = batch_fn.remote(jobs_json=payload)
+        print(f"Pretrain batch completed: {res}")
     elif task == "pack-shards":
         out_dir_path = run_pack_shards.remote(
             output_subdir=output_subdir or "chesspos64",
@@ -2990,11 +3614,62 @@ def main(
             min_depth=min_depth,
             parquet_start=parquet_start,
             parquet_end=parquet_end,
+            workers=pack_workers,
+            cache_dir=cache_dir,
+            cleanup_parquet=cleanup_parquet,
+            uniform_per_file=uniform_per_file,
+            val_positions=val_positions,
+            val_subdir=val_subdir,
             kaggle_dataset=kaggle_dataset,
             upload_kaggle=upload_kaggle,
             kaggle_version=kaggle_version,
             dry_run=dry_run,
         )
         print(f"ChessPos64 shards packed to Modal volume: {out_dir_path}")
+    elif task == "upload-kaggle":
+        if not kaggle_dataset:
+            raise ValueError("upload-kaggle requires --kaggle-dataset <owner>/<slug>")
+        res = run_upload_kaggle.remote(
+            data_subdir=output_subdir or "chesspos64",
+            kaggle_dataset=kaggle_dataset,
+            kaggle_version=kaggle_version,
+            message=commit_message,
+            dry_run=dry_run,
+        )
+        print(f"Kaggle dataset upload complete: {res}")
+    elif task == "export-chessformer-onnx":
+        if not model:
+            raise ValueError("export-chessformer-onnx requires --model <checkpoint_path>")
+        onnx_quant = "q4f16" if quant == "q4_k_m" else quant
+        export_dir = run_export_chessformer_onnx.remote(
+            checkpoint=model,
+            output_subdir=output_subdir or "chessformer_onnx",
+            preset=preset,
+            looped=looped,
+            loop_regime=loop_regime,
+            quant=onnx_quant,
+            verify_ort=True,
+            report_out=report_out,
+        )
+        print(f"ChessTransformer ONNX export saved to Modal volume: {export_dir}")
+    elif task == "v2-eval-interp":
+        if not model:
+            raise ValueError("v2-eval-interp requires --model <checkpoint_path>")
+        eval_out = run_v2_eval_interp_l4.remote(
+            checkpoint=model,
+            output_subdir=output_subdir or "v2_eval_interp",
+            preset=preset,
+            looped=looped,
+            loop_regime=loop_regime,
+            eval_data=benchmark if benchmark != "data_generation/eval_benchmark.jsonl" else "",
+            loops=loops,
+            run_e7=run_e7,
+            run_interp=run_interp,
+            run_sf_match=run_sf_match,
+            sf_games=sf_games,
+            sf_elo=sf_elo,
+            ref_logits=ref_logits,
+        )
+        print(f"Stage D v2 eval & interp results saved to Modal volume: {eval_out}")
     else:
         raise ValueError(f"Unknown task: {task}. Choose from: {', '.join(VALID_TASKS)}")

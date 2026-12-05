@@ -41,7 +41,14 @@ from chessfm.engine.mcts import (
 )
 from chessfm.engine.syzygy import SyzygyProber
 from chessfm.engine.tt import DRAW_WDL, TranspositionTable, TTEntry
-from chessfm.engine.uci import UCIEngine, main, make_coach_analyzer_fn, parse_args
+from chessfm.engine.uci import (
+    UCIEngine,
+    load_chess_transformer_checkpoint,
+    main,
+    make_coach_analyzer_fn,
+    parse_args,
+    resolve_torch_device,
+)
 
 # ---------------------------------------------------------------------------
 # Package export tests
@@ -783,6 +790,150 @@ class TestUCIEngineAndCoachAdapter:
         with patch.object(UCIEngine, "run_stdio_loop") as mock_loop:
             main(["--nodes", "16", "--hash-mb", "2"])
             mock_loop.assert_called_once()
+
+    def test_nodes_one_is_deterministic_prior_argmax_even_with_gumbel_noise(self) -> None:
+        board = chess.Board()
+        backend = _ControlledBackend(root_priors={"e2e4": 0.90, "d2d4": 0.05})
+        expected = chess.Move.from_uci("e2e4")
+
+        for mode in ("auto", "gumbel", "puct"):
+            for seed in range(10):
+                engine = BatchedMCTSEngine(
+                    backend,
+                    MCTSConfig(
+                        nodes=1,
+                        search_mode=mode,  # type: ignore[arg-type]
+                        gumbel_noise=True,
+                        seed=seed,
+                        use_tt=False,
+                    ),
+                )
+                res = engine.search(board)
+                assert res.best_move == expected
+                assert res.nodes == 1
+
+    def test_load_chess_transformer_checkpoint_safetensors_pt_and_cli(self, tmp_path: Path) -> None:
+        from dataclasses import replace
+
+        from safetensors.torch import save_file
+
+        assert resolve_torch_device("cpu") == torch.device("cpu")
+        assert resolve_torch_device(torch.device("cpu")) == torch.device("cpu")
+        assert isinstance(resolve_torch_device("auto"), torch.device)
+
+        # 1. Dense .safetensors checkpoint
+        torch.manual_seed(11)
+        dense_ref = ChessTransformer(PRESETS["tiny_test"]).eval()
+        st_dense = tmp_path / "dense_tiny.safetensors"
+        save_file({k: v.contiguous() for k, v in dense_ref.state_dict().items()}, str(st_dense))
+
+        dense_loaded = load_chess_transformer_checkpoint(st_dense, preset="tiny_test", device="cpu")
+        x = torch.randn((1, 64, PRESETS["tiny_test"].input_channels))
+        with torch.inference_mode():
+            assert torch.allclose(
+                dense_ref(x)["policy_logits"], dense_loaded(x)["policy_logits"], atol=1e-6
+            )
+
+        # 2. Looped .pt checkpoint (wrapped in model_state_dict + _orig_mod. prefix)
+        torch.manual_seed(12)
+        loop_cfg = replace(PRESETS["loop_tiny_test"], loop_regime="mor_expert_choice")
+        loop_ref = LoopChessTransformer(loop_cfg).eval()
+        pt_loop = tmp_path / "loop_mor.pt"
+        prefixed_sd = {f"_orig_mod.{k}": v for k, v in loop_ref.state_dict().items()}
+        torch.save({"step": 5, "model_state_dict": prefixed_sd}, pt_loop)
+
+        loop_loaded = load_chess_transformer_checkpoint(
+            pt_loop,
+            preset="loop_tiny_test",
+            looped=True,
+            loop_regime="mor_expert_choice",
+            device="cpu",
+        )
+        with torch.inference_mode():
+            assert torch.allclose(
+                loop_ref(x, num_loops=3)["policy_logits"],
+                loop_loaded(x, num_loops=3)["policy_logits"],
+                atol=1e-6,
+            )
+
+        # 3. Raw state_dict .pt checkpoint
+        raw_pt = tmp_path / "dense_raw.pt"
+        torch.save(dense_ref.state_dict(), raw_pt)
+        raw_loaded = load_chess_transformer_checkpoint(raw_pt, preset="tiny_test", device="cpu")
+        with torch.inference_mode():
+            assert torch.allclose(
+                dense_ref(x)["policy_logits"], raw_loaded(x)["policy_logits"], atol=1e-6
+            )
+
+        # 4. Error paths
+        with pytest.raises(FileNotFoundError):
+            load_chess_transformer_checkpoint(tmp_path / "missing.safetensors", preset="tiny_test")
+        bad_pt = tmp_path / "bad.pt"
+        torch.save([1, 2, 3], bad_pt)
+        with pytest.raises(ValueError, match="Expected checkpoint dict"):
+            load_chess_transformer_checkpoint(bad_pt, preset="tiny_test")
+
+        # 5. CLI flags + main() wiring PyTorchInferenceBackend
+        st_loop = tmp_path / "loop_ouro.safetensors"
+        loop_ouro = LoopChessTransformer(PRESETS["loop_tiny_test"]).eval()
+        save_file({k: v.contiguous() for k, v in loop_ouro.state_dict().items()}, str(st_loop))
+
+        parsed = parse_args(
+            [
+                "--checkpoint",
+                str(st_loop),
+                "--preset",
+                "loop_tiny_test",
+                "--looped",
+                "--loop-regime",
+                "ouro_halt",
+                "--loops",
+                "3",
+                "--device",
+                "cpu",
+                "--no-gumbel-noise",
+                "--nodes",
+                "1",
+            ]
+        )
+        assert parsed.checkpoint == str(st_loop)
+        assert parsed.preset == "loop_tiny_test"
+        assert parsed.looped is True
+        assert parsed.loop_regime == "ouro_halt"
+        assert parsed.loops == 3
+        assert parsed.device == "cpu"
+        assert parsed.no_gumbel_noise is True
+
+        captured: list[UCIEngine] = []
+
+        def _capture_loop(self_uci: UCIEngine) -> None:
+            captured.append(self_uci)
+
+        with patch.object(UCIEngine, "run_stdio_loop", _capture_loop):
+            main(
+                [
+                    "--checkpoint",
+                    str(st_loop),
+                    "--preset",
+                    "loop_tiny_test",
+                    "--looped",
+                    "--loops",
+                    "3",
+                    "--device",
+                    "cpu",
+                    "--no-gumbel-noise",
+                    "--nodes",
+                    "1",
+                ]
+            )
+
+        assert len(captured) == 1
+        uci_engine = captured[0]
+        assert isinstance(uci_engine.mcts.backend, PyTorchInferenceBackend)
+        assert uci_engine.mcts.backend.num_loops == 3
+        assert uci_engine.mcts.config.gumbel_noise is False
+        out_go = uci_engine.handle_command("go nodes 1")
+        assert len(out_go) == 2 and out_go[1].startswith("bestmove ")
 
 
 # ---------------------------------------------------------------------------
