@@ -1342,3 +1342,29 @@ class TestStageAFixesRegressions:
             ]
         )
         assert captured_train_shards == [[train_shard.resolve()]]
+
+    def test_data_board_encoding_and_packer_import_without_torch(self) -> None:
+        """Shard packer and ChessPos64 schema/leakage utilities must import without PyTorch."""
+        import subprocess
+        import sys
+
+        code = (
+            "import sys\n"
+            "sys.modules['torch'] = None\n"
+            "sys.modules['torch.utils'] = None\n"
+            "sys.modules['torch.utils.data'] = None\n"
+            "sys.path.insert(0, 'scripts')\n"
+            "import pack_lichess_shards\n"
+            "from chessfm.chess_transformer.board_encoding import canonical_leakage_keys\n"
+            "from chessfm.chess_transformer.data import CHESSPOS64_DTYPE, write_shard_atomic\n"
+            "keys = canonical_leakage_keys('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1')\n"
+            "assert CHESSPOS64_DTYPE.itemsize == 64 and len(keys) >= 1\n"
+            "assert callable(write_shard_atomic) and callable(pack_lichess_shards.pack_parquet_files_parallel)\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"torch-free import failed:\n{proc.stderr}"

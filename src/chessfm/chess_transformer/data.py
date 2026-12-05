@@ -16,12 +16,21 @@ import threading
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import chess
 import numpy as np
-import torch
-from torch.utils.data import Dataset
+
+if TYPE_CHECKING:
+    import torch
+    from torch.utils.data import Dataset as _TorchDataset
+else:
+    try:
+        import torch
+        from torch.utils.data import Dataset as _TorchDataset
+    except ModuleNotFoundError:  # pragma: no cover - lightweight CPU/JAX environments without torch
+        torch = None  # type: ignore[assignment]
+        _TorchDataset = object
 
 from chessfm.coach.classifier import _LICHESS_CP_COEFF
 
@@ -806,7 +815,7 @@ def unpack_records_batch(
     return x_planes, targets
 
 
-class ChessPos64Dataset(Dataset[tuple[torch.Tensor, dict[str, torch.Tensor]]]):
+class ChessPos64Dataset(_TorchDataset):
     """Zero-copy ``np.memmap`` PyTorch Dataset over one or more ``ChessPos64`` shards."""
 
     def __init__(self, shard_paths: str | Path | Sequence[str | Path]) -> None:

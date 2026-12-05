@@ -11,10 +11,18 @@ Implements the Lc0-compatible 64x112 per-square feature layout:
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import chess
 import numpy as np
-import torch
+
+if TYPE_CHECKING:
+    import torch
+else:
+    try:
+        import torch
+    except ModuleNotFoundError:  # pragma: no cover - lightweight CPU/JAX environments without torch
+        torch = None  # type: ignore[assignment]
 
 NUM_SQUARES: int = 64
 NUM_PLANES: int = 112
