@@ -1507,3 +1507,112 @@ class TestPackLichessShardsAndKaggleDataDir:
         assert (val_multi / "val_shard.bin").is_file()
         assert not multi_a.exists()
         assert not multi_b.exists()
+
+    def test_start_shard_resume_aggregates_manifests_and_modal_cmd(self, tmp_path: Path) -> None:
+        """Resuming with --start-shard writes new shard indices and aggregates prior manifests."""
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        pack_mod = _load_script_module("pack_lichess_shards_resume_test", "pack_lichess_shards.py")
+        modal_mod = _load_script_module("modal_train_resume_test", "modal_train.py")
+
+        cmd = modal_mod.build_pack_shards_cmd(
+            output_dir="/vol/data/chesspos64",
+            max_positions=27_000_000,
+            shard_size=1_000_000,
+            parquet_start=16,
+            parquet_end=19,
+            start_shard=129,
+        )
+        assert "--start-shard" in cmd
+        assert cmd[cmd.index("--start-shard") + 1] == "129"
+
+        rows = [
+            (
+                "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                "c7c5 g1f3",
+                20,
+                1000,
+                20,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+                "g1f3 d7d6",
+                20,
+                1000,
+                25,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+                "d7d6 d2d4",
+                20,
+                1000,
+                15,
+                None,
+            ),
+            (
+                "rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3",
+                "d2d4 c5d4",
+                20,
+                1000,
+                30,
+                None,
+            ),
+        ]
+        pq_path = tmp_path / "resume_src.parquet"
+        cols = list(zip(*rows, strict=True))
+        tbl = pa.table(
+            {
+                "fen": pa.array(cols[0], type=pa.string()),
+                "line": pa.array(cols[1], type=pa.string()),
+                "depth": pa.array(cols[2], type=pa.uint8()),
+                "knodes": pa.array(cols[3], type=pa.int32()),
+                "cp": pa.array(cols[4], type=pa.int16()),
+                "mate": pa.array(cols[5], type=pa.int8()),
+            }
+        )
+        pq.write_table(tbl, str(pq_path))
+
+        out_dir = tmp_path / "resume_out"
+        s1 = pack_mod.main(
+            [
+                "--local-parquets",
+                str(pq_path),
+                "--output-dir",
+                str(out_dir),
+                "--max-positions",
+                "2",
+                "--shard-size",
+                "2",
+                "--workers",
+                "1",
+            ]
+        )
+        assert s1["num_shards"] == 1
+        assert (out_dir / "shard_000.bin").is_file()
+
+        s2 = pack_mod.main(
+            [
+                "--local-parquets",
+                str(pq_path),
+                "--output-dir",
+                str(out_dir),
+                "--max-positions",
+                "2",
+                "--shard-size",
+                "2",
+                "--start-shard",
+                "1",
+                "--workers",
+                "1",
+            ]
+        )
+        assert (out_dir / "shard_001.bin").is_file()
+        assert s2["run_shards"] == 1
+        assert s2["run_positions"] == 2
+        assert s2["num_shards"] == 2
+        assert s2["total_positions"] == 4
+        assert s2["total_bytes"] == 4 * 64
+        assert s2["all_valid"] is True

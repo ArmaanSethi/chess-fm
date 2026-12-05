@@ -815,12 +815,30 @@ def pack_parquet_files_parallel(
         on_shard_commit(len(manifests))
 
     elapsed_total = time.monotonic() - t0
+    total_shards_all = len(manifests)
+    total_positions_all = total_written
+    total_bytes_all = sum(int(m["byte_size"]) for m in manifests)
+    if start_shard > 0:
+        all_manifest_paths = sorted(out_root.glob("shard_*.bin.manifest.json"))
+        if len(all_manifest_paths) >= len(manifests):
+            agg_positions = 0
+            agg_bytes = 0
+            for mp in all_manifest_paths:
+                m_data = json.loads(mp.read_text(encoding="utf-8"))
+                agg_positions += int(m_data["num_records"])
+                agg_bytes += int(m_data["byte_size"])
+            total_shards_all = len(all_manifest_paths)
+            total_positions_all = agg_positions
+            total_bytes_all = agg_bytes
+
     summary = {
         "output_dir": str(out_root),
-        "num_shards": len(manifests),
-        "total_positions": total_written,
+        "num_shards": total_shards_all,
+        "total_positions": total_positions_all,
+        "run_shards": len(manifests),
+        "run_positions": total_written,
         "total_skipped": total_skipped,
-        "total_bytes": sum(int(m["byte_size"]) for m in manifests),
+        "total_bytes": total_bytes_all,
         "elapsed_seconds": round(elapsed_total, 2),
         "positions_per_second": round(total_written / max(1e-6, elapsed_total), 1),
         "all_valid": all(bool(m.get("valid", True)) for m in manifests),
@@ -957,6 +975,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Exclusive end HF parquet shard index (default: None = all, or N-1 when --val-positions > 0)",
     )
     parser.add_argument(
+        "--start-shard",
+        type=int,
+        default=0,
+        help="Initial shard index for output filenames shard_XXX.bin (default: 0)",
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=1,
@@ -1045,6 +1069,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             max_positions=args.max_positions,
             shard_size=args.shard_size,
             min_depth=args.min_depth,
+            start_shard=args.start_shard,
             workers=args.workers,
             uniform_per_file=args.uniform_per_file,
             cleanup_parquet=(args.cleanup_parquet and not val_shares_train),
@@ -1094,6 +1119,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             max_positions=args.max_positions,
             shard_size=args.shard_size,
             min_depth=args.min_depth,
+            start_shard=args.start_shard,
             workers=args.workers,
             uniform_per_file=args.uniform_per_file,
             cleanup_parquet=args.cleanup_parquet,

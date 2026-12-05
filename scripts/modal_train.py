@@ -245,6 +245,7 @@ def build_pack_shards_cmd(
     min_depth: int = 10,
     parquet_start: int = 0,
     parquet_end: int = 0,
+    start_shard: int = 0,
     workers: int = 0,
     cache_dir: str = "",
     cleanup_parquet: bool = False,
@@ -283,6 +284,8 @@ def build_pack_shards_cmd(
     ]
     if parquet_end > 0:
         cmd.extend(["--parquet-end", str(parquet_end)])
+    if start_shard > 0:
+        cmd.extend(["--start-shard", str(start_shard)])
     if workers > 0:
         cmd.extend(["--workers", str(workers)])
     if cache_dir:
@@ -2865,6 +2868,7 @@ def run_pack_shards(
     min_depth: int = 10,
     parquet_start: int = 0,
     parquet_end: int = 0,
+    start_shard: int = 0,
     workers: int = 14,
     cache_dir: str = "/tmp/pq_cache",
     cleanup_parquet: bool = True,
@@ -2890,6 +2894,7 @@ def run_pack_shards(
         min_depth=min_depth,
         parquet_start=parquet_start,
         parquet_end=parquet_end,
+        start_shard=start_shard,
         workers=workers,
         cache_dir=cache_dir,
         cleanup_parquet=cleanup_parquet,
@@ -3127,6 +3132,7 @@ def main(
     min_depth: int = 10,
     parquet_start: int = 0,
     parquet_end: int = 0,
+    start_shard: int = 0,
     kaggle_dataset: str = "",
     upload_kaggle: bool = False,
     kaggle_version: bool = False,
@@ -3614,6 +3620,7 @@ def main(
             min_depth=min_depth,
             parquet_start=parquet_start,
             parquet_end=parquet_end,
+            start_shard=start_shard,
             workers=pack_workers,
             cache_dir=cache_dir,
             cleanup_parquet=cleanup_parquet,
