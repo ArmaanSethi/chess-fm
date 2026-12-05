@@ -1210,3 +1210,20 @@ class TestStageCHardeningRegressions:
         assert payload["matmul_precision"] == "highest"
         assert payload["seed"] == 2026
         assert payload["preset"] == "tiny_test"
+
+    def test_prefetch_device_loader_preserves_all_batches_under_slow_consumer(self) -> None:
+        import time
+
+        raw_batches = [np.zeros((2,), dtype=train_jax.CHESSPOS64_DTYPE) for _ in range(6)]
+        for i, b in enumerate(raw_batches):
+            b["target_move"] = i
+
+        loader = train_jax._PrefetchDeviceLoader(
+            iter(raw_batches),
+            stage_fn=lambda packed: int(packed["target_move"][0]),
+            maxsize=2,
+        )
+        # Sleep > 0.1s before consuming so producer fills queue and reaches finally block
+        time.sleep(0.25)
+        seen = list(loader)
+        assert seen == [0, 1, 2, 3, 4, 5]

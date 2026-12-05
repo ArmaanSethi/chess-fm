@@ -2419,10 +2419,11 @@ class _PrefetchDeviceLoader:
                     self._q.put(self._sentinel, timeout=0.1)
                     break
                 except queue.Full:
-                    try:
-                        self._q.get_nowait()
-                    except queue.Empty:
-                        pass
+                    if self._stop.is_set():
+                        try:
+                            self._q.get_nowait()
+                        except queue.Empty:
+                            pass
 
     def __iter__(self) -> Iterator[Any]:
         try:
