@@ -403,7 +403,7 @@ function renderLinksGrid(links) {
     },
     {
       label: 'Hugging Face Hub',
-      desc: 'Published checkpoints, manifests, and ONNX models',
+      desc: 'Open-weight model hub (v2 weights publishing upon TPU/GPU release)',
       url: links.huggingface,
       external: true,
     },

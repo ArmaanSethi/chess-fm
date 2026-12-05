@@ -1,19 +1,33 @@
 # ChessFM
 
-> Engine-grounded chess reasoning models and an offline AI Chess Coach built on SFT, staged GRPO, constrained decoding, and deterministic verification.
+> Open-source **Dense & Recurrent-Depth (Looped) 64-square Chess Transformers** in JAX/Flax + PyTorch, batched MCTS/UCI engine, zero-slop 4B AI Chess Coach, and exact-oracle mechanistic interpretability.
 
 [![CI](https://github.com/ArmaanSethi/chess-fm/actions/workflows/ci.yml/badge.svg)](https://github.com/ArmaanSethi/chess-fm/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/ArmaanSethi/chess-fm)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)]()
-[![Models](https://img.shields.io/badge/Models-Qwen2.5--3B%20%7C%20Qwen3--4B%20%7C%20Gemma--4--E4B-blue)]()
+[![Stack](https://img.shields.io/badge/Stack-JAX%2FFlax%20TPU%20%7C%20PyTorch%20%7C%20WebGPU%20ONNX-blue)]()
 
 ---
 
 ## Overview
 
-> **Read the Interactive Visual Blog:** [**armaansethi.github.io/chess-fm/blog.html**](https://armaansethi.github.io/chess-fm/blog.html) ([GitHub Edition](docs/BLOG_POST.md)) · **Try the live browser coach:** [armaansethi.github.io/chess-fm](https://armaansethi.github.io/chess-fm/) · **Live Dashboard:** [dashboard.html](https://armaansethi.github.io/chess-fm/dashboard.html)
+> **Interactive Visual Blog (v1):** [**armaansethi.github.io/chess-fm/blog.html**](https://armaansethi.github.io/chess-fm/blog.html) ([GitHub Edition](docs/BLOG_POST.md)) · **Live Browser Coach:** [armaansethi.github.io/chess-fm](https://armaansethi.github.io/chess-fm/) · **Benchmarks Dashboard:** [dashboard.html](https://armaansethi.github.io/chess-fm/dashboard.html)
 
-Most chess engines play by brute-force search without explaining their plans. ChessFM trains compact language models (`Qwen/Qwen3-4B`) to **reason in `<think>...</think>` tags before committing to a legal UCI move**, pairs that foundation with a zero-slop **AI Chess Coach (`92.0%` All-Clean, `100%` spoiler-free, `2.50 GB` Q4_K_M GGUF)** that outperforms its `6.5×` larger `Gemma-4-26B` teacher (`88.7%`), and opens the weights with a **4-part Mechanistic Interpretability suite (`chessfm.interp`)**:
+ChessFM spans two open-source generations, both verified end-to-end in CI (**1,102 passing tests, 17 skipped, 95.32% coverage**, MIT license):
+
+### ChessFM v2 — Chess-Native Dense & Looped Transformers (Live on `main`, Ready for TPU/GPU Pretraining)
+
+Causal text LLMs burn ~99% of their FLOPs on autoregressive English tokens rather than 2D spatial calculation (stalling v1 playing strength at `338.7` de-biased Bradley-Terry Elo). **ChessFM v2** builds a chess-native 64-square architecture alongside our grounded coach and interpretability stack:
+
+- **Dense 64-Square Chess Transformer (`src/chessfm/chess_transformer/`):** Lc0-compatible `(B, 64, 112)` per-square planes (single-FEN & 8-ply history), deterministic `1,968`-move UCI action vocabulary, Pre-RMSNorm + QK-Norm + SwiGLU + Smolgen/GAB attention biases, 4 output heads (Policy, HL-Gauss WDL, Moves-Left, Multi-Ply PV), `Muon`/`NorMuon` hybrid optimizer, 64-byte `ChessPos64` shards + zero-disk HTTP-Range `R2RangeRingBuffer`, and Prior-Directed Self-Play RL.
+- **Looped / Recurrent-Depth `LoopChess-50M` (`looped_model.py`):** Weight-tied sandwich (`2` prelude + `6`-layer Smolgen core looped `R` times + `2` coda; `48.88M` stored params, `64 KiB` recurrent state, zero KV cache) supporting 4 loop regimes: **Ouro** learned halting, **Huginn/Dory** input reinjection + truncated BPTT, compile-time static **Expert-Choice Per-Square Mixture-of-Recursions (MoR)** (`64 -> 32 -> 16 -> 8`, zero XLA recompiles), and **UpLoop** dense-to-loop upcycling.
+- **Standalone JAX/Flax Cloud TPU Trainer (`chess_transformer/jax_tpu/`, `scripts/kaggle_tpu_train.py`):** Native `jax.experimental.shard_map` + `optax.contrib.muon` trainer targeting Kaggle `TPU v5e-8` and Google TRC (`v4`/`v5e`/`v6e`), with verified CPU Flax ↔ PyTorch `.safetensors` weight parity.
+- **Batched MCTS, UCI Engine & Split WebGPU ONNX (`src/chessfm/engine/`):** `BatchedMCTSEngine` (Gumbel Sequential Halving ≤64 nodes + Virtual-Loss PUCT), repetition-safe Zobrist TT, Syzygy endgame prober, `chessfm-uci` stdio engine, `fastchess` pentanomial SPRT harness, and split ONNX export (`prelude.onnx`, `core_step.onnx`, `coda.onnx`, ~`27.4 MB` INT4) for an interactive browser `R = 1..64` Thinking Loops slider.
+- **Exact-Oracle Latent-Loop Interpretability (`src/chessfm/interp/loop_dynamics.py`, `jacobian_lens.py`):** Cyclic fixed-point detection, Sylvester oscillation diagnostics, Virtual-Unrolling Jacobian Lens transport regimes, and per-square MoR attribution against Stockfish 19 PVs.
+
+### ChessFM v1 — Grounded 4B Reasoning LLM, Zero-Slop AI Coach & Mech-Interp (Completed)
+
+Most chess engines play by brute-force search without explaining their plans. ChessFM v1 trained compact language models (`Qwen/Qwen3-4B`) to **reason in `<think>...</think>` tags before committing to a legal UCI move**, paired that foundation with a zero-slop **AI Chess Coach (`92.0%` All-Clean, `100%` spoiler-free, `2.50 GB` Q4_K_M GGUF)** that outperforms its `6.5×` larger `Gemma-4-26B` teacher (`88.7%`), and opened the weights with a **4-part Mechanistic Interpretability suite (`chessfm.interp`)**:
 
 ```xml
 <think>
@@ -117,7 +131,7 @@ python -m chessfm.training.train_sft --data data_generation/sft_train.jsonl --dr
 ```
 
 Installed console scripts after `pip install -e .`:
-`chessfm-convert`, `chessfm-generate-data`, `chessfm-fetch-fens`, `chessfm-train-sft`, `chessfm-train-grpo`, `chessfm-evaluate`, `chessfm-coach`, `chessfm-eval-suite`.
+`chessfm-convert`, `chessfm-generate-data`, `chessfm-distill-teacher`, `chessfm-fetch-fens`, `chessfm-train-sft`, `chessfm-train-grpo`, `chessfm-evaluate`, `chessfm-coach`, `chessfm-eval-suite`, `chessfm-uci`.
 
 ---
 
@@ -145,6 +159,13 @@ modal run scripts/modal_train.py --task export-gguf --model /vol/checkpoints/sft
 # Pull artifacts back locally
 modal volume get chessfm-artifacts results ./results
 modal volume get chessfm-artifacts checkpoints ./checkpoints
+```
+
+### Kaggle Cloud TPU (`TPU v5e-8`, JAX/Flax + Muon) — `scripts/kaggle_tpu_train.py`
+
+```bash
+# Train Dense 50M or LoopChess-50M directly on free Kaggle TPU v5e-8 streaming ChessPos64 shards from R2
+python scripts/kaggle_tpu_train.py --preset loop_50m --r2-base-url https://<bucket-url> --steps 10000
 ```
 
 ### Kaggle Notebook (2x T4 GPU, Resumable 12h Sessions) — `scripts/kaggle_train.py`
@@ -193,7 +214,7 @@ No fabricated Elo ratings or uncommitted GPU metrics are claimed in this reposit
 | Verification / Artifact | Command | Verified Result / Output |
 |-------------------------|---------|--------------------------|
 | Lint & formatting | `venv/bin/ruff check . && venv/bin/ruff format --check .` | Clean pass in CI |
-| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 843 passing tests, 93.81% coverage (CI gate ≥80%) |
+| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 1,102 passing tests (17 skipped), 95.32% coverage (CI gate ≥80%) |
 | TRL CPU smoke test | `venv/bin/python -m pytest tests/test_training_smoke.py` | 1 real SFT step + 1 real GRPO step (`sshleifer/tiny-gpt2`) |
 | 4-Tier Eval Suite | `python -m chessfm.eval.suite --demo` | Structured JSON report across Tiers 1–4 |
 | Open-weight distiller dry-run | `python -m chessfm.data_generation.distill_open_teacher --dry-run --limit 5` | Validates engine-fact schema and teacher prompts (no GPU) |
@@ -240,18 +261,37 @@ chess-fm/
 │   ├── EXPERIMENTS.md            # Reproducible CPU/Stockfish micro-experiments
 │   └── phase0/                   # Phase 0 baseline reports
 ├── scripts/                      # Cloud & local deployment runners
-│   ├── modal_train.py            # Dual-image Modal GPU runner (RL, distillation, eval, interp, export)
-│   ├── run_interp_suite.py       # 4-part Mechanistic Interpretability A100 suite runner
+│   ├── modal_train.py            # Dual-image Modal GPU runner (RL, distillation, eval, interp, v2 pretrain)
+│   ├── kaggle_tpu_train.py       # Free Kaggle TPU v5e-8 JAX/Flax runner for Dense & LoopChess
+│   ├── run_interp_suite.py       # Mechanistic Interpretability A100 suite runner
 │   ├── kaggle_train.py           # Resumable Kaggle 2x T4 runner
 │   └── export_gguf.py            # GGUF conversion + Ollama Modelfile generator
 ├── src/chessfm/
 │   ├── config.py                 # Central config, model tracks, chat/ASCII/Piece-List prompts
 │   ├── fens.py                   # Shared FEN/JSONL readers
 │   ├── load_model.py             # Quantized & PEFT model loading
-│   ├── interp/                   # Mechanistic Interpretability library
+│   ├── chess_transformer/        # ChessFM v2: Dense & Looped 64-square Chess Transformers
+│   │   ├── model.py              # Dense bidirectional Smolgen/GAB + QK-Norm + SwiGLU backbone
+│   │   ├── looped_model.py       # LoopChess-50M (Ouro, Huginn/Dory, static Expert-Choice MoR, UpLoop)
+│   │   ├── board_encoding.py     # Lc0-compatible (B, 64, 112) planes & canonical leakage keys
+│   │   ├── move_vocab.py         # Deterministic 1,968-move UCI action vocabulary
+│   │   ├── data.py               # 64-byte ChessPos64 shards & zero-disk R2RangeRingBuffer
+│   │   ├── muon.py               # PyTorch Muon / NorMuon hybrid optimizer
+│   │   ├── selfplay_rl.py        # Prior-Directed Exploration Self-Play RL
+│   │   └── jax_tpu/train_jax.py  # Standalone JAX/Flax + Optax Muon TPU trainer & PyTorch parity
+│   ├── engine/                   # ChessFM v2: Search, UCI & Split WebGPU ONNX
+│   │   ├── mcts.py               # Batched Gumbel Sequential Halving & Virtual-Loss PUCT MCTS
+│   │   ├── tt.py                 # Repetition-safe Zobrist Transposition Table
+│   │   ├── syzygy.py             # Graceful-disable Syzygy tablebase prober
+│   │   ├── uci.py                # Standard UCI stdio engine (chessfm-uci)
+│   │   ├── match_eval.py         # fastchess command builder & pentanomial SPRT analytics
+│   │   └── export_onnx.py        # Dense & split Looped (prelude/core_step/coda) ONNX export
+│   ├── interp/                   # Mechanistic Interpretability library (v1 LLM + v2 Loop)
 │   │   ├── probes.py             # 64-square linear board probes & orthogonal random controls
 │   │   ├── lora_svd.py           # Exact QR-SVD per-layer & Attn-vs-MLP weight diffing
-│   │   └── circuits.py           # Logit lens, <think> sabotage, BPE Piece-Tracker head circuits
+│   │   ├── circuits.py           # Logit lens, <think> sabotage, BPE Piece-Tracker head circuits
+│   │   ├── loop_dynamics.py      # Cyclic fixed points, Sylvester oscillation & MoR attribution
+│   │   └── jacobian_lens.py      # Virtual-Unrolling R x R Jacobian Lens transport regimes
 │   ├── coach/                    # AI Chess Coach stack
 │   │   ├── classifier.py         # MultiPV Partial Strategy Trees & WDL classification
 │   │   ├── maia_sidecar.py       # Maia-2 human-Elo (600-2600) calibration & traps
