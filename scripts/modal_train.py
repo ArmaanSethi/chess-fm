@@ -3185,6 +3185,7 @@ def main(
     export_ref_logits: str = "",
     metrics_jsonl: str = "",
     max_wall_minutes: float = 0.0,
+    spawn: bool = False,
     pack_workers: int = 14,
     cache_dir: str = "/tmp/pq_cache",
     cleanup_parquet: bool = True,
@@ -3637,8 +3638,17 @@ def main(
             pretrain_kwargs["metrics_jsonl"] = metrics_jsonl
         if max_wall_minutes > 0:
             pretrain_kwargs["max_wall_minutes"] = max_wall_minutes
-        out_dir_path = pretrain_fn.remote(**pretrain_kwargs)
-        print(f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}")
+        if spawn:
+            call = pretrain_fn.spawn(**pretrain_kwargs)
+            print(
+                f"Spawned detached Option A task {task!r} "
+                f"(call_id={call.object_id}, output_subdir={pretrain_kwargs['output_subdir']})"
+            )
+        else:
+            out_dir_path = pretrain_fn.remote(**pretrain_kwargs)
+            print(
+                f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}"
+            )
     elif task == "pretrain-batch":
         if not jobs_json:
             raise ValueError("pretrain-batch requires --jobs-json (JSON string or local path)")

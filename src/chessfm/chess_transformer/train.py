@@ -936,6 +936,8 @@ def run_training(
     metrics_jsonl_path = Path(config.metrics_jsonl) if config.metrics_jsonl else None
     if metrics_jsonl_path is not None:
         metrics_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+        if not config.resume_from and metrics_jsonl_path.exists():
+            metrics_jsonl_path.write_text("", encoding="utf-8")
 
     def _append_metrics_jsonl(record: dict[str, Any]) -> None:
         if metrics_jsonl_path is None:
