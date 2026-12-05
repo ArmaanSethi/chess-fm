@@ -1,0 +1,17 @@
+{
+  "id": "<your-kaggle-username>/chessfm-v2-tpu-v5e8-train",
+  "title": "ChessFM v2 TPU v5e-8 Train",
+  "code_file": "kaggle_tpu_v5e8_chessfm_v2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "false",
+  "enable_tpu": "true",
+  "enable_internet": "true",
+  "dataset_sources": [
+    "<your-kaggle-username>/chessfm-chesspos64-156m"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

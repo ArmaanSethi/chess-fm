@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import math
 import os
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -83,6 +85,7 @@ class JAXTrainConfig:
     total_steps: int = 100_000
     warmup_steps: int = 1_000
     cooldown_steps: int = 10_000
+    data_dir: str | None = None
     shard_urls: tuple[str, ...] = ()
     shard_sizes: tuple[int, ...] = ()
     ring_buffer_records: int = 524_288
@@ -90,6 +93,7 @@ class JAXTrainConfig:
     output_dir: str = "checkpoints/jax_tpu"
     export_safetensors_path: str | None = None
     session_budget_hours: float = 8.5
+    save_every: int = 2_000
     export_only: bool = False
     checkpoint_path: str | None = None
     seed: int = 42
@@ -104,6 +108,8 @@ class JAXTrainConfig:
             raise ValueError("warmup_steps and cooldown_steps must be non-negative")
         if self.ring_buffer_records <= 0:
             raise ValueError("ring_buffer_records must be positive")
+        if self.save_every <= 0:
+            raise ValueError("save_every must be positive")
 
 
 # ---------------------------------------------------------------------------
@@ -684,8 +690,58 @@ def make_sharded_train_step(model: Any, tx: Any, mesh: Any) -> Any:
     )
 
 
+class LocalShardBatchIterator:
+    """Zero-copy ``np.memmap`` batch iterator over local/mounted ``ChessPos64`` shards.
+
+    Designed for Kaggle Private Datasets mounted read-only under ``/kaggle/input/...``
+    (214.75 GB free quota, 0 bytes written to ``/kaggle/working``) or local NVMe SSDs.
+    """
+
+    def __init__(
+        self,
+        data_dir: str | Path,
+        seed: int = 42,
+        start_step: int = 0,
+    ) -> None:
+        from chessfm.chess_transformer.data import CHESSPOS64_DTYPE
+
+        root = Path(data_dir)
+        if not root.is_dir():
+            raise FileNotFoundError(f"ChessPos64 data_dir does not exist: {root}")
+        shard_paths = sorted(root.glob("*.bin"))
+        if not shard_paths:
+            raise FileNotFoundError(f"No *.bin ChessPos64 shards found in {root}")
+
+        self.shard_paths: tuple[Path, ...] = tuple(shard_paths)
+        self._mmaps: list[np.memmap[Any, Any]] = [
+            np.memmap(p, dtype=CHESSPOS64_DTYPE, mode="r") for p in self.shard_paths
+        ]
+        self._lengths: np.ndarray = np.array([len(m) for m in self._mmaps], dtype=np.int64)
+        self.total_records: int = int(np.sum(self._lengths))
+        if self.total_records <= 0:
+            raise ValueError(f"All shards in {root} are empty")
+        self._cum_lengths: np.ndarray = np.cumsum(self._lengths)
+        self._rng = np.random.default_rng(int(seed) + int(start_step))
+        self.disk_bytes_written: int = 0
+
+    def iter_batches(self, batch_size: int, num_steps: int) -> Iterator[np.ndarray]:
+        """Yield ``num_steps`` random-sampled ``CHESSPOS64_DTYPE`` batches."""
+        from chessfm.chess_transformer.data import CHESSPOS64_DTYPE
+
+        for _ in range(num_steps):
+            indices = self._rng.integers(0, self.total_records, size=batch_size, dtype=np.int64)
+            shard_ids = np.searchsorted(self._cum_lengths, indices, side="right")
+            out = np.empty(batch_size, dtype=CHESSPOS64_DTYPE)
+            for sid in np.unique(shard_ids):
+                mask = shard_ids == sid
+                base = int(self._cum_lengths[sid - 1]) if sid > 0 else 0
+                local_idx = indices[mask] - base
+                out[mask] = self._mmaps[int(sid)][local_idx]
+            yield out
+
+
 def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
-    """Stream ``ChessPos64`` shards from R2 via ``R2RangeRingBuffer`` and train on TPU."""
+    """Train on TPU from either local/Kaggle Private Dataset ``--data-dir`` or R2 streaming."""
     jax, jnp, _, _ = _require_jax_stack()
     from jax.sharding import Mesh
 
@@ -695,17 +751,36 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
     model_cfg = get_config(config.model_preset)
     model = build_flax_chess_transformer(model_cfg, looped_mode=config.looped_mode)
 
+    out_dir = Path(config.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    latest_ckpt = out_dir / "latest.safetensors"
+    state_file = out_dir / "train_state.json"
+
     rng = jax.random.PRNGKey(config.seed)
     dummy_x = jnp.zeros(
         (1, 64, model_cfg.input_channels), dtype=jnp.bfloat16 if config.bfloat16 else jnp.float32
     )
     params = model.init(rng, dummy_x)
 
+    start_step = 0
+    resume_src: Path | None = None
     if config.checkpoint_path and Path(config.checkpoint_path).is_file():
-        params = load_safetensors_as_flax(config.checkpoint_path)
+        resume_src = Path(config.checkpoint_path)
+    elif latest_ckpt.is_file():
+        resume_src = latest_ckpt
 
+    if resume_src is not None:
+        params = load_safetensors_as_flax(resume_src)
+        if state_file.is_file():
+            try:
+                saved_state = json.loads(state_file.read_text(encoding="utf-8"))
+                start_step = int(saved_state.get("step", 0))
+            except (OSError, ValueError, TypeError):
+                start_step = 0
+
+    has_data_source = bool(config.data_dir) or bool(config.shard_urls)
     is_export_only = config.export_only or (
-        bool(config.export_safetensors_path) and not config.shard_urls
+        bool(config.export_safetensors_path) and not has_data_source
     )
     if is_export_only:
         exported_path = None
@@ -714,11 +789,15 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
                 export_flax_to_safetensors(
                     params,
                     config.export_safetensors_path,
-                    metadata={"preset": config.model_preset, "looped": str(config.looped_mode)},
+                    metadata={
+                        "preset": config.model_preset,
+                        "looped": str(config.looped_mode),
+                        "step": str(start_step),
+                    },
                 )
             )
         return {
-            "final_step": 0,
+            "final_step": start_step,
             "final_loss": float("nan"),
             "disk_bytes_written_by_ring": 0,
             "exported_safetensors": exported_path,
@@ -731,23 +810,91 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
     mesh = Mesh(np.array(devices), axis_names=("data",))
     step_fn = make_sharded_train_step(model, tx, mesh)
 
-    ring = R2RangeRingBuffer(
-        shard_urls=config.shard_urls,
-        shard_sizes=config.shard_sizes,
-        buffer_records=config.ring_buffer_records,
-        block_bytes=config.block_bytes,
-        seed=config.seed,
-    )
-    ring.prefill()
+    remaining_steps = max(0, config.total_steps - start_step)
+    batch_source: Any
+    if config.data_dir:
+        batch_source = LocalShardBatchIterator(
+            config.data_dir, seed=config.seed, start_step=start_step
+        )
+    else:
+        batch_source = R2RangeRingBuffer(
+            shard_urls=config.shard_urls,
+            shard_sizes=config.shard_sizes,
+            buffer_records=config.ring_buffer_records,
+            block_bytes=config.block_bytes,
+            seed=config.seed + start_step,
+        )
+        batch_source.prefill()
 
+    t0 = time.monotonic()
+    budget_seconds = config.session_budget_hours * 3600.0
     final_loss = float("nan")
-    for raw_batch in ring.iter_batches(config.global_batch_size, config.total_steps):
+    current_step = start_step
+    stopped_for_budget = False
+
+    for raw_batch in batch_source.iter_batches(config.global_batch_size, remaining_steps):
         x_pt, targets_pt = unpack_records_batch(raw_batch)
         x_j = jnp.asarray(x_pt.numpy(), dtype=jnp.bfloat16 if config.bfloat16 else jnp.float32)
         pol_j = jnp.asarray(targets_pt["target_move"].numpy(), dtype=jnp.int32)
         wdl_j = jnp.asarray(targets_pt["wdl_targets"].numpy(), dtype=jnp.float32)
         params, opt_state, loss_val = step_fn(params, opt_state, x_j, pol_j, wdl_j)
+        current_step += 1
         final_loss = float(loss_val)
+
+        if current_step % config.save_every == 0:
+            export_flax_to_safetensors(
+                params,
+                latest_ckpt,
+                metadata={
+                    "preset": config.model_preset,
+                    "looped": str(config.looped_mode),
+                    "step": str(current_step),
+                },
+            )
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "step": current_step,
+                        "total_steps": config.total_steps,
+                        "loss": final_loss,
+                        "preset": config.model_preset,
+                        "looped": config.looped_mode,
+                        "elapsed_sec": round(time.monotonic() - t0, 2),
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+        if (time.monotonic() - t0) >= budget_seconds:
+            stopped_for_budget = True
+            break
+
+    # Always persist latest resumable checkpoint at session end
+    export_flax_to_safetensors(
+        params,
+        latest_ckpt,
+        metadata={
+            "preset": config.model_preset,
+            "looped": str(config.looped_mode),
+            "step": str(current_step),
+        },
+    )
+    state_file.write_text(
+        json.dumps(
+            {
+                "step": current_step,
+                "total_steps": config.total_steps,
+                "loss": final_loss,
+                "preset": config.model_preset,
+                "looped": config.looped_mode,
+                "stopped_for_budget": stopped_for_budget,
+                "elapsed_sec": round(time.monotonic() - t0, 2),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     exported_path = None
     if config.export_safetensors_path:
@@ -755,14 +902,19 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
             export_flax_to_safetensors(
                 params,
                 config.export_safetensors_path,
-                metadata={"preset": config.model_preset, "looped": str(config.looped_mode)},
+                metadata={
+                    "preset": config.model_preset,
+                    "looped": str(config.looped_mode),
+                    "step": str(current_step),
+                },
             )
         )
 
     return {
-        "final_step": config.total_steps,
+        "final_step": current_step,
         "final_loss": final_loss,
-        "disk_bytes_written_by_ring": ring.disk_bytes_written,
+        "stopped_for_budget": stopped_for_budget,
+        "disk_bytes_written_by_ring": batch_source.disk_bytes_written,
         "exported_safetensors": exported_path,
     }
 
@@ -796,6 +948,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--warmup-steps", type=int, default=1_000)
     parser.add_argument("--cooldown-steps", type=int, default=10_000)
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        help="Local or Kaggle mounted directory (/kaggle/input/...) containing ChessPos64 *.bin shards",
+    )
     parser.add_argument("--shard-url", action="append", default=[], dest="shard_urls")
     parser.add_argument("--shard-size", action="append", type=int, default=[], dest="shard_sizes")
     parser.add_argument(
@@ -811,6 +968,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--ring-buffer-records", type=int, default=524_288)
     parser.add_argument("--output-dir", default="checkpoints/jax_tpu")
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=2_000,
+        help="Save resumable latest.safetensors checkpoint every N steps (default: 2000)",
+    )
     parser.add_argument(
         "--session-budget-hours",
         type=float,
@@ -848,12 +1011,14 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         total_steps=args.total_steps,
         warmup_steps=args.warmup_steps,
         cooldown_steps=args.cooldown_steps,
+        data_dir=args.data_dir,
         shard_urls=tuple(args.shard_urls),
         shard_sizes=tuple(args.shard_sizes),
         ring_buffer_records=args.ring_buffer_records,
         output_dir=args.output_dir,
         export_safetensors_path=args.export_safetensors,
         session_budget_hours=args.session_budget_hours,
+        save_every=args.save_every,
         export_only=args.export_only,
         checkpoint_path=args.checkpoint_path,
         seed=args.seed,

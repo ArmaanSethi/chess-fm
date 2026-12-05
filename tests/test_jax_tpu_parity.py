@@ -510,3 +510,49 @@ class TestFlaxPyTorchWeightParity:
             "input_injector.proj.kernel",
         }
         assert np.array_equal(flax_rt["input_injector.proj.kernel"], inj_kernel)
+
+    def test_local_shard_batch_iterator_and_data_dir_cli(self, tmp_path: Path) -> None:
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
+        from chessfm.chess_transformer.jax_tpu.train_jax import LocalShardBatchIterator
+
+        recs = np.concatenate(
+            [
+                encode_position_to_chesspos64(
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e4", cp_eval=30
+                ),
+                encode_position_to_chesspos64(
+                    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                    "e7e5",
+                    cp_eval=25,
+                ),
+            ]
+        )
+        write_shard_atomic(recs, tmp_path / "shard_000.bin")
+        write_shard_atomic(recs, tmp_path / "shard_001.bin")
+
+        it = LocalShardBatchIterator(tmp_path, seed=123, start_step=0)
+        assert it.total_records == 4
+        assert it.disk_bytes_written == 0
+        batches = list(it.iter_batches(batch_size=3, num_steps=2))
+        assert len(batches) == 2
+        assert batches[0].shape == (3,)
+
+        args = parse_args(
+            [
+                "--preset",
+                "loop_50m",
+                "--looped",
+                "--data-dir",
+                str(tmp_path),
+                "--steps",
+                "500",
+                "--save-every",
+                "250",
+            ]
+        )
+        assert args.data_dir == str(tmp_path)
+        assert args.save_every == 250
+        assert args.looped_mode is True
+
+        with pytest.raises(FileNotFoundError):
+            LocalShardBatchIterator(tmp_path / "missing_dir")

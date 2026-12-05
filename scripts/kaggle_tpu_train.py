@@ -125,12 +125,16 @@ def estimate_tpu_v5e8_wall_hours(preset: str, total_positions: int) -> float:
 def build_jax_train_cmd(
     *,
     preset: str = DEFAULT_PRESET,
+    data_dir: str = "",
     r2_base_url: str = "",
     num_shards: int = 16,
     steps: int = 10000,
     batch_size: int = 1024,
     output_dir: str = DEFAULT_OUTPUT,
     session_budget_hours: float = DEFAULT_SESSION_BUDGET_HOURS,
+    looped: bool = False,
+    checkpoint_path: str = "",
+    save_every: int = 2000,
     python_bin: str = sys.executable,
 ) -> list[str]:
     """Build the ``chessfm.chess_transformer.jax_tpu.train_jax`` CLI command."""
@@ -144,6 +148,8 @@ def build_jax_train_cmd(
         raise ValueError(f"batch_size must be positive, got {batch_size!r}")
     if session_budget_hours <= 0.0:
         raise ValueError(f"session_budget_hours must be positive, got {session_budget_hours!r}")
+    if save_every <= 0:
+        raise ValueError(f"save_every must be positive, got {save_every!r}")
 
     cmd = [
         python_bin,
@@ -161,9 +167,17 @@ def build_jax_train_cmd(
         str(output_dir),
         "--session-budget-hours",
         str(session_budget_hours),
+        "--save-every",
+        str(save_every),
     ]
+    if looped or preset.startswith("loop_"):
+        cmd.append("--looped")
+    if data_dir:
+        cmd.extend(["--data-dir", str(data_dir)])
     if r2_base_url:
         cmd.extend(["--r2-base-url", r2_base_url])
+    if checkpoint_path:
+        cmd.extend(["--checkpoint-path", str(checkpoint_path)])
     return cmd
 
 
@@ -210,6 +224,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Model architecture preset (default: {DEFAULT_PRESET})",
     )
     parser.add_argument(
+        "--data-dir",
+        type=str,
+        default="",
+        help="Local or Kaggle Private Dataset mount (/kaggle/input/...) containing ChessPos64 *.bin shards",
+    )
+    parser.add_argument(
         "--r2-base-url",
         type=str,
         default="",
@@ -238,6 +258,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=str,
         default=DEFAULT_OUTPUT,
         help=f"Checkpoint directory (default: {DEFAULT_OUTPUT})",
+    )
+    parser.add_argument(
+        "--checkpoint-path",
+        type=str,
+        default="",
+        help="Optional .safetensors checkpoint to resume from (e.g. from prior Kaggle output dataset)",
+    )
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=2000,
+        help="Checkpoint save interval in steps (default: 2000)",
+    )
+    parser.add_argument(
+        "--looped",
+        action="store_true",
+        help="Force looped recurrent mode (auto-enabled for loop_* presets)",
     )
     parser.add_argument(
         "--export-safetensors",
@@ -282,12 +319,16 @@ def main(argv: list[str] | None = None) -> None:
 
     train_cmd = build_jax_train_cmd(
         preset=args.preset,
+        data_dir=args.data_dir,
         r2_base_url=args.r2_base_url,
         num_shards=args.num_shards,
         steps=args.steps,
         batch_size=args.batch_size,
         output_dir=str(out_dir),
         session_budget_hours=args.session_budget_hours,
+        looped=args.looped,
+        checkpoint_path=args.checkpoint_path,
+        save_every=args.save_every,
     )
     _run_cmd(train_cmd, dry_run=args.dry_run)
 

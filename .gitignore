@@ -72,3 +72,7 @@ bin/
 
 # Teamwork scratch artifacts
 .agents/teamwork/
+
+# Local Kaggle push metadata (contains personal username/slug)
+notebooks/kernel-metadata.json
+

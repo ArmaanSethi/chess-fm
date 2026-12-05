@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import chess
+import numpy as np
 import pytest
 
 from chessfm.data_generation.phase_sampler import (
@@ -852,3 +853,110 @@ class TestPyprojectOptionAConfig:
         omit_list = data["tool"]["coverage"]["run"]["omit"]
         assert "*/chessfm/chess_transformer/train.py" in omit_list
         assert "*/chessfm/chess_transformer/jax_tpu/train_jax.py" in omit_list
+
+
+class TestPackLichessShardsAndKaggleDataDir:
+    def test_fast_encode_matches_reference_and_packs_gate_d2_shard(self, tmp_path: Path) -> None:
+        pack_mod = _load_script_module(
+            "pack_lichess_shards", REPO_ROOT / "scripts" / "pack_lichess_shards.py"
+        )
+        from chessfm.chess_transformer.data import (
+            CHESSPOS64_DTYPE,
+            encode_position_to_chesspos64,
+            validate_shard,
+        )
+
+        rows = [
+            {
+                "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "line": "e2e4 e7e5 g1f3 b8c6",
+                "depth": 22,
+                "knodes": 1000,
+                "cp": 35,
+                "mate": None,
+            },
+            # Duplicate FEN with higher depth should win
+            {
+                "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "line": "d2d4 d7d5 c2c4",
+                "depth": 38,
+                "knodes": 5000,
+                "cp": 42,
+                "mate": None,
+            },
+            # Black to move with mate score
+            {
+                "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+                "line": "c7c5 g1f3 d7d6",
+                "depth": 30,
+                "knodes": 2000,
+                "cp": None,
+                "mate": -3,
+            },
+        ]
+
+        # Direct bit-exact parity on board/meta/ep/target/pv vs python-chess oracle
+        out = np.zeros(1, dtype=CHESSPOS64_DTYPE)
+        assert pack_mod.fast_encode_lichess_row(rows[2], out, 0) is True
+        ref = encode_position_to_chesspos64(
+            rows[2]["fen"], "c7c5", cp_eval=-10000, pv_moves=["g1f3", "d7d6"], depth=30
+        )
+        assert np.array_equal(out["board_nibbles"][0], ref["board_nibbles"][0])
+        assert int(out["meta_flags"][0]) == int(ref["meta_flags"][0])
+        assert int(out["ep_square"][0]) == int(ref["ep_square"][0])
+        assert int(out["target_move"][0]) == int(ref["target_move"][0])
+        assert np.array_equal(out["pv_moves"][0], ref["pv_moves"][0])
+        assert (
+            int(out["cp_eval"][0]) == 10000
+        )  # Black to move, mate=-3 -> White losing -> Black +10000
+
+        summary = pack_mod.pack_rows_to_shards(
+            rows, tmp_path, max_positions=10, shard_size=10, min_depth=10
+        )
+        assert summary["all_valid"] is True
+        assert summary["total_positions"] == 2
+        assert summary["num_shards"] == 1
+        assert validate_shard(tmp_path / "shard_000.bin")["valid"] is True
+
+        cmd = pack_mod.upload_to_kaggle_dataset(
+            tmp_path, "example-user/chessfm-chesspos64-156m", dry_run=True
+        )
+        assert cmd[:3] == ["kaggle", "datasets", "create"]
+        assert (tmp_path / "dataset-metadata.json").is_file()
+
+    def test_kaggle_tpu_runner_data_dir_and_looped(self) -> None:
+        mod = _load_script_module(
+            "kaggle_tpu_train_dd", REPO_ROOT / "scripts" / "kaggle_tpu_train.py"
+        )
+        cmd = mod.build_jax_train_cmd(
+            preset="loop_50m",
+            data_dir="/kaggle/input/chessfm-chesspos64-156m",
+            steps=488000,
+            batch_size=2048,
+            checkpoint_path="/kaggle/input/prev/latest.safetensors",
+        )
+        assert "--data-dir" in cmd
+        assert "/kaggle/input/chessfm-chesspos64-156m" in cmd
+        assert "--looped" in cmd
+        assert "--checkpoint-path" in cmd
+
+    def test_modal_pack_shards_cmd_builder(self) -> None:
+        modal_mod = _load_script_module(
+            "modal_train_pack", REPO_ROOT / "scripts" / "modal_train.py"
+        )
+        assert "pack-shards" in modal_mod.VALID_TASKS
+        cmd = modal_mod.build_pack_shards_cmd(
+            output_dir="/vol/data/chesspos64",
+            max_positions=156_000_000,
+            shard_size=1_000_000,
+            parquet_start=0,
+            parquet_end=4,
+            kaggle_dataset="example-user/chessfm-chesspos64-156m",
+            upload_kaggle=True,
+        )
+        assert "scripts/pack_lichess_shards.py" in cmd
+        assert "--upload-kaggle" in cmd
+        assert "--parquet-end" in cmd
+        assert "4" in cmd
+        with pytest.raises(ValueError, match="kaggle_dataset"):
+            modal_mod.build_pack_shards_cmd(upload_kaggle=True, kaggle_dataset="")

@@ -102,6 +102,7 @@ VALID_TASKS = (
     "pretrain-chessformer",
     "pretrain-loopchess",
     "k5-speed-probe",
+    "pack-shards",
 )
 
 MODAL_FREE_TIER_MONTHLY_USD: float = 30.0
@@ -172,6 +173,55 @@ def build_pretrain_cmd(
     return cmd
 
 
+def build_pack_shards_cmd(
+    *,
+    output_dir: str = f"{VOL_MOUNT}/data/chesspos64",
+    max_positions: int = 156_000_000,
+    shard_size: int = 1_000_000,
+    min_depth: int = 10,
+    parquet_start: int = 0,
+    parquet_end: int = 0,
+    kaggle_dataset: str = "",
+    upload_kaggle: bool = False,
+    kaggle_version: bool = False,
+    dry_run: bool = False,
+    python_bin: str = sys.executable,
+) -> list[str]:
+    """Pure command builder for CPU packing of Lichess evaluations into ChessPos64 shards."""
+    if max_positions <= 0:
+        raise ValueError(f"max_positions must be positive, got {max_positions!r}")
+    if shard_size <= 0:
+        raise ValueError(f"shard_size must be positive, got {shard_size!r}")
+    if upload_kaggle and not kaggle_dataset:
+        raise ValueError("upload_kaggle=True requires a non-empty kaggle_dataset (<owner>/<slug>)")
+
+    cmd = [
+        python_bin,
+        "scripts/pack_lichess_shards.py",
+        "--output-dir",
+        str(output_dir),
+        "--max-positions",
+        str(max_positions),
+        "--shard-size",
+        str(shard_size),
+        "--min-depth",
+        str(min_depth),
+        "--parquet-start",
+        str(parquet_start),
+    ]
+    if parquet_end > 0:
+        cmd.extend(["--parquet-end", str(parquet_end)])
+    if kaggle_dataset:
+        cmd.extend(["--kaggle-dataset", kaggle_dataset])
+    if upload_kaggle:
+        cmd.append("--upload-kaggle")
+    if kaggle_version:
+        cmd.append("--kaggle-version")
+    if dry_run:
+        cmd.append("--dry-run")
+    return cmd
+
+
 def requires_modern_stack(model_name: str) -> bool:
     """Return True if ``model_name`` needs the transformers>=5.2 / TRL>=1.18 image."""
     lower = str(model_name).lower()
@@ -206,7 +256,15 @@ def resolve_track_model(model: str = "", track: str = "", use_official_gemma: bo
 # When WANDB_API_KEY is absent, explicitly disable W&B so Hugging Face Trainer
 # does not block on interactive login prompts inside headless containers.
 _RUNTIME_SECRET_DICT: dict[str, str] = {
-    key: os.environ[key] for key in ("HF_TOKEN", "WANDB_API_KEY") if os.environ.get(key)
+    key: os.environ[key]
+    for key in (
+        "HF_TOKEN",
+        "WANDB_API_KEY",
+        "KAGGLE_USERNAME",
+        "KAGGLE_KEY",
+        "KAGGLE_API_TOKEN",
+    )
+    if os.environ.get(key)
 }
 if "WANDB_API_KEY" in _RUNTIME_SECRET_DICT:
     _RUNTIME_SECRET_DICT.setdefault("WANDB_PROJECT", "chess-fm")
@@ -338,6 +396,21 @@ pretrain_image = (
         "python-chess>=1.10.0",
         "tqdm>=4.66.0",
         "requests>=2.31.0",
+    )
+    .add_local_dir(str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE)
+)
+
+# Lightweight CPU-only image for Lichess Parquet -> ChessPos64 packing & Kaggle Private Dataset upload.
+shard_pack_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .env(_BASE_ENV)
+    .pip_install(
+        "numpy>=1.26.0",
+        "pyarrow>=17.0.0",
+        "huggingface-hub>=0.28.0",
+        "python-chess>=1.10.0",
+        "kaggle>=1.6.0",
+        "six>=1.16.0",
     )
     .add_local_dir(str(REPO_ROOT), remote_path=REMOTE_REPO, ignore=_REPO_IGNORE)
 )
@@ -2385,6 +2458,48 @@ def run_pretrain_h100(
     )
 
 
+@app.function(
+    image=shard_pack_image,
+    cpu=16.0,
+    memory=32768,
+    timeout=3600 * 4,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pack_shards(
+    output_subdir: str = "chesspos64",
+    max_positions: int = 156_000_000,
+    shard_size: int = 1_000_000,
+    min_depth: int = 10,
+    parquet_start: int = 0,
+    parquet_end: int = 0,
+    kaggle_dataset: str = "",
+    upload_kaggle: bool = False,
+    kaggle_version: bool = False,
+    dry_run: bool = False,
+) -> str:
+    """Pack Lichess evaluations into ChessPos64 shards on Modal CPU (+ optional Kaggle upload)."""
+    _ensure_installed()
+    out_dir = f"{VOL_MOUNT}/data/{output_subdir}"
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = build_pack_shards_cmd(
+        output_dir=out_dir,
+        max_positions=max_positions,
+        shard_size=shard_size,
+        min_depth=min_depth,
+        parquet_start=parquet_start,
+        parquet_end=parquet_end,
+        kaggle_dataset=kaggle_dataset,
+        upload_kaggle=upload_kaggle,
+        kaggle_version=kaggle_version,
+        dry_run=dry_run,
+        python_bin="python",
+    )
+    _run(cmd)
+    volume.commit()
+    return out_dir
+
+
 @app.local_entrypoint()
 def main(
     task: str = "smoke-pipeline",
@@ -2473,6 +2588,13 @@ def main(
     sft_resume: bool = False,
     jobs_json: str = "",
     preset: str = "scale_50m",
+    shard_size: int = 1_000_000,
+    min_depth: int = 10,
+    parquet_start: int = 0,
+    parquet_end: int = 0,
+    kaggle_dataset: str = "",
+    upload_kaggle: bool = False,
+    kaggle_version: bool = False,
 ) -> None:
     gpu_tier = gpu.strip().lower()
     if gpu_tier not in {"l4", "a100", "h100"}:
@@ -2860,5 +2982,19 @@ def main(
             speed_probe=is_probe,
         )
         print(f"Option A task {task!r} complete. Artifacts saved to Modal volume: {out_dir_path}")
+    elif task == "pack-shards":
+        out_dir_path = run_pack_shards.remote(
+            output_subdir=output_subdir or "chesspos64",
+            max_positions=max_positions if max_positions > 0 else 156_000_000,
+            shard_size=shard_size,
+            min_depth=min_depth,
+            parquet_start=parquet_start,
+            parquet_end=parquet_end,
+            kaggle_dataset=kaggle_dataset,
+            upload_kaggle=upload_kaggle,
+            kaggle_version=kaggle_version,
+            dry_run=dry_run,
+        )
+        print(f"ChessPos64 shards packed to Modal volume: {out_dir_path}")
     else:
         raise ValueError(f"Unknown task: {task}. Choose from: {', '.join(VALID_TASKS)}")
