@@ -107,6 +107,7 @@ VALID_TASKS = (
     "upload-kaggle",
     "export-chessformer-onnx",
     "v2-eval-interp",
+    "v2-eval-batch",
 )
 
 MODAL_FREE_TIER_MONTHLY_USD: float = 30.0
@@ -3067,6 +3068,41 @@ def run_v2_eval_interp_l4(
     return out_dir
 
 
+@app.function(
+    image=pretrain_image,
+    gpu="L4",
+    cpu=4.0,
+    memory=16384,
+    timeout=3600,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_v2_eval_batch_l4(jobs_json: str) -> str:
+    """Run a batch of Stage D v2 eval/match/mech-interp jobs sequentially on one warm L4."""
+    import json
+
+    _ensure_installed()
+    jobs = json.loads(jobs_json)
+    if not isinstance(jobs, list) or not jobs:
+        raise ValueError("jobs_json must be a non-empty JSON list of job objects")
+
+    results: list[dict] = []
+    for idx, job in enumerate(jobs):
+        name = str(job.get("name", f"job_{idx}"))
+        args = [str(a) for a in job.get("args", [])]
+        if not args:
+            raise ValueError(f"Job {name!r} is missing non-empty 'args' list")
+        cmd = ["python", "scripts/run_v2_eval_and_interp.py", *args]
+        print(f"\n=== [{idx + 1}/{len(jobs)}] Stage D Batch Job: {name} ===", flush=True)
+        t0 = time.monotonic()
+        _run(cmd)
+        elapsed = round(time.monotonic() - t0, 2)
+        volume.commit()
+        results.append({"name": name, "elapsed_sec": elapsed, "status": "ok"})
+
+    return json.dumps(results, indent=2)
+
+
 @app.local_entrypoint()
 def main(
     task: str = "smoke-pipeline",
@@ -3724,5 +3760,17 @@ def main(
             ref_logits=ref_logits,
         )
         print(f"Stage D v2 eval & interp results saved to Modal volume: {eval_out}")
+    elif task == "v2-eval-batch":
+        if not jobs_json:
+            raise ValueError("v2-eval-batch requires --jobs-json (JSON string or local path)")
+        payload = (
+            Path(jobs_json).read_text(encoding="utf-8") if Path(jobs_json).is_file() else jobs_json
+        )
+        if spawn:
+            call = run_v2_eval_batch_l4.spawn(jobs_json=payload)
+            print(f"Spawned detached Stage D L4 batch (call_id={call.object_id})")
+        else:
+            res = run_v2_eval_batch_l4.remote(jobs_json=payload)
+            print(f"Stage D L4 batch completed:\n{res}")
     else:
         raise ValueError(f"Unknown task: {task}. Choose from: {', '.join(VALID_TASKS)}")

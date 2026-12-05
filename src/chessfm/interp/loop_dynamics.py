@@ -522,9 +522,9 @@ def loop_logit_lens(
 
     if target_move_idx is not None:
         targets = (
-            target_move_idx.detach().long().view(-1)
+            target_move_idx.detach().long().view(-1).to(device=top1_moves.device)
             if isinstance(target_move_idx, torch.Tensor)
-            else torch.tensor(list(target_move_idx), dtype=torch.long)
+            else torch.tensor(list(target_move_idx), dtype=torch.long, device=top1_moves.device)
         )
         if targets.shape[0] != batch_size:
             raise ValueError(

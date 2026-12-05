@@ -1616,3 +1616,148 @@ class TestPackLichessShardsAndKaggleDataDir:
         assert s2["total_positions"] == 4
         assert s2["total_bytes"] == 4 * 64
         assert s2["all_valid"] is True
+
+
+class TestStageDEnhancements:
+    def test_e7_val_shard_extrapolation_dense_and_looped(self, tmp_path: Path) -> None:
+        import torch
+
+        from chessfm.chess_transformer.config import PRESETS
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64
+        from chessfm.chess_transformer.looped_model import LoopChessTransformer
+        from chessfm.chess_transformer.model import ChessTransformer
+
+        eval_mod = _load_script_module("run_v2_eval_stage_d_test", "run_v2_eval_and_interp.py")
+
+        recs = np.concatenate(
+            [
+                encode_position_to_chesspos64(
+                    chess.STARTING_FEN,
+                    "e2e4",
+                    cp_eval=25,
+                    wdl=(0.45, 0.35, 0.20),
+                    depth=40,
+                ),
+                encode_position_to_chesspos64(
+                    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                    "c7c5",
+                    cp_eval=15,
+                    wdl=(0.40, 0.35, 0.25),
+                    depth=44,
+                ),
+            ]
+        )
+        shard_path = tmp_path / "val_shard.bin"
+        recs.tofile(shard_path)
+
+        dense_model = ChessTransformer(PRESETS["tiny_test"]).eval()
+        dense_res = eval_mod.run_e7_val_shard_extrapolation(
+            dense_model,
+            shard_path,
+            loops=[1, 2],
+            device=torch.device("cpu"),
+            max_positions=2,
+            batch_size=2,
+        )
+        assert dense_res["num_evaluated_positions"] == 2
+        assert dense_res["evaluated_loops"] == [1]
+        assert dense_res["mean_search_depth"] == pytest.approx(42.0)
+        assert dense_res["results_by_loop"]["1"]["mean_halt_depth"] is None
+
+        loop_model = LoopChessTransformer(PRESETS["loop_tiny_test"]).eval()
+        loop_res = eval_mod.run_e7_val_shard_extrapolation(
+            loop_model,
+            shard_path,
+            loops=[1, 2, 4],
+            device=torch.device("cpu"),
+            max_positions=2,
+            batch_size=2,
+        )
+        assert loop_res["evaluated_loops"] == [1, 2, 4]
+        for r_key in ("1", "2", "4"):
+            row = loop_res["results_by_loop"][r_key]
+            assert 0.0 <= row["top1_acc"] <= 1.0
+            assert row["mean_policy_nll"] > 0.0
+            assert row["mean_halt_depth"] is not None
+            assert 1.0 <= row["mean_halt_depth"] <= int(r_key)
+
+    def test_multi_anchor_stockfish_match_pools_pentanomial_bt(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import torch
+
+        from chessfm.chess_transformer.config import PRESETS
+        from chessfm.chess_transformer.model import ChessTransformer
+
+        eval_mod = _load_script_module("run_v2_eval_sf_multi_test", "run_v2_eval_and_interp.py")
+
+        def _fake_sf_match(model: Any, **kwargs: Any) -> dict[str, Any]:
+            elo = int(kwargs["sf_elo"])
+            out_dir = Path(kwargs["output_dir"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            pgn_path = out_dir / "stockfish_match.pgn"
+            pgn_path.write_text("", encoding="utf-8")
+            if elo == 1500:
+                pent = {"LL": 0, "LD": 1, "WL_DD": 2, "WD": 3, "WW": 4}
+                w, d, losses = 13, 4, 3
+            else:
+                pent = {"LL": 4, "LD": 3, "WL_DD": 2, "WD": 1, "WW": 0}
+                w, d, losses = 3, 4, 13
+            return {
+                "stockfish_binary": "/usr/games/stockfish",
+                "stockfish_id": "Stockfish 16",
+                "requested_sf_elo": elo,
+                "effective_sf_elo": elo,
+                "model_nodes": 1,
+                "model_loops": None,
+                "num_pairs": 10,
+                "total_games": 20,
+                "wins": w,
+                "draws": d,
+                "losses": losses,
+                "score": w + 0.5 * d,
+                "score_rate": (w + 0.5 * d) / 20.0,
+                "white_score": (w + 0.5 * d) / 2.0,
+                "black_score": (w + 0.5 * d) / 2.0,
+                "pentanomial": pent,
+                "bradley_terry": {"elo": float(elo), "ci_low": elo - 50.0, "ci_high": elo + 50.0},
+                "elapsed_sec": 1.0,
+                "pgn_path": str(pgn_path),
+                "games": [],
+            }
+
+        monkeypatch.setattr(eval_mod, "run_stockfish_match", _fake_sf_match)
+        model = ChessTransformer(PRESETS["tiny_test"]).eval()
+        pooled = eval_mod.run_multi_anchor_stockfish_match(
+            model,
+            output_dir=tmp_path,
+            device=torch.device("cpu"),
+            sf_elos=[1500, 2100],
+            sf_games=20,
+        )
+        assert pooled["total_games"] == 40
+        assert pooled["effective_sf_elos"] == [1500, 2100]
+        assert len(pooled["per_anchor"]) == 2
+        assert 1700.0 <= pooled["bradley_terry"]["elo"] <= 1900.0
+
+    def test_modal_v2_eval_batch_and_gcp_script_dry_run(self) -> None:
+        import subprocess
+
+        modal_mod = _load_script_module("modal_train_stage_d_test", "modal_train.py")
+        assert "v2-eval-batch" in modal_mod.VALID_TASKS
+
+        gcp_script = SCRIPTS_DIR / "gcp_fastchess_eval.sh"
+        assert gcp_script.is_file()
+        proc = subprocess.run(
+            ["bash", str(gcp_script), "--dry-run"],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "GCP_PROJECT": "example-project",
+                "CHECKPOINT_URI": "gs://example-bucket/loop_50m.safetensors",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "--provisioning-model=SPOT" in proc.stdout
+        assert "--project=example-project" in proc.stdout

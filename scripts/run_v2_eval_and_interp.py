@@ -56,6 +56,11 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from chessfm.chess_transformer.board_encoding import encode_fen_mode0
+from chessfm.chess_transformer.data import (
+    CHESSPOS64_DTYPE,
+    _unpack_targets_from_records,
+    unpack_chesspos64_to_planes_branchless,
+)
 from chessfm.chess_transformer.move_vocab import (
     MOVE_TO_IDX,
     flip_move_uci,
@@ -633,6 +638,121 @@ def run_e7_loop_extrapolation(
     }
 
 
+def run_e7_val_shard_extrapolation(
+    model: nn.Module,
+    val_shard_path: str | Path,
+    *,
+    loops: list[int],
+    device: torch.device,
+    max_positions: int = 2048,
+    batch_size: int = 64,
+) -> dict[str, Any]:
+    """Evaluate policy accuracy/NLL, WDL loss/acc, and mean halting depth on a ChessPos64 shard."""
+    shard_path = Path(val_shard_path)
+    if not shard_path.is_file():
+        raise FileNotFoundError(f"ChessPos64 validation shard not found: {shard_path}")
+
+    mm = np.memmap(shard_path, dtype=CHESSPOS64_DTYPE, mode="r")
+    n_total = len(mm)
+    n_eval = min(int(max_positions), n_total)
+    if n_eval <= 0:
+        raise ValueError(f"Validation shard {shard_path} contains no records.")
+
+    records = np.array(mm[:n_eval], dtype=CHESSPOS64_DTYPE, copy=True)
+    del mm
+
+    targets = _unpack_targets_from_records(records)
+    board_nibbles = torch.from_numpy(records["board_nibbles"].copy())
+    meta_flags = torch.from_numpy(records["meta_flags"].copy())
+    ep_square = torch.from_numpy(records["ep_square"].copy())
+    rule50 = torch.from_numpy(records["rule50"].copy())
+    depths = records["depth_and_src"][:, 0].astype(np.float64)
+
+    is_looped = bool(getattr(model.config, "is_looped", False))
+    eval_loops = list(loops) if is_looped else [1]
+    per_loop_results: dict[str, dict[str, Any]] = {}
+
+    was_training = model.training
+    model.eval()
+    try:
+        for r in eval_loops:
+            t0 = time.perf_counter()
+            top1_hits = 0
+            top3_hits = 0
+            wdl_hits = 0
+            policy_nll_sum = 0.0
+            wdl_loss_sum = 0.0
+            halt_depth_sum = 0.0
+            halt_count = 0
+
+            with torch.inference_mode():
+                for start in range(0, n_eval, max(1, batch_size)):
+                    end = min(n_eval, start + max(1, batch_size))
+                    xb = unpack_chesspos64_to_planes_branchless(
+                        board_nibbles[start:end].to(device),
+                        meta_flags[start:end].to(device),
+                        ep_square[start:end].to(device),
+                        rule50[start:end].to(device),
+                    )
+                    tb = targets["target_move"][start:end].to(device)
+                    wdl_t = targets["wdl_targets"][start:end].to(device)
+
+                    out = model(xb, num_loops=r) if is_looped else model(xb)
+                    policy_logits = out["policy_logits"].float()
+                    wdl_logits = out["wdl_logits"].float()
+
+                    policy_nll = F.cross_entropy(policy_logits, tb, reduction="sum")
+                    wdl_log_p = F.log_softmax(wdl_logits, dim=-1)
+                    wdl_loss = -(wdl_t * wdl_log_p).sum()
+
+                    topk_idx = policy_logits.topk(k=min(3, policy_logits.shape[-1]), dim=-1).indices
+                    top1_hits += int((topk_idx[:, 0] == tb).sum().item())
+                    top3_hits += int((topk_idx == tb.unsqueeze(1)).any(dim=-1).sum().item())
+                    wdl_hits += int(
+                        (wdl_logits.argmax(dim=-1) == wdl_t.argmax(dim=-1)).sum().item()
+                    )
+                    policy_nll_sum += float(policy_nll.item())
+                    wdl_loss_sum += float(wdl_loss.item())
+
+                    halt_probs = out.get("halt_probs")
+                    if halt_probs is not None:
+                        hp = halt_probs.float()
+                        steps_vec = torch.arange(
+                            1, hp.shape[-1] + 1, device=hp.device, dtype=hp.dtype
+                        )
+                        exp_r = (hp * steps_vec.unsqueeze(0)).sum(dim=-1)
+                        halt_depth_sum += float(exp_r.sum().item())
+                        halt_count += int(exp_r.numel())
+
+            elapsed = max(1e-6, time.perf_counter() - t0)
+            per_loop_results[str(r)] = {
+                "num_loops": int(r),
+                "num_positions": n_eval,
+                "top1_acc": round(top1_hits / n_eval, 6),
+                "top3_acc": round(top3_hits / n_eval, 6),
+                "mean_policy_nll": round(policy_nll_sum / n_eval, 6),
+                "mean_wdl_loss": round(wdl_loss_sum / n_eval, 6),
+                "wdl_acc": round(wdl_hits / n_eval, 6),
+                "mean_halt_depth": (round(halt_depth_sum / halt_count, 6) if halt_count else None),
+                "elapsed_sec": round(elapsed, 4),
+                "pos_per_sec": round(n_eval / elapsed, 2),
+            }
+    finally:
+        if was_training:
+            model.train()
+
+    return {
+        "val_shard": str(shard_path),
+        "is_looped": is_looped,
+        "loop_regime": getattr(model.config, "loop_regime", "none"),
+        "num_shard_positions": n_total,
+        "num_evaluated_positions": n_eval,
+        "mean_search_depth": round(float(np.mean(depths)), 3),
+        "evaluated_loops": eval_loops,
+        "results_by_loop": per_loop_results,
+    }
+
+
 # ---------------------------------------------------------------------------
 # 3. Real-Weight Looped Mechanistic Interpretability (INTERP #5/#6/#7a-c-v2)
 # ---------------------------------------------------------------------------
@@ -1166,6 +1286,118 @@ def run_stockfish_match(
     }
 
 
+def run_multi_anchor_stockfish_match(
+    model: nn.Module,
+    *,
+    output_dir: Path,
+    device: torch.device,
+    sf_elos: list[int],
+    sf_games: int = 20,
+    sf_nodes: int = 1,
+    sf_loops: int | None = None,
+    sf_movetime_ms: int = 50,
+    sf_max_plies: int = 160,
+    stockfish_path: str | None = None,
+    positions: list[dict[str, Any]] | None = None,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Play paired matches across multiple Stockfish UCI_Elo anchors and compute pooled BT Elo."""
+    if not sf_elos:
+        raise ValueError("sf_elos must contain at least one anchor rating.")
+    per_anchor: list[dict[str, Any]] = []
+    opp_results: list[OpponentMatchResult] = []
+    total_wins = 0
+    total_draws = 0
+    total_losses = 0
+    total_games = 0
+    total_white = 0.0
+    total_black = 0.0
+    pooled_pent = {"LL": 0, "LD": 0, "WL_DD": 0, "WD": 0, "WW": 0}
+    total_elapsed = 0.0
+
+    for idx, elo in enumerate(sf_elos):
+        anchor_dir = output_dir / f"sf_elo_{int(elo)}"
+        rep = run_stockfish_match(
+            model,
+            output_dir=anchor_dir,
+            device=device,
+            sf_games=sf_games,
+            sf_elo=int(elo),
+            sf_nodes=sf_nodes,
+            sf_loops=sf_loops,
+            sf_movetime_ms=sf_movetime_ms,
+            sf_max_plies=sf_max_plies,
+            stockfish_path=stockfish_path,
+            positions=positions,
+            seed=seed + idx,
+        )
+        _write_json(anchor_dir / "stockfish_match.json", rep)
+        per_anchor.append(rep)
+        pent = rep["pentanomial"]
+        opp_results.append(
+            OpponentMatchResult.from_pentanomial(
+                opponent=f"sf_uci_{rep['effective_sf_elo']}",
+                anchor_elo=float(rep["effective_sf_elo"]),
+                ll=int(pent["LL"]),
+                ld=int(pent["LD"]),
+                dd_wl=int(pent["WL_DD"]),
+                wd=int(pent["WD"]),
+                ww=int(pent["WW"]),
+            )
+        )
+        total_wins += int(rep["wins"])
+        total_draws += int(rep["draws"])
+        total_losses += int(rep["losses"])
+        total_games += int(rep["total_games"])
+        total_white += float(rep["white_score"])
+        total_black += float(rep["black_score"])
+        total_elapsed += float(rep["elapsed_sec"])
+        for k in pooled_pent:
+            pooled_pent[k] += int(pent[k])
+
+    pooled_bt = estimate_bradley_terry_elo(opp_results, n_bootstrap=2000, seed=seed)
+    first = per_anchor[0]
+    return {
+        "stockfish_binary": first["stockfish_binary"],
+        "stockfish_id": first["stockfish_id"],
+        "requested_sf_elos": [int(e) for e in sf_elos],
+        "effective_sf_elos": [int(r["effective_sf_elo"]) for r in per_anchor],
+        "effective_sf_elo": int(per_anchor[-1]["effective_sf_elo"]),
+        "model_nodes": first["model_nodes"],
+        "model_loops": first["model_loops"],
+        "total_games": total_games,
+        "wins": total_wins,
+        "draws": total_draws,
+        "losses": total_losses,
+        "score": round(total_wins + 0.5 * total_draws, 4),
+        "score_rate": round((total_wins + 0.5 * total_draws) / max(1, total_games), 6),
+        "white_score": round(total_white, 4),
+        "black_score": round(total_black, 4),
+        "pentanomial": pooled_pent,
+        "bradley_terry": pooled_bt.to_dict(),
+        "elapsed_sec": round(total_elapsed, 3),
+        "pgn_path": str(first["pgn_path"]),
+        "per_anchor": [
+            {
+                "requested_sf_elo": r["requested_sf_elo"],
+                "effective_sf_elo": r["effective_sf_elo"],
+                "total_games": r["total_games"],
+                "wins": r["wins"],
+                "draws": r["draws"],
+                "losses": r["losses"],
+                "score": r["score"],
+                "score_rate": r["score_rate"],
+                "white_score": r["white_score"],
+                "black_score": r["black_score"],
+                "pentanomial": r["pentanomial"],
+                "single_anchor_bt": r["bradley_terry"],
+                "pgn_path": r["pgn_path"],
+            }
+            for r in per_anchor
+        ],
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI Argument Parser & Entry Point
 # ---------------------------------------------------------------------------
@@ -1238,6 +1470,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=1500,
         help="Stockfish UCI_Elo anchor rating (default: 1500)",
+    )
+    parser.add_argument(
+        "--sf-elos",
+        type=str,
+        default=None,
+        help="Optional comma-separated multi-anchor Stockfish UCI_Elo list (e.g. '1500,1800,2100,2400')",
+    )
+    parser.add_argument(
+        "--val-shard",
+        type=Path,
+        default=None,
+        help="Optional ChessPos64 val_shard.bin for large-N held-out E7 loop extrapolation",
+    )
+    parser.add_argument(
+        "--val-shard-max-positions",
+        type=int,
+        default=2048,
+        help="Max positions to evaluate from --val-shard (default: 2048)",
     )
     parser.add_argument(
         "--device",
@@ -1380,6 +1630,20 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         e7_path = _write_json(output_dir / "e7_loop_extrapolation.json", e7_report)
         artifacts["e7_loop_extrapolation"] = str(e7_path)
 
+    e7_val_shard_report: dict[str, Any] | None = None
+    if args.val_shard is not None:
+        loop_counts = parse_loop_list(args.loops)
+        e7_val_shard_report = run_e7_val_shard_extrapolation(
+            model,
+            args.val_shard,
+            loops=loop_counts,
+            device=device,
+            max_positions=args.val_shard_max_positions,
+            batch_size=max(32, args.batch_size),
+        )
+        e7_vs_path = _write_json(output_dir / "e7_val_shard.json", e7_val_shard_report)
+        artifacts["e7_val_shard"] = str(e7_vs_path)
+
     interp_report: dict[str, Any] | None = None
     if args.run_interp:
         assert positions is not None
@@ -1398,20 +1662,37 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
 
     sf_report: dict[str, Any] | None = None
     if args.run_sf_match:
-        sf_report = run_stockfish_match(
-            model,
-            output_dir=output_dir,
-            device=device,
-            sf_games=args.sf_games,
-            sf_elo=args.sf_elo,
-            sf_nodes=args.sf_nodes,
-            sf_loops=args.sf_loops,
-            sf_movetime_ms=args.sf_movetime_ms,
-            sf_max_plies=args.sf_max_plies,
-            stockfish_path=args.stockfish_path,
-            positions=positions,
-            seed=args.seed,
-        )
+        if args.sf_elos:
+            sf_elo_list = parse_loop_list(args.sf_elos)
+            sf_report = run_multi_anchor_stockfish_match(
+                model,
+                output_dir=output_dir,
+                device=device,
+                sf_elos=sf_elo_list,
+                sf_games=args.sf_games,
+                sf_nodes=args.sf_nodes,
+                sf_loops=args.sf_loops,
+                sf_movetime_ms=args.sf_movetime_ms,
+                sf_max_plies=args.sf_max_plies,
+                stockfish_path=args.stockfish_path,
+                positions=positions,
+                seed=args.seed,
+            )
+        else:
+            sf_report = run_stockfish_match(
+                model,
+                output_dir=output_dir,
+                device=device,
+                sf_games=args.sf_games,
+                sf_elo=args.sf_elo,
+                sf_nodes=args.sf_nodes,
+                sf_loops=args.sf_loops,
+                sf_movetime_ms=args.sf_movetime_ms,
+                sf_max_plies=args.sf_max_plies,
+                stockfish_path=args.stockfish_path,
+                positions=positions,
+                seed=args.seed,
+            )
         sf_path = _write_json(output_dir / "stockfish_match.json", sf_report)
         artifacts["stockfish_match"] = str(sf_path)
         artifacts["stockfish_match_pgn"] = sf_report["pgn_path"]
@@ -1434,6 +1715,29 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
                 },
             }
             if e7_report is not None
+            else None
+        ),
+        "e7_val_shard_summary": (
+            {
+                "num_evaluated_positions": e7_val_shard_report["num_evaluated_positions"],
+                "mean_search_depth": e7_val_shard_report["mean_search_depth"],
+                "evaluated_loops": e7_val_shard_report["evaluated_loops"],
+                "top1_by_loop": {
+                    k: v["top1_acc"] for k, v in e7_val_shard_report["results_by_loop"].items()
+                },
+                "nll_by_loop": {
+                    k: v["mean_policy_nll"]
+                    for k, v in e7_val_shard_report["results_by_loop"].items()
+                },
+                "wdl_acc_by_loop": {
+                    k: v["wdl_acc"] for k, v in e7_val_shard_report["results_by_loop"].items()
+                },
+                "halt_depth_by_loop": {
+                    k: v["mean_halt_depth"]
+                    for k, v in e7_val_shard_report["results_by_loop"].items()
+                },
+            }
+            if e7_val_shard_report is not None
             else None
         ),
         "interp_summary": (
@@ -1462,6 +1766,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         "stockfish_match_summary": (
             {
                 "effective_sf_elo": sf_report["effective_sf_elo"],
+                "effective_sf_elos": sf_report.get("effective_sf_elos"),
                 "total_games": sf_report["total_games"],
                 "wins": sf_report["wins"],
                 "draws": sf_report["draws"],

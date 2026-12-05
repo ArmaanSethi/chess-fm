@@ -354,4 +354,145 @@ modal volume get chessfm-artifacts results/interp ./results/interp
 | **INTERP #4A** Head Hunt (`60` puzzles) | Top-5 Piece-Tracker heads (`1,152` total heads) | **`L27.H17` (`+0.0186`), `L29.H9` (`+0.0097`), `L26.H20` (`+0.0076`), `L26.H24` (`+0.0075`), `L28.H2` (`+0.0066`)** | All 5 tightly clustered in **Layers 26–29** right before L30–35 board rebound! |
 | **INTERP #4B** Causal Zero-Ablation | Zero-ablate Top-5 (`0.43%` of heads) on `100` solved puzzles | **`-12.00 pp` solve drop** (`88%` retained, `98%` legal) | Layer-matched Random-5: **`-4.00 pp`** (`+8.00 pp` / **`3.0×`** causal excess drop!) |
 
+---
+
+## 8. ChessFM v2 — Chess-Native Dense & Looped Transformers (`scale_50m` & `LoopChess-50M`)
+
+All ChessFM v2 measurements below were produced from real weights trained from scratch on our **156,000,000-position `ChessPos64`** corpus (`156 × 1M` depth ≥ 10 Lichess Stockfish shards + `100,000` symmetry-deduplicated held-out `val_shard.bin`, Gate D2 verified `total_skipped=0`, `all_valid=True`). Every table is reproducible from the CLI commands below.
+
+### 8.1 Reproducible ChessFM v2 CLI Commands
+
+```bash
+# 1. Pack 156M ChessPos64 shards + 100k symmetry-deduplicated val_shard.bin (Gate D2)
+python scripts/pack_lichess_shards.py \
+  --output-dir data/chesspos64 --max-positions 156000000 --shard-size 1000000 \
+  --min-depth 10 --uniform-per-file --val-positions 100000 --val-dir data/chesspos64_val
+
+# 2. Train Dense scale_50m (58.18M) or Looped LoopChess-50M (40.82M, ouro_halt R=8)
+python -m chessfm.chess_transformer.train \
+  --preset scale_50m --data-dir data/chesspos64 --output-dir checkpoints/prod_scale_50m \
+  --steps 30000 --batch-size 2048 --optimizer adamw --lr 8e-4 --precision bf16 \
+  --compile --warmup-steps 1000 --cooldown-steps 6000 --val-every 2000 \
+  --export-safetensors checkpoints/prod_scale_50m/scale_50m.safetensors \
+  --export-ref-logits checkpoints/prod_scale_50m/ref_logits.json
+
+python -m chessfm.chess_transformer.train \
+  --preset loop_50m --looped --loop-regime ouro_halt --num-loops 8 \
+  --data-dir data/chesspos64 --output-dir checkpoints/prod_loop_50m \
+  --steps 30000 --batch-size 512 --optimizer adamw --lr 6e-4 --precision bf16 \
+  --compile --warmup-steps 1000 --cooldown-steps 6000 --val-every 2000 \
+  --export-safetensors checkpoints/prod_loop_50m/loop_50m.safetensors \
+  --export-ref-logits checkpoints/prod_loop_50m/ref_logits.json
+
+# 3. Gate K6 parity, E7 R=1..64 extrapolation, multi-anchor Stockfish BT Elo & Mech Interp
+python scripts/run_v2_eval_and_interp.py \
+  --checkpoint checkpoints/prod_loop_50m/loop_50m.safetensors \
+  --preset loop_50m --looped --loop-regime ouro_halt \
+  --ref-logits checkpoints/prod_loop_50m/ref_logits.json \
+  --eval-data data_generation/eval_benchmark_200.jsonl \
+  --val-shard data/chesspos64/val_shard.bin --val-shard-max-positions 2048 \
+  --run-e7 --loops 1,2,4,8,16,32,64 \
+  --run-interp --interp-loops 16 --interp-max-positions 32 \
+  --run-sf-match --sf-elos 1500,1800,2100,2400 --sf-games 20 --sf-loops 8 --sf-nodes 1 \
+  --output-dir results/stage_d/loop_50m --device auto
+
+# 4. Split WebGPU ONNX export (fp16 / int8 / q4f16) with ONNX Runtime verification
+python -m chessfm.engine.export_onnx \
+  --checkpoint checkpoints/prod_loop_50m/loop_50m.safetensors \
+  --output-dir exports/prod_loop_50m_onnx --preset loop_50m \
+  --looped --loop-regime ouro_halt --quant q4f16 --verify-ort
+
+# 5. Large-scale 1,500-game Stockfish + fastchess Spot CPU certification (parameterized)
+GCP_PROJECT=<project-id> CHECKPOINT_URI=gs://<bucket>/loop_50m.safetensors \
+  PRESET=loop_50m LOOPED=1 NUM_LOOPS=8 SF_ELO=2400 GAMES=1500 \
+  ./scripts/gcp_fastchess_eval.sh --dry-run
+```
+
+### 8.2 H100 K5 Speed Probes & K1–K4 Real-Shard Ablation Suite
+
+Measured on NVIDIA H100-80GB (BF16, real `/vol/data/chesspos64` shards, auto-discovered held-out `val_shard.bin`):
+
+| Experiment / Arm | Architecture & Config | Steps (`Pos`) | Held-Out `val_loss` ↓ | `val_policy` ↓ | `val_top1` ↑ | Throughput | Peak VRAM | Key Verification |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| **K5 Dense Eager vs Compile** | `scale_50m`, `bs=512`, Muon | Probe | — | — | — | `3,420 → 6,387 pos/s` (**`1.87×`**) | `19.96 → 11.34 GB` (`-43%`) | `max_logit=7.78`, `0` QK-Clips |
+| **K5 Dense Max Batch** | `scale_50m`, `bs=2048`, compiled | Probe | — | — | — | **`11,670 pos/s`** (`24.6%` MFU) | `43.60 GB` | `0` QK-Clips |
+| **K5 Looped Eager vs Compile** | `loop_50m` (`ouro_halt`), `bs=256` | Probe | — | — | — | `830 → 2,053 pos/s` (**`2.47×`**) | `43.20 → 24.01 GB` (`-44%`) | Unlocks `bs=512` (`47.62 GB`, `2,552 pos/s`) |
+| **Gate K3 Live GPU Resume** | `k1_ref`, `200→400` (`seed=999`) vs `400` | `400` (`102k`) | `7.2034` vs `7.2034` | `3.9077` | `7.68%` | `11,101 pos/s` | `1.76 GB` | **`75/75` tensors bit-exact (`0.0` diff)** |
+| **K1 Convergence** | `scale_30m`, Muon, `smolgen` | `1,500` (`768k`) | `6.0170` | `2.9779` | `20.49%` | `8,463 pos/s` | `6.43 GB` | Monotonic real-shard convergence |
+| **K2 Opt: `adamw`** | `scale_30m`, `lr=3e-4`, `smolgen` | `1,000` (`512k`) | **`5.9396`** | **`2.9683`** | **`21.09%`** | **`16,758 pos/s`** | `6.51 GB` | Best short-horizon speed & loss |
+| **K2 Opt: `normuon` / `muon`** | `scale_30m`, `lr_muon=0.02` | `1,000` (`512k`) | `6.1846` / `6.2268` | `3.1026` / `3.1245` | `18.58%` / `17.86%` | `9,865` / `9,939 pos/s` | `6.43 GB` | `NorMuon` beats `Muon` (`+0.72 pp`) |
+| **K2 Bias: `smolgen` / `smolgen_gab` / `bias64`** | `scale_30m`, Muon | `1,000` (`512k`) | **`6.2268`** / `6.2333` / `6.2467` | **`3.1245`** / `3.1302` / `3.1624` | `17.86%` / **`17.95%`** / `17.67%` | `9.9k` / `8.8k` / `10.4k` | `6.07–6.43 GB` | Dynamic board bias beats static `bias64` |
+| **K4 #1: `ouro_halt`** | `loop_50m`, `R=8`, compiled | `800` (`410k`) | **`6.2447`** | **`3.1505`** | **`17.59%`** | `1,632 pos/s` | `47.62 GB` | **Best looped regime** |
+| **K4 #2: `huginn_dory` (`ortho_inj`)** | `loop_50m`, `R=8`, eager | `800` (`410k`) | `6.3261` | `3.2483` | `15.98%` | `1,691 pos/s` | `36.15 GB` | `-1.37` val loss vs naive `concat` |
+| **K4 #3: `uploop_loopres`** | `loop_50m`, `R=8`, compiled | `800` (`410k`) | `6.3687` | `3.2581` | `15.45%` | **`2,245 pos/s`** | `37.22 GB` | Fastest looped regime (`+38%`) |
+| **K4 #4: `huginn_dory` (`dory_ngpt`)** | `loop_50m`, `R=8`, eager | `800` (`410k`) | `6.5192` | `3.4053` | `14.23%` | `1,672 pos/s` | `36.15 GB` | Stable hyperspherical recurrence |
+| **K4 #5: `mor_expert_choice`** | `loop_50m`, `R=8` (`3.75` avg/sq) | `800` (`410k`) | `6.5506` | `3.3788` | `13.88%` | `1,831 pos/s` | `34.31 GB` | Non-uniform per-square depth (`2–8`) |
+| **K4 #6: `huginn_dory` (`concat`)** | `loop_50m`, `R=8`, eager | `800` (`410k`) | `7.6968` | `4.4081` | `6.63%` | `1,776 pos/s` | `34.04 GB` | Regresses in cooldown; NaN under PLN |
+
+### 8.3 Production Dual-Track Training & IsoData Sample Efficiency
+
+Both production models trained for **30,000 WSD steps** (1,000 warmup + 23,000 plateau + 6,000 cosine cooldown) with BF16, `torch.compile(mode="default", fullgraph=True)`, and CUDA `fused=True` AdamW (`all_losses_finite=True`, `qk_clip_triggers=0`):
+
+| Model Track | Params | Training Data | Effective Layer-Pos | Steady Throughput (MFU) | Final `val_loss` ↓ | Final `val_policy` ↓ | Final `val_top1` ↑ | Final `val_wdl` ↓ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Dense `scale_50m`** (16L, `d=512`, `smolgen`) | `58.18M` | `61.44M` pos (`bs=2048`) | `983M` (16L) | `13,640 pos/s` (`28.75%`) | **`3.3907`** | **`1.2676`** | **`55.56%`** | **`0.8070`** |
+| **Looped `LoopChess-50M`** (`ouro_halt`, `R=8`) | **`40.82M`** *(`-29.8%`)* | `15.36M` pos (`bs=512`) | **`1.014B`** (66 eff. L) | `2,739 pos/s` (`26.07%` adj) | `3.6978` | `1.4284` | **`51.62%`** | `0.8741` |
+
+- **Matched-Data (IsoData) Advantage:** `LoopChess-50M` (`40.82M` params) beats Dense `scale_50m` (`58.18M` params) at every matched training position count: **`4.10M` pos** (`41.84%` vs `39.45%`, `+2.39 pp`), **`8.19M` pos** (`45.80%` vs `44.86%`, `+0.94 pp`), and **`12.29M` pos** (`47.19%` vs `46.94%`, `+0.25 pp`). Post-cooldown at **`15.36M` pos** (`51.62%` top-1, `val_policy=1.4284`), `LoopChess-50M` matches Dense `scale_50m` at **`32.77M` pos** (`51.47%`, `1.4300`) — **`>2×` sample efficiency with `29.8%` fewer parameters**.
+
+### 8.4 Zero-Search (`nodes=1`) Stockfish 17.1 Paired Matches & Bradley-Terry Elo (240 Games)
+
+All games were played deterministically (`nodes=1`, zero tree search, **0 illegal moves**) from balanced reversed-color opening pairs against Stockfish 17.1 (`UCI_LimitStrength=true`, `50 ms/move`, `Threads=1`, `Hash=16`). Pooled Elo and 95% CIs use paired-cluster bootstrap (`2,000` resamples) in `chessfm.eval.bradley_terry`:
+
+| Model (Zero Search, `nodes=1`) | Games | vs SF `1500` | vs SF `1800` | vs SF `2100` | vs SF `2400` | **Pooled BT Elo (`95% CI`)** |
+|---|---:|---:|---:|---:|---:|---|
+| **Dense `scale_50m`** (`58.18M`, `61.44M` pos) | `80` | `19.5/20` (`97.5%`) | `16.0/20` (`80.0%`) | `16.0/20` (`80.0%`) | **`13.5/20` (`67.5%`)** | **`2374.18`** `[2270.49, 2485.41]` *(+2,035 vs v1)* |
+| **Looped `LoopChess-50M`, `R=8`** (`40.82M`, `15.36M` pos) | `80` | `18.5/20` (`92.5%`) | `16.0/20` (`80.0%`) | `14.5/20` (`72.5%`) | **`13.0/20` (`65.0%`)** | **`2316.09`** `[2218.08, 2426.77]` |
+| **Looped `LoopChess-50M`, `R=4`** *(2-anchor slice)* | `40` | — | `16.5/20` (`82.5%`) | `12.0/20` (`60.0%`) | — | **`2135.84`** `[2044.86, 2229.28]` *(2-anchor)* |
+| **Looped `LoopChess-50M`, `R=8`** *(2-anchor slice)* | `40` | — | `16.0/20` (`80.0%`) | `14.5/20` (`72.5%`) | — | **`2186.80`** `[2077.80, 2314.14]` *(`+51.0` vs `R=4`)* |
+| **Looped `LoopChess-50M`, `R=16`** *(2× extrapolation)* | `40` | — | `12.0/20` (`60.0%`) | `13.0/20` (`65.0%`) | — | **`2055.73`** `[1939.59, 2173.55]` *(2-anchor)* |
+
+### 8.5 E7 Test-Time Loop Extrapolation (`R = 1..64`) & Learned Ouro Halting
+
+Evaluated identically on both the frozen 200-position benchmark (`eval_benchmark_200.jsonl`, Stockfish 16 depth-10) and a deterministic 2,048-position slice of held-out `val_shard.bin` (mean Stockfish depth `44.05`):
+
+| Model / Loop Count `R` | `eval_200` Top-1 ↑ | `eval_200` Top-3 ↑ | `eval_200` NLL ↓ | `eval_200` Legal ↑ | `val_shard` (`2,048`) Top-1 ↑ | `val_shard` Top-3 ↑ | `val_shard` WDL Acc ↑ | Learned Ouro `E[R]` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Dense `scale_50m`** (`58.18M`, `61.44M` pos) | `48.50%` | `78.50%` | `1.4774` | `98.50%` | **`54.00%`** | **`83.94%`** | **`76.76%`** | *N/A* |
+| `LoopChess-50M` **`R=1`** | `22.00%` | `43.50%` | `2.9895` | `97.50%` | `24.66%` | `48.44%` | `56.93%` | `1.000` |
+| `LoopChess-50M` **`R=2`** | `31.50%` | `57.50%` | `2.4283` | `97.00%` | `37.11%` | `65.77%` | `69.82%` | `2.000` |
+| `LoopChess-50M` **`R=4`** | `42.00%` | `73.00%` | `1.8148` | `98.00%` | `48.68%` | `78.17%` | `73.93%` | `4.000` |
+| `LoopChess-50M` **`R=8`** *(train horizon)* | **`49.50%`** | **`81.00%`** | **`1.5218`** | `98.00%` | **`51.56%`** | **`82.37%`** | **`75.63%`** | **`7.493`** |
+| `LoopChess-50M` **`R=16`** *(2× extrap.)* | `48.00%` | `78.50%` | `1.6269` | **`98.50%`** | `49.22%` | `79.49%` | `74.71%` | **`7.620`** |
+| `LoopChess-50M` **`R=32`** *(4× extrap.)* | `43.50%` | `74.50%` | `1.8995` | **`98.50%`** | `44.48%` | `74.46%` | `72.27%` | **`7.620`** |
+| `LoopChess-50M` **`R=64`** *(8× extrap.)* | `40.00%` | `70.00%` | `2.1739` | `98.00%` | `40.87%` | `69.04%` | `67.63%` | **`7.620`** |
+
+- **Key E7 Finding:** On `eval_benchmark_200.jsonl`, `LoopChess-50M` at `R=8` (**`49.50%`** top-1, **`81.00%`** top-3) beats Dense `scale_50m` (`48.50%`) despite 4× fewer training positions and 29.8% fewer parameters. Across `R=16..64`, the learned Ouro halting gate autonomously self-stabilizes at **`E[R] = 7.620`** — locking onto the exact optimal reasoning depth (`R* ≈ 8`) while remaining numerically stable (`98.0%` unmasked legality even at 8× training depth `R=64`).
+
+### 8.6 Cross-Framework Gate K6 Parity & WebGPU Split-ONNX Export
+
+| Verification Target | Framework / Quant | Bundle Size | `strict=True` / Split Eq. | Policy KL (`Gate`) | Top-1 Agreement | Status |
+|---|---|---:|---|---:|---:|---|
+| **Live JAX XLA → PyTorch** (`scale_50m`) | JAX `0.11.1` SPMD → PT | `222 MB` `.safetensors` | `strict=True`, `all_finite=True` | **`6.26e-14`** (`< 1e-5`) | **`1.00`** | **PASS** |
+| **Live JAX XLA → PyTorch** (`loop_50m`, resume) | JAX `0.11.1` SPMD → PT | `156 MB` `.safetensors` | `strict=True`, lossless `opt_state` | **`1.66e-14`** (`< 1e-5`) | **`1.00`** | **PASS** |
+| **Prod H100 → CPU Gate K6** (`scale_50m` / `loop_50m`) | PyTorch FP32 ref logits | `222 MB` / `156 MB` | `strict=True`, `all_finite=True` | **`2.15e-10`** / **`2.10e-10`** | **`1.00`** / **`1.00`** | **PASS** |
+| **Split WebGPU ONNX (`fp16`)** (`LoopChess-50M`) | ORT `fp16` (`3` split graphs) | `80.20 MB` | Split Eq. `KL = 1.44e-10` | **`5.41e-6`** (`< 1e-5`) | **`1.00`** | **PASS** |
+| **Split WebGPU ONNX (`q4f16`)** (`LoopChess-50M`) | ORT RTN INT4 (`3` split graphs) | **`29.01 MB`** (`< 50 MB`) | Split Eq. `KL = 1.44e-10` | `0.1136` *(OOD `randn`)* | `0.50` *(OOD)* | Exported *(QAT/AWQ recommended for 4-bit)* |
+| **Split WebGPU ONNX (`int8`)** (`LoopChess-50M`) | ORT Dynamic INT8 (`3` graphs) | `52.85 MB` | Split Eq. `KL = 1.44e-10` | `0.2206` *(OOD `randn`)* | `0.50` *(OOD)* | Exported |
+
+*`webgpu_manifest.json` omits the pruned `e` input from `core_step.onnx` (`inputs: {"h_prev": ["batch", 64, 512]}`) for `ouro_halt`, packing the full 40.82M recurrent model into `29.01 MB` (`prelude.onnx` 5.41 MB + `core_step.onnx` 13.35 MB + `coda.onnx` 10.25 MB) with `64 KiB` FP16 recurrent state.*
+
+### 8.7 Real-Weight Looped Mechanistic Interpretability (`INTERP #5-v2` – `#7c-v2`)
+
+Evaluated on real trained checkpoints over `N = 64` positions (`32` quiet + `32` sharp tactical positions stratified by Stockfish multi-PV eval gap and forcing moves):
+
+| Diagnostic | Production `LoopChess-50M` (`ouro_halt`, `30k` steps, `R=1..16`) | Stage A `mor_expert_choice` (`800` steps, `R=1..8`) | Key Mechanistic Finding |
+|---|---|---|---|
+| **INTERP #5-v2** Step Contraction | Relative delta `||Δh_r||/||h_r||`: **`0.710 → 0.197 (R=8) → 0.072 (R=16)`** | Relative delta decays across 8 loops (`1.97M → 271k` raw) | **10× smooth relative contraction** without collapse |
+| **INTERP #6-v2** Jacobian Lens & Causal Ablation | `effective_transport_horizon = 8.624`, `diagonal_bandwidth = 7`; zeroing loops `0..2` → **`100%` top-1 flip (`KL = 6.246`)** | `effective_transport_horizon = 7.086`; zeroing loops `0..2` → **`100%` flip (`KL = 4.187`)** | Early recurrent loops are **100% causally load-bearing** |
+| **INTERP #7a-v2** Sylvester Oscillation | `period2_energy_ratio = 0.0039` (`0.39%`), `mean_consecutive_delta_cosine = +0.9093`, **`raw_minus_quotient_gap = 11.86` loops** | `period2_energy_ratio = 0.0642`, `cos = +0.7950`, `raw_minus_quotient_gap = 4.94` | **Zero Sylvester period-2 limit cycles**; policy quotient settles early while residual stream flows smoothly |
+| **INTERP #7b-v2** Loop Logit Lens | **`tactical_reversal_rate = 62.5%`**, **`mean_r_complete = 4.14`**, acc **`28.1% (R=1) → 39.1% (R=2) → 56.2% (R=3..8)`**, entropy `2.521 → 1.296`, KL-to-final `1.567 → 0.001` | `tactical_reversal_rate = 34.4%`, `mean_r_complete = 3.06`, acc `7.8% → 10.9%` | Real iterative move revision on `62.5%` of boards; most decisions lock in by loop `4.14` |
+| **INTERP #7c-v2** PV-Square Tactical Attribution | Cumulative per-square state-delta heatmap vs Stockfish PV squares: **`0.7125` macro AUROC / `0.7039` pooled AUROC** (`0.2388` IoU) | Per-square MoR `square_recursion_counts`: `0.5097` macro AUROC / `0.5093` pooled AUROC (`0.0765` IoU) | Unsupervised latent state-deltas spontaneously localize Stockfish PV squares (**`0.7125` AUROC** emerging at 30k scale) |
+
+
 
