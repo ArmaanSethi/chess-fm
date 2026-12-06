@@ -24,6 +24,7 @@ class DualModeBoardEmbedder(nn.Module):
 
     def __init__(self, config: ChessTransformerConfig) -> None:
         super().__init__()
+        self.fp32_precision = bool(config.fp32_embed_and_heads)
         self.proj = nn.Linear(config.input_channels, config.d_model, bias=False)
         self.pos_emb = nn.Embedding(config.seq_len, config.d_model)
         self.register_buffer(
@@ -35,6 +36,12 @@ class DualModeBoardEmbedder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Project ``(B, 64, C_in)`` planes into ``(B, 64, d_model)`` square tokens."""
+        if self.fp32_precision and torch.is_autocast_enabled(x.device.type):
+            with torch.amp.autocast(device_type=x.device.type, enabled=False):
+                x_f32 = x.float()
+                return self.proj(x_f32) + self.pos_emb(self.pos_ids[: x.shape[1]])
+        if self.fp32_precision and x.dtype != torch.float32:
+            x = x.float()
         return self.proj(x) + self.pos_emb(self.pos_ids[: x.shape[1]])
 
 
@@ -98,6 +105,10 @@ class ChessBlock(nn.Module):
                 self._shared_smolgen_ref = (shared_smolgen_proj,)
             if config.bias_type == "smolgen_gab":
                 self.gab = GeometricAttentionBias(config.n_heads)
+        elif config.bias_type == "gab":
+            self.gab = GeometricAttentionBias(config.n_heads)
+            self._owned_smolgen_proj = None
+            self._shared_smolgen_ref = (None,)
         else:
             self.static_bias = StaticBias64(config.n_heads)
             self._owned_smolgen_proj = None
@@ -130,6 +141,8 @@ class ChessBlock(nn.Module):
             if self.gab is not None:
                 bias = bias + self.gab(seq_len=seq_len, active_indices=active_indices)
             return bias
+        if self.gab is not None:
+            return self.gab(seq_len=seq_len, active_indices=active_indices)
         if self.static_bias is not None:
             return self.static_bias(seq_len=seq_len, active_indices=active_indices)
         return None
@@ -221,8 +234,15 @@ class ChessTransformer(nn.Module):
             features.append(h)
             max_logits.append(max_logit)
 
-        h_out = self.final_norm(h)
-        outputs = self.heads(h_out)
+        if self.config.fp32_embed_and_heads and torch.is_autocast_enabled(h.device.type):
+            with torch.amp.autocast(device_type=h.device.type, enabled=False):
+                h_out = self.final_norm(h.float())
+                outputs = self.heads(h_out)
+        else:
+            if self.config.fp32_embed_and_heads and h.dtype != torch.float32:
+                h = h.float()
+            h_out = self.final_norm(h)
+            outputs = self.heads(h_out)
         layer_max = torch.stack(max_logits)
         outputs["layer_max_attn_logits"] = layer_max
         outputs["max_attn_logit"] = layer_max.amax()

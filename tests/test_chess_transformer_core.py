@@ -102,7 +102,7 @@ DENSE_PRESETS = (
     "scale_600m",
     "scale_1b",
 )
-LOOPED_PRESETS = ("loop_tiny_test", "loop_50m", "loop_150m", "loop_300m")
+LOOPED_PRESETS = ("loop_tiny_test", "loop_1m", "loop_50m", "loop_150m", "loop_300m")
 
 
 @pytest.mark.parametrize("name", DENSE_PRESETS)
@@ -156,6 +156,9 @@ def test_presets_exact_set_and_get_config_behavior() -> None:
         {"input_channels": 0},
         {"seq_len": 32},
         {"policy_head_type": "invalid"},
+        {"policy_head_dim": 0},
+        {"value_compress_dim": 0},
+        {"value_trunk_dim": 0},
         {"bias_type": "invalid"},
         {"history_plies": 4},
         {"loop_regime": "invalid"},
@@ -749,7 +752,7 @@ def test_embedder_swiglu_and_standalone_block() -> None:
 
 
 @pytest.mark.parametrize("policy_head_type", ["spatial_unshared", "lc0_attn"])
-@pytest.mark.parametrize("bias_type", ["smolgen", "smolgen_gab", "bias64"])
+@pytest.mark.parametrize("bias_type", ["smolgen", "smolgen_gab", "gab", "bias64"])
 def test_chess_transformer_forward_features_and_grad_flow(
     policy_head_type: str,
     bias_type: str,
@@ -1016,3 +1019,35 @@ def test_apply_qk_clip_rescaling_and_noop() -> None:
 
     with pytest.raises(ValueError, match="tau must be positive"):
         apply_qk_clip(model, [200.0], tau=0.0)
+
+
+def test_dense_gab_compact_heads_and_fp32_embed_and_heads_under_bf16_autocast() -> None:
+    torch.manual_seed(99)
+    cfg = get_config(
+        "tiny_test",
+        bias_type="gab",
+        policy_head_type="lc0_attn",
+        policy_head_dim=48,
+        value_compress_dim=4,
+        value_trunk_dim=64,
+        fp32_embed_and_heads=True,
+    )
+    model = ChessTransformer(cfg)
+    assert model.shared_smolgen_proj is None
+    assert model.heads.policy_head.d_policy == 48
+    assert model.heads.value_head.compress_dim == 4
+    assert model.heads.value_head.trunk_dim == 64
+    assert model.heads.mlh_head.proj.in_features == 64
+
+    x = torch.randn(2, 64, 112, dtype=torch.float32)
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out = model(x)
+    for key in ("policy_logits", "hl_gauss_logits", "wdl_logits", "mlh", "pv_logits"):
+        assert out[key].dtype == torch.float32
+        assert torch.isfinite(out[key]).all()
+
+    # Non-autocast bf16 input also produces FP32 heads
+    model.eval()
+    with torch.no_grad():
+        out_bf16 = model(x.to(torch.bfloat16))
+    assert out_bf16["policy_logits"].dtype == torch.float32

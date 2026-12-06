@@ -228,7 +228,9 @@ class LoopChessTransformer(nn.Module):
 
         # Regime-specific modules
         self.halting_gate: LearnedHaltingGate | None = (
-            LearnedHaltingGate(config.d_model) if config.loop_regime == "ouro_halt" else None
+            LearnedHaltingGate(config.d_model, fp32_precision=config.fp32_embed_and_heads)
+            if config.loop_regime == "ouro_halt"
+            else None
         )
         self.input_injector: LoopInputInjector | None = (
             LoopInputInjector(config.d_model, config.injection_type)
@@ -383,8 +385,15 @@ class LoopChessTransformer(nn.Module):
         for block in self.coda_blocks:
             h, block_max = block(h)
             coda_maxes.append(block_max)
-        h = self.final_norm(h)
-        outputs = self.heads(h)
+        if self.config.fp32_embed_and_heads and torch.is_autocast_enabled(h.device.type):
+            with torch.amp.autocast(device_type=h.device.type, enabled=False):
+                h_f32 = self.final_norm(h.float())
+                outputs = self.heads(h_f32)
+        else:
+            if self.config.fp32_embed_and_heads and h.dtype != torch.float32:
+                h = h.float()
+            h = self.final_norm(h)
+            outputs = self.heads(h)
         outputs["max_attn_logit"] = (
             torch.stack(coda_maxes).amax() if coda_maxes else h.new_zeros(())
         )
@@ -472,7 +481,9 @@ class LoopChessTransformer(nn.Module):
         ):
             detach_before = r_total - self.config.bptt_k
 
-        eval_each_loop = compute_all_loop_outputs or self.config.loop_regime == "ouro_halt"
+        eval_each_loop = compute_all_loop_outputs or (
+            self.training and self.config.loop_regime == "ouro_halt"
+        )
 
         for loop_idx in range(r_total):
             if detach_before > 0 and loop_idx < detach_before:
@@ -574,6 +585,10 @@ class LoopChessTransformer(nn.Module):
             outputs = dict(outputs)
             outputs["loop_outputs"] = trajectory["loop_outputs"]
         return outputs
+
+    def parameter_count(self, trainable_only: bool = False) -> int:
+        """Return exact total (or trainable-only) parameter count."""
+        return sum(p.numel() for p in self.parameters() if (not trainable_only or p.requires_grad))
 
 
 def upcycle_dense_to_loop(

@@ -1113,6 +1113,10 @@ def run_stockfish_match(
     sf_loops: int | None = None,
     sf_movetime_ms: int = 50,
     sf_max_plies: int = 160,
+    sf_batch_size: int = 16,
+    sf_search_mode: str = "auto",
+    sf_gumbel_m: int = 16,
+    amp_dtype: str = "none",
     stockfish_path: str | None = None,
     positions: list[dict[str, Any]] | None = None,
     seed: int = 42,
@@ -1128,10 +1132,22 @@ def run_stockfish_match(
         if sf_loops is not None
         else (int(model.config.default_loops) if is_looped else None)
     )
-    backend = PyTorchInferenceBackend(model, device=device, num_loops=eff_loops)
+    backend = PyTorchInferenceBackend(
+        model,
+        device=device,
+        num_loops=eff_loops,
+        amp_dtype=amp_dtype,
+    )
     mcts = BatchedMCTSEngine(
         backend=backend,
-        config=MCTSConfig(nodes=max(1, int(sf_nodes)), gumbel_noise=False, seed=seed),
+        config=MCTSConfig(
+            nodes=max(1, int(sf_nodes)),
+            batch_size=max(1, int(sf_batch_size)),
+            search_mode=sf_search_mode,  # type: ignore[arg-type]
+            gumbel_m=max(1, int(sf_gumbel_m)),
+            gumbel_noise=False,
+            seed=seed,
+        ),
     )
 
     sf_engine = chess.engine.SimpleEngine.popen_uci(sf_bin)
@@ -1268,6 +1284,10 @@ def run_stockfish_match(
         "requested_sf_elo": int(sf_elo),
         "effective_sf_elo": clamped_elo,
         "model_nodes": max(1, int(sf_nodes)),
+        "model_batch_size": max(1, int(sf_batch_size)),
+        "model_search_mode": sf_search_mode,
+        "model_gumbel_m": max(1, int(sf_gumbel_m)),
+        "amp_dtype": backend.amp_dtype,
         "model_loops": eff_loops,
         "num_pairs": num_pairs,
         "total_games": total_games,
@@ -1297,6 +1317,10 @@ def run_multi_anchor_stockfish_match(
     sf_loops: int | None = None,
     sf_movetime_ms: int = 50,
     sf_max_plies: int = 160,
+    sf_batch_size: int = 16,
+    sf_search_mode: str = "auto",
+    sf_gumbel_m: int = 16,
+    amp_dtype: str = "none",
     stockfish_path: str | None = None,
     positions: list[dict[str, Any]] | None = None,
     seed: int = 42,
@@ -1327,6 +1351,10 @@ def run_multi_anchor_stockfish_match(
             sf_loops=sf_loops,
             sf_movetime_ms=sf_movetime_ms,
             sf_max_plies=sf_max_plies,
+            sf_batch_size=sf_batch_size,
+            sf_search_mode=sf_search_mode,
+            sf_gumbel_m=sf_gumbel_m,
+            amp_dtype=amp_dtype,
             stockfish_path=stockfish_path,
             positions=positions,
             seed=seed + idx,
@@ -1364,6 +1392,10 @@ def run_multi_anchor_stockfish_match(
         "effective_sf_elos": [int(r["effective_sf_elo"]) for r in per_anchor],
         "effective_sf_elo": int(per_anchor[-1]["effective_sf_elo"]),
         "model_nodes": first["model_nodes"],
+        "model_batch_size": first.get("model_batch_size", sf_batch_size),
+        "model_search_mode": first.get("model_search_mode", sf_search_mode),
+        "model_gumbel_m": first.get("model_gumbel_m", sf_gumbel_m),
+        "amp_dtype": first.get("amp_dtype", amp_dtype),
         "model_loops": first["model_loops"],
         "total_games": total_games,
         "wins": total_wins,
@@ -1564,6 +1596,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Maximum plies per match game before draw adjudication (default: 160)",
     )
     parser.add_argument(
+        "--sf-batch-size",
+        type=int,
+        default=16,
+        help="MCTS neural evaluation batch size during Stockfish match (default: 16)",
+    )
+    parser.add_argument(
+        "--sf-search-mode",
+        choices=("auto", "gumbel", "puct"),
+        default="auto",
+        help="MCTS search mode during Stockfish match (default: auto)",
+    )
+    parser.add_argument(
+        "--sf-gumbel-m",
+        type=int,
+        default=16,
+        help="Top-m root candidates for Gumbel Sequential Halving during Stockfish match (default: 16)",
+    )
+    parser.add_argument(
+        "--amp-dtype",
+        choices=("none", "fp16", "bf16"),
+        default="none",
+        help="Mixed precision autocast dtype on CUDA for Stockfish match inference (default: none)",
+    )
+    parser.add_argument(
         "--stockfish-path",
         type=str,
         default=None,
@@ -1674,6 +1730,10 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
                 sf_loops=args.sf_loops,
                 sf_movetime_ms=args.sf_movetime_ms,
                 sf_max_plies=args.sf_max_plies,
+                sf_batch_size=args.sf_batch_size,
+                sf_search_mode=args.sf_search_mode,
+                sf_gumbel_m=args.sf_gumbel_m,
+                amp_dtype=args.amp_dtype,
                 stockfish_path=args.stockfish_path,
                 positions=positions,
                 seed=args.seed,
@@ -1689,6 +1749,10 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
                 sf_loops=args.sf_loops,
                 sf_movetime_ms=args.sf_movetime_ms,
                 sf_max_plies=args.sf_max_plies,
+                sf_batch_size=args.sf_batch_size,
+                sf_search_mode=args.sf_search_mode,
+                sf_gumbel_m=args.sf_gumbel_m,
+                amp_dtype=args.amp_dtype,
                 stockfish_path=args.stockfish_path,
                 positions=positions,
                 seed=args.seed,
@@ -1703,6 +1767,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         "is_looped": is_looped,
         "loop_regime": getattr(model.config, "loop_regime", "none"),
         "device": str(device),
+        "amp_dtype": args.amp_dtype,
         "param_count": gate_k6["param_count"],
         "gate_k6": gate_k6,
         "e7_summary": (

@@ -79,6 +79,7 @@ chessfm-train-grpo = "chessfm.rl.train_grpo:main"
 chessfm-evaluate = "chessfm.rl.evaluate:main"
 chessfm-coach = "chessfm.coach.server:main"
 chessfm-eval-suite = "chessfm.eval.suite:main"
+chessfm-eval-puzzles = "chessfm.eval.puzzles:main"
 chessfm-uci = "chessfm.engine.uci:main"
 
 [tool.setuptools.packages.find]

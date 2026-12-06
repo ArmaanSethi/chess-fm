@@ -32,6 +32,7 @@ from typing import Any
 VALID_PRESETS: tuple[str, ...] = (
     "scale_50m",
     "loop_50m",
+    "loop_1m",
     "scale_150m",
     "loop_tiny_test",
 )
@@ -47,6 +48,7 @@ TPU_V5E8_PEAK_BF16_TFLOPS = 1576.0  # 8 chips x 197 TFLOPS BF16
 _PRESET_TPU_PROFILES: dict[str, tuple[float, float]] = {
     "scale_50m": (20.928, 0.40),
     "loop_50m": (50.10, 0.40),
+    "loop_1m": (2.263, 0.15),
     "scale_150m": (62.784, 0.45),
     "loop_tiny_test": (0.50, 0.25),
 }
@@ -133,6 +135,7 @@ def build_jax_train_cmd(
     num_shards: int = 16,
     steps: int = 10000,
     batch_size: int = 1024,
+    grad_accum_steps: int = 1,
     warmup_steps: int | None = None,
     cooldown_steps: int | None = None,
     lr_muon: float | None = None,
@@ -144,6 +147,8 @@ def build_jax_train_cmd(
     looped: bool = False,
     loop_regime: str = "",
     checkpoint_path: str = "",
+    reset_step: bool = False,
+    exclude_puzzles_csv: str = "",
     save_every: int = 2000,
     export_safetensors_path: str = "",
     export_ref_logits_path: str = "",
@@ -158,6 +163,8 @@ def build_jax_train_cmd(
         raise ValueError(f"steps must be positive, got {steps!r}")
     if batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size!r}")
+    if grad_accum_steps <= 0:
+        raise ValueError(f"grad_accum_steps must be positive, got {grad_accum_steps!r}")
     if session_budget_hours <= 0.0:
         raise ValueError(f"session_budget_hours must be positive, got {session_budget_hours!r}")
     if save_every <= 0:
@@ -182,6 +189,8 @@ def build_jax_train_cmd(
         "--save-every",
         str(save_every),
     ]
+    if grad_accum_steps > 1:
+        cmd.extend(["--grad-accum-steps", str(grad_accum_steps)])
     if looped or preset.startswith("loop_"):
         cmd.append("--looped")
     if loop_regime:
@@ -208,6 +217,10 @@ def build_jax_train_cmd(
         cmd.extend(["--r2-base-url", r2_base_url])
     if checkpoint_path:
         cmd.extend(["--checkpoint-path", str(checkpoint_path)])
+    if reset_step:
+        cmd.append("--reset-step")
+    if exclude_puzzles_csv:
+        cmd.extend(["--exclude-puzzles-csv", str(exclude_puzzles_csv)])
     if export_safetensors_path:
         cmd.extend(["--export-safetensors", str(export_safetensors_path)])
     if export_ref_logits_path:
@@ -302,6 +315,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1024,
         help="Global batch size across 8 TPU v5e chips (default: 1024)",
     )
+    parser.add_argument(
+        "--grad-accum-steps",
+        type=int,
+        default=1,
+        help="Microbatch gradient accumulation steps per TPU update (default: 1)",
+    )
     parser.add_argument("--warmup-steps", type=int, default=None)
     parser.add_argument("--cooldown-steps", type=int, default=None)
     parser.add_argument("--lr-muon", type=float, default=None)
@@ -319,6 +338,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=str,
         default="",
         help="Optional .safetensors checkpoint to resume from (e.g. from prior Kaggle output dataset)",
+    )
+    parser.add_argument(
+        "--reset-step",
+        action="store_true",
+        help="Warm-start weights from --checkpoint-path with a fresh optimizer & WSD schedule",
+    )
+    parser.add_argument(
+        "--exclude-puzzles-csv",
+        type=str,
+        default="",
+        help="Optional puzzles.csv path for on-the-fly 34-byte ChessPos64 puzzle exclusion",
     )
     parser.add_argument(
         "--save-every",
@@ -398,6 +428,7 @@ def main(argv: list[str] | None = None) -> None:
         num_shards=args.num_shards,
         steps=args.steps,
         batch_size=args.batch_size,
+        grad_accum_steps=args.grad_accum_steps,
         warmup_steps=args.warmup_steps,
         cooldown_steps=args.cooldown_steps,
         lr_muon=args.lr_muon,
@@ -409,6 +440,8 @@ def main(argv: list[str] | None = None) -> None:
         looped=args.looped,
         loop_regime=args.loop_regime,
         checkpoint_path=args.checkpoint_path,
+        reset_step=args.reset_step,
+        exclude_puzzles_csv=args.exclude_puzzles_csv,
         save_every=args.save_every,
         export_safetensors_path=export_path,
         export_ref_logits_path=args.export_ref_logits,

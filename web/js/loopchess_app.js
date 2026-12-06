@@ -1,0 +1,1326 @@
+/**
+ * ChessFM v2 — LoopChess WebGPU Lab UI Controller & Pure Renderers.
+ *
+ * Pure formatting, SVG chart builders, heatmap mapping, and validation helpers
+ * are exported for headless Node 22 testing; browser DOM wiring is strictly
+ * guarded behind `if (typeof document !== 'undefined')`.
+ */
+
+import { Chess } from '../vendor/chess.mjs';
+import { squareIdxToName } from './loopchess_codec.js';
+import {
+  LoopChessRunner,
+  MODEL_PRESETS,
+  clearLoopChessCache,
+  sanitizeRunnerUrl,
+  summarizeReversals,
+} from './loopchess_runner.js';
+
+const UNICODE_PIECES = Object.freeze({
+  wp: '\u2659',
+  wn: '\u2658',
+  wb: '\u2657',
+  wr: '\u2656',
+  wq: '\u2655',
+  wk: '\u2654',
+  bp: '\u265F',
+  bn: '\u265E',
+  bb: '\u265D',
+  br: '\u265C',
+  bq: '\u265B',
+  bk: '\u265A',
+});
+
+// ---------------------------------------------------------------------------
+// Security Helpers (XSS escaping + URL protocol validation)
+// ---------------------------------------------------------------------------
+
+/**
+ * Escape untrusted text before inserting into HTML/SVG templates.
+ * @param {unknown} str
+ * @returns {string}
+ */
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Strict URL sanitizer allowing only http(s), safe relative paths, and hash anchors.
+ * Returns `'#'` for any disallowed scheme (`javascript:`, `data:`, `vbscript:`, `//`, control chars).
+ * @param {unknown} rawUrl
+ * @returns {string}
+ */
+export function sanitizeUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '#';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return '#';
+  if (trimmed.startsWith('//')) return '#';
+  if (trimmed.startsWith('#') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return '#';
+  } catch {
+    return '#';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pure Heatmap, Reversal, WDL, Policy & Inline SVG Builders (Node-testable)
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalize a 64-square delta array into `[0, 1]` and extract top-3 hottest squares.
+ * @param {ArrayLike<number>} values64
+ */
+export function normalizeSquareHeatmap(values64) {
+  const arr = new Array(64).fill(0);
+  if (!values64 || values64.length < 64) {
+    return { normalized: arr, min: 0, max: 0, topSquares: [] };
+  }
+
+  let min = Infinity;
+  let max = -Infinity;
+  for (let sq = 0; sq < 64; sq += 1) {
+    const v = Number(values64[sq]);
+    const safe = Number.isFinite(v) && v > 0 ? v : 0;
+    arr[sq] = safe;
+    if (safe < min) min = safe;
+    if (safe > max) max = safe;
+  }
+
+  const span = max - min;
+  const normalized = arr.map((v) => {
+    if (max <= 0) return 0;
+    if (span <= 1e-12) return v > 0 ? 1 : 0;
+    return Math.min(Math.max((v - min) / span, 0), 1);
+  });
+
+  const ranked = arr
+    .map((value, sq) => ({ sq, name: squareIdxToName(sq), value, norm: normalized[sq] }))
+    .sort((a, b) => b.value - a.value || a.sq - b.sq);
+
+  return {
+    normalized,
+    min: Number.isFinite(min) ? min : 0,
+    max: Number.isFinite(max) ? max : 0,
+    topSquares: ranked.slice(0, 3),
+  };
+}
+
+/**
+ * Map a normalized `[0, 1]` intensity value to a legible RGBA heatmap overlay color.
+ * Keeps chess pieces crisp while clearly highlighting contested/PV squares.
+ *
+ * @param {number} norm
+ * @param {'step' | 'cumulative' | 'off'} [mode='step']
+ * @returns {string}
+ */
+export function heatColorForNormalized(norm, mode = 'step') {
+  if (mode === 'off') return 'transparent';
+  const t = Number.isFinite(norm) ? Math.min(Math.max(norm, 0), 1) : 0;
+  if (t < 0.08) return 'transparent';
+
+  // Smooth blue -> amber -> crimson thermal ramp
+  let r;
+  let g;
+  let b;
+  if (t < 0.5) {
+    const u = t / 0.5;
+    r = Math.round(31 + (210 - 31) * u);
+    g = Math.round(111 + (153 - 111) * u);
+    b = Math.round(235 + (34 - 235) * u);
+  } else {
+    const u = (t - 0.5) / 0.5;
+    r = Math.round(210 + (248 - 210) * u);
+    g = Math.round(153 + (81 - 153) * u);
+    b = Math.round(34 + (73 - 34) * u);
+  }
+  const alpha = (0.14 + 0.56 * Math.pow(t, 1.15)).toFixed(3);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
+ * Re-export move reversal detection for UI and tests.
+ */
+export function detectMoveReversals(loops) {
+  return summarizeReversals(loops);
+}
+
+/**
+ * Render Top-5 legal move probability bars (XSS-safe HTML).
+ *
+ * @param {Array<{ uci: string, san?: string, prob: number }>} topMoves
+ * @param {string | null} [prevTopUci=null]
+ * @returns {string}
+ */
+export function renderTopMovesHtml(topMoves, prevTopUci = null) {
+  if (!Array.isArray(topMoves) || topMoves.length === 0) {
+    return '<p class="muted-text" style="margin:0">No legal moves available.</p>';
+  }
+
+  return topMoves
+    .map((m, idx) => {
+      const prob = Number.isFinite(Number(m.prob)) ? Math.min(Math.max(Number(m.prob), 0), 1) : 0;
+      const pct = (prob * 100).toFixed(1);
+      const isTop = idx === 0;
+      const switched = isTop && prevTopUci && m.uci !== prevTopUci;
+      const rowCls = switched ? 'move-bar-row is-switched' : isTop ? 'move-bar-row is-top' : 'move-bar-row';
+      const label = escapeHtml(m.san || m.uci);
+      const uciSub = m.san && m.san !== m.uci ? `<span class="move-uci-sub">${escapeHtml(m.uci)}</span>` : '';
+      return (
+        `<div class="${rowCls}">` +
+        `<span class="move-label">${label}${uciSub}</span>` +
+        `<div class="move-track"><div class="move-fill" style="width:${pct}%"></div></div>` +
+        `<span class="move-pct">${pct}%</span>` +
+        '</div>'
+      );
+    })
+    .join('');
+}
+
+/**
+ * Render White-POV WDL 3-segment bar + expected score + Moves-Left Head (MLH) readout.
+ *
+ * @param {{ win: number, draw: number, loss: number, expectedScore?: number } | null} wdlWhite
+ * @param {number} [mlhPlies=0]
+ * @returns {string}
+ */
+export function renderWdlBarHtml(wdlWhite, mlhPlies = 0) {
+  const w = Number.isFinite(Number(wdlWhite?.win)) ? Math.min(Math.max(Number(wdlWhite.win), 0), 1) : 1 / 3;
+  const d = Number.isFinite(Number(wdlWhite?.draw)) ? Math.min(Math.max(Number(wdlWhite.draw), 0), 1) : 1 / 3;
+  const l = Number.isFinite(Number(wdlWhite?.loss)) ? Math.min(Math.max(Number(wdlWhite.loss), 0), 1) : 1 / 3;
+  const sum = w + d + l || 1;
+  const wp = (w / sum) * 100;
+  const dp = (d / sum) * 100;
+  const lp = (l / sum) * 100;
+  const expScore = Number.isFinite(Number(wdlWhite?.expectedScore))
+    ? Number(wdlWhite.expectedScore)
+    : (w + 0.5 * d) / sum;
+  const plies = Number.isFinite(Number(mlhPlies)) ? Math.max(0, Number(mlhPlies)) : 0;
+  const fullMoves = plies / 2;
+
+  const wText = wp >= 14 ? `W ${wp.toFixed(0)}%` : '';
+  const dText = dp >= 14 ? `D ${dp.toFixed(0)}%` : '';
+  const lText = lp >= 14 ? `L ${lp.toFixed(0)}%` : '';
+
+  return (
+    `<div class="wdl-bar-track" role="img" aria-label="White Win ${wp.toFixed(1)}%, Draw ${dp.toFixed(1)}%, Loss ${lp.toFixed(1)}%">` +
+    `<div class="wdl-seg wdl-win" style="width:${wp.toFixed(2)}%">${wText}</div>` +
+    `<div class="wdl-seg wdl-draw" style="width:${dp.toFixed(2)}%">${dText}</div>` +
+    `<div class="wdl-seg wdl-loss" style="width:${lp.toFixed(2)}%">${lText}</div>` +
+    '</div>' +
+    '<div class="wdl-meta-row">' +
+    `<span>White W/D/L: <strong>${wp.toFixed(1)}%</strong> / <strong>${dp.toFixed(1)}%</strong> / <strong>${lp.toFixed(1)}%</strong></span>` +
+    `<span>Exp. Score: <strong>${(expScore * 100).toFixed(1)}%</strong></span>` +
+    `<span>MLH: <strong>~${plies.toFixed(1)} plies</strong> (${fullMoves.toFixed(1)} moves)</span>` +
+    '</div>'
+  );
+}
+
+/**
+ * Build an inline SVG bar chart for `p(halt | r)` with `E[R]` dashed line and active loop marker.
+ * Guaranteed zero `NaN` or `undefined` in output.
+ *
+ * @param {Array<{ r: number, haltProb: number }>} loops
+ * @param {number} activeLoop
+ * @param {string} [haltingSource='ouro_halt_gate']
+ * @returns {string}
+ */
+export function buildHaltingSvg(loops, activeLoop = 1, haltingSource = 'ouro_halt_gate') {
+  const width = 340;
+  const height = 138;
+  const padL = 34;
+  const padR = 12;
+  const padT = 20;
+  const padB = 24;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  if (!Array.isArray(loops) || loops.length === 0) {
+    return (
+      `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Empty halting chart">` +
+      `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="#8b949e" font-size="11">No halting data</text>` +
+      '</svg>'
+    );
+  }
+
+  const probs = loops.map((l) => {
+    const p = Number(l?.haltProb);
+    return Number.isFinite(p) && p > 0 ? p : 0;
+  });
+  const maxP = Math.max(0.15, ...probs);
+  let expectedDepth = 0;
+  for (let i = 0; i < loops.length; i += 1) {
+    const rVal = Number(loops[i]?.r) || i + 1;
+    expectedDepth += rVal * probs[i];
+  }
+
+  const n = loops.length;
+  const stepW = plotW / n;
+  const barW = Math.max(2, stepW * 0.72);
+
+  const bars = loops
+    .map((l, idx) => {
+      const rVal = Number(l?.r) || idx + 1;
+      const p = probs[idx];
+      const h = (p / maxP) * plotH;
+      const x = padL + idx * stepW + (stepW - barW) / 2;
+      const y = padT + plotH - h;
+      const isActive = rVal === activeLoop;
+      const fill = isActive ? '#3fb950' : haltingSource === 'ouro_halt_gate' ? '#58a6ff' : '#a371f7';
+      const opacity = isActive ? '1' : '0.72';
+      return (
+        `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="2" fill="${fill}" fill-opacity="${opacity}">` +
+        `<title>Loop R=${rVal}: p(halt)=${(p * 100).toFixed(2)}%</title></rect>`
+      );
+    })
+    .join('');
+
+  const erClamped = Math.min(Math.max(expectedDepth, 1), n);
+  const erX = padL + ((erClamped - 0.5) / n) * plotW;
+
+  const tickStep = n <= 16 ? 4 : n <= 32 ? 8 : 16;
+  const xTicks = [];
+  for (let r = 1; r <= n; r += 1) {
+    if (r === 1 || r === n || r % tickStep === 0) {
+      const tx = padL + (r - 0.5) * stepW;
+      xTicks.push(
+        `<text x="${tx.toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#8b949e" font-size="9">${r}</text>`,
+      );
+    }
+  }
+
+  const titleLabel =
+    haltingSource === 'ouro_halt_gate'
+      ? `p(halt | r) — E[R] = ${expectedDepth.toFixed(2)}`
+      : `Proxy p(halt | r) — E[R] = ${expectedDepth.toFixed(2)}`;
+
+  return (
+    `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(titleLabel)}">` +
+    `<text x="${padL}" y="13" fill="#e6edf3" font-size="10.5" font-weight="700">${escapeHtml(titleLabel)}</text>` +
+    `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
+    `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
+    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#8b949e" font-size="8.5">${(maxP * 100).toFixed(0)}%</text>` +
+    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#8b949e" font-size="8.5">0%</text>` +
+    bars +
+    `<line x1="${erX.toFixed(1)}" y1="${padT}" x2="${erX.toFixed(1)}" y2="${padT + plotH}" stroke="#d29922" stroke-width="1.5" stroke-dasharray="3,2" />` +
+    `<text x="${Math.min(width - 28, Math.max(padL + 18, erX)).toFixed(1)}" y="${padT + 9}" text-anchor="middle" fill="#f2cc60" font-size="8.5" font-weight="700">E[R]</text>` +
+    xTicks.join('') +
+    '</svg>'
+  );
+}
+
+/**
+ * Build an inline SVG sparkline for per-loop global state contraction `||h_r - h_{r-1}||_2`.
+ * Guaranteed zero `NaN` or `undefined` in output.
+ *
+ * @param {Array<{ r: number, globalDelta: number }>} loops
+ * @param {number} activeLoop
+ * @returns {string}
+ */
+export function buildDeltaSparklineSvg(loops, activeLoop = 1) {
+  const width = 250;
+  const height = 138;
+  const padL = 34;
+  const padR = 12;
+  const padT = 20;
+  const padB = 24;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  if (!Array.isArray(loops) || loops.length === 0) {
+    return (
+      `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Empty delta chart">` +
+      `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="#8b949e" font-size="11">No delta data</text>` +
+      '</svg>'
+    );
+  }
+
+  const deltas = loops.map((l) => {
+    const v = Number(l?.globalDelta);
+    return Number.isFinite(v) && v >= 0 ? v : 0;
+  });
+  const maxD = Math.max(1e-3, ...deltas);
+  const n = loops.length;
+
+  const pts = deltas.map((d, idx) => {
+    const x = n === 1 ? padL + plotW / 2 : padL + (idx / (n - 1)) * plotW;
+    const y = padT + plotH - (d / maxD) * plotH;
+    return { x, y, r: Number(loops[idx]?.r) || idx + 1, d };
+  });
+
+  const polyline = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath =
+    `M ${pts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
+    pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
+    ` L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+  const activePt = pts.find((p) => p.r === activeLoop) || pts[pts.length - 1];
+
+  return (
+    `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="State delta contraction sparkline">` +
+    `<text x="${padL}" y="13" fill="#e6edf3" font-size="10.5" font-weight="700">&#8214;h_r &minus; h_{r-1}&#8214;_2 Contraction</text>` +
+    `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
+    `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
+    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#8b949e" font-size="8.5">${maxD.toFixed(0)}</text>` +
+    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#8b949e" font-size="8.5">0</text>` +
+    `<path d="${areaPath}" fill="#a371f7" fill-opacity="0.16" />` +
+    `<polyline points="${polyline}" fill="none" stroke="#a371f7" stroke-width="2" stroke-linejoin="round" />` +
+    `<circle cx="${activePt.x.toFixed(1)}" cy="${activePt.y.toFixed(1)}" r="4.2" fill="#3fb950" stroke="#0d1117" stroke-width="1.5" />` +
+    `<text x="${padL}" y="${height - 6}" fill="#8b949e" font-size="9">R=1</text>` +
+    `<text x="${width - padR}" y="${height - 6}" text-anchor="end" fill="#8b949e" font-size="9">R=${n}</text>` +
+    '</svg>'
+  );
+}
+
+/**
+ * Validate the `web/data/loopchess_demos.json` payload schema.
+ * @param {unknown} data
+ * @returns {{ ok: boolean, errors: string[] }}
+ */
+export function validateDemosPayload(data) {
+  const errors = [];
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, errors: ['Payload must be a JSON object'] };
+  }
+  if (data.schema_version !== '1.0') {
+    errors.push(`Expected schema_version "1.0", got ${String(data.schema_version)}`);
+  }
+  if (!data.model || typeof data.model !== 'object') {
+    errors.push('Missing "model" metadata object');
+  }
+  if (!Array.isArray(data.positions) || data.positions.length === 0) {
+    errors.push('Missing non-empty "positions" array');
+    return { ok: false, errors };
+  }
+
+  for (const pos of data.positions) {
+    if (!pos?.id || !pos?.fen || !Array.isArray(pos?.loops) || pos.loops.length === 0) {
+      errors.push(`Invalid position entry: ${String(pos?.id)}`);
+      continue;
+    }
+    let haltSum = 0;
+    for (const lp of pos.loops) {
+      if (!Array.isArray(lp.topMoves) || lp.topMoves.length === 0) {
+        errors.push(`Position ${pos.id} loop ${lp.r} missing topMoves`);
+      }
+      if (!Array.isArray(lp.squareDeltas) || lp.squareDeltas.length !== 64) {
+        errors.push(`Position ${pos.id} loop ${lp.r} squareDeltas must have length 64`);
+      }
+      if (!Array.isArray(lp.cumSquareDeltas) || lp.cumSquareDeltas.length !== 64) {
+        errors.push(`Position ${pos.id} loop ${lp.r} cumSquareDeltas must have length 64`);
+      }
+      if (!lp.wdlWhite || !Number.isFinite(Number(lp.wdlWhite.win))) {
+        errors.push(`Position ${pos.id} loop ${lp.r} missing finite wdlWhite`);
+      }
+      haltSum += Number(lp.haltProb) || 0;
+    }
+    if (pos.haltingSource === 'ouro_halt_gate' && Math.abs(haltSum - 1.0) > 1e-2) {
+      errors.push(`Position ${pos.id} haltProb sum ${haltSum} != 1.0`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Browser Application Controller (zero execution when imported in Node tests)
+// ---------------------------------------------------------------------------
+
+function bootBrowserApp() {
+  const $ = (id) => document.getElementById(id);
+  const runner = new LoopChessRunner();
+
+  const state = {
+    demosData: null,
+    activeDemoId: null,
+    board: new Chess(),
+    flipped: false,
+    selectedSq: null,
+    lastMove: null,
+    heatMode: 'step', // 'step' | 'cumulative' | 'off'
+    activeLoop: 8,
+    liveMaxLoops: 16,
+    trajectory: null,
+    playVsEnabled: false,
+    humanColor: 'w',
+    isPlayingLoops: false,
+    playTimer: null,
+    inferenceToken: 0,
+    selectedPresetId: MODEL_PRESETS[0].id,
+  };
+
+  function getLegalMovesUci(chessInst) {
+    return chessInst.moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`);
+  }
+
+  function uciToSanSafe(chessInst, uci) {
+    try {
+      const clone = new Chess(chessInst.fen());
+      const mv = clone.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length === 5 ? uci[4] : undefined,
+      });
+      return mv ? mv.san : uci;
+    } catch {
+      return uci;
+    }
+  }
+
+  function enrichTrajectorySan(traj, chessInst) {
+    if (!traj || !Array.isArray(traj.loops)) return traj;
+    for (const lp of traj.loops) {
+      for (const mv of lp.topMoves || []) {
+        if (!mv.san) {
+          mv.san = uciToSanSafe(chessInst, mv.uci);
+        }
+      }
+    }
+    for (const rev of traj.reversals || []) {
+      if (!rev.fromSan) rev.fromSan = uciToSanSafe(chessInst, rev.fromUci);
+      if (!rev.toSan) rev.toSan = uciToSanSafe(chessInst, rev.toUci);
+    }
+    return traj;
+  }
+
+  function findDemoByFen(fen) {
+    const norm = fen.trim().split(/\s+/).slice(0, 4).join(' ');
+    for (const pos of state.demosData?.positions || []) {
+      const pNorm = pos.fen.trim().split(/\s+/).slice(0, 4).join(' ');
+      if (pNorm === norm) return pos;
+    }
+    return null;
+  }
+
+  function squareCoords(sq, flipped) {
+    const file = sq.charCodeAt(0) - 97;
+    const rank = Number.parseInt(sq[1], 10) - 1;
+    const col = flipped ? 7 - file : file;
+    const row = flipped ? rank : 7 - rank;
+    return { x: (col + 0.5) * 100, y: (row + 0.5) * 100 };
+  }
+
+  function renderBoardArrows() {
+    const svgEl = $('lc-arrows');
+    if (!svgEl) return;
+    const traj = state.trajectory;
+    if (!traj || !traj.loops?.length) {
+      svgEl.innerHTML = '';
+      return;
+    }
+    const idx = Math.min(Math.max(state.activeLoop - 1, 0), traj.loops.length - 1);
+    const activeTop = traj.loops[idx]?.topMoves?.[0]?.uci || null;
+    const loop1Top = traj.loops[0]?.topMoves?.[0]?.uci || null;
+
+    const arrows = [];
+    if (loop1Top && activeTop && loop1Top !== activeTop && state.activeLoop > 1) {
+      arrows.push({
+        uci: loop1Top,
+        color: '#f85149',
+        width: 11,
+        opacity: 0.72,
+        dashed: true,
+      });
+    }
+    if (activeTop) {
+      arrows.push({
+        uci: activeTop,
+        color: '#3fb950',
+        width: 15,
+        opacity: 0.88,
+        dashed: false,
+      });
+    }
+
+    const defs = arrows
+      .map(
+        (a, i) =>
+          `<marker id="lc-ah-${i}" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto">` +
+          `<polygon points="0 0, 4 2, 0 4" fill="${a.color}" /></marker>`,
+      )
+      .join('');
+
+    const lines = arrows
+      .map((a, i) => {
+        if (!a.uci || a.uci.length < 4) return '';
+        const from = squareCoords(a.uci.slice(0, 2), state.flipped);
+        const to = squareCoords(a.uci.slice(2, 4), state.flipped);
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const shrink = 22;
+        const x2 = to.x - (dx / len) * shrink;
+        const y2 = to.y - (dy / len) * shrink;
+        const dashAttr = a.dashed ? ' stroke-dasharray="14,10"' : '';
+        return `<line x1="${from.x}" y1="${from.y}" x2="${x2}" y2="${y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-opacity="${a.opacity}" stroke-linecap="round"${dashAttr} marker-end="url(#lc-ah-${i})" />`;
+      })
+      .join('');
+
+    svgEl.innerHTML = `<defs>${defs}</defs>${lines}`;
+  }
+
+  function getActiveHeatmapValues() {
+    if (state.heatMode === 'off' || !state.trajectory?.loops?.length) {
+      return null;
+    }
+    const idx = Math.min(Math.max(state.activeLoop - 1, 0), state.trajectory.loops.length - 1);
+    const loopObj = state.trajectory.loops[idx];
+    return state.heatMode === 'cumulative' ? loopObj.cumSquareDeltas : loopObj.squareDeltas;
+  }
+
+  function renderBoard() {
+    const containerEl = $('lc-board');
+    if (!containerEl) return;
+
+    const legalTargets = new Map();
+    if (state.selectedSq) {
+      for (const m of state.board.moves({ square: state.selectedSq, verbose: true })) {
+        legalTargets.set(m.to, Boolean(m.captured));
+      }
+    }
+
+    const rawHeat = getActiveHeatmapValues();
+    const heatInfo = rawHeat ? normalizeSquareHeatmap(rawHeat) : null;
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+    containerEl.innerHTML = '';
+    for (let r = 0; r < 8; r += 1) {
+      for (let c = 0; c < 8; c += 1) {
+        const fileIdx = state.flipped ? 7 - c : c;
+        const rankIdx = state.flipped ? r : 7 - r;
+        const sqIdx = rankIdx * 8 + fileIdx;
+        const sq = `${files[fileIdx]}${rankIdx + 1}`;
+        const isLight = (fileIdx + rankIdx) % 2 === 1;
+
+        const cell = document.createElement('div');
+        cell.className = `sq ${isLight ? 'sq-light' : 'sq-dark'}`;
+        cell.dataset.square = sq;
+
+        if (sq === state.selectedSq) cell.classList.add('selected');
+        if (state.lastMove && (sq === state.lastMove.from || sq === state.lastMove.to)) {
+          cell.classList.add('last-move');
+        }
+        if (legalTargets.has(sq)) {
+          cell.classList.add(legalTargets.get(sq) ? 'legal-capture' : 'legal-target');
+        }
+
+        if (heatInfo) {
+          const normVal = heatInfo.normalized[sqIdx];
+          const bg = heatColorForNormalized(normVal, state.heatMode);
+          if (bg !== 'transparent') {
+            const heatEl = document.createElement('span');
+            heatEl.className = 'sq-heat-layer';
+            heatEl.style.backgroundColor = bg;
+            cell.appendChild(heatEl);
+          }
+          if (normVal >= 0.85) {
+            const badge = document.createElement('span');
+            badge.className = 'sq-heat-badge';
+            badge.textContent = rawHeat[sqIdx].toFixed(1);
+            cell.appendChild(badge);
+          }
+        }
+
+        if (c === 0) {
+          const rankSpan = document.createElement('span');
+          rankSpan.className = 'coord-rank';
+          rankSpan.textContent = String(rankIdx + 1);
+          cell.appendChild(rankSpan);
+        }
+        if (r === 7) {
+          const fileSpan = document.createElement('span');
+          fileSpan.className = 'coord-file';
+          fileSpan.textContent = files[fileIdx];
+          cell.appendChild(fileSpan);
+        }
+
+        const piece = state.board.get(sq);
+        if (piece) {
+          const span = document.createElement('span');
+          span.className = `piece piece-${piece.color}`;
+          span.textContent = UNICODE_PIECES[`${piece.color}${piece.type}`] || '';
+          cell.appendChild(span);
+        }
+
+        cell.addEventListener('click', () => handleSquareClick(sq));
+        containerEl.appendChild(cell);
+      }
+    }
+
+    // Top-3 hottest squares chips
+    const hotRow = $('hot-squares-row');
+    if (hotRow) {
+      if (heatInfo && heatInfo.topSquares.length > 0 && heatInfo.max > 0) {
+        const modeTitle = state.heatMode === 'cumulative' ? 'Cumulative Focus' : `Loop R=${state.activeLoop} Delta`;
+        hotRow.innerHTML =
+          `<span>Top ${escapeHtml(modeTitle)} squares:</span>` +
+          heatInfo.topSquares
+            .map(
+              (item) =>
+                `<span class="hot-sq-chip">${escapeHtml(item.name)} (${item.value.toFixed(2)})</span>`,
+            )
+            .join('');
+      } else {
+        hotRow.innerHTML =
+          state.heatMode === 'off'
+            ? '<span>Heatmap overlay hidden.</span>'
+            : '<span>No active trajectory heatmap for this custom position yet.</span>';
+      }
+    }
+
+    $('lc-fen-input').value = state.board.fen();
+    const turnText = state.board.isCheckmate()
+      ? 'Checkmate'
+      : state.board.isDraw()
+        ? 'Draw'
+        : state.board.turn() === 'w'
+          ? 'White to move'
+          : 'Black to move';
+    $('lc-turn-badge').textContent = turnText;
+    renderBoardArrows();
+  }
+
+  function updateDiagnosticsUI() {
+    const traj = state.trajectory;
+    const slider = $('loop-slider');
+    const maxR = traj?.loops?.length || state.liveMaxLoops || 16;
+
+    if (slider) {
+      slider.max = String(maxR);
+      state.activeLoop = Math.min(Math.max(state.activeLoop, 1), maxR);
+      slider.value = String(state.activeLoop);
+    }
+
+    const ticksEl = $('loop-ticks');
+    if (ticksEl) {
+      const tVals =
+        maxR <= 16 ? [1, 4, 8, 12, maxR] : maxR <= 32 ? [1, 8, 16, 24, maxR] : [1, 16, 32, 48, maxR];
+      ticksEl.innerHTML = tVals.map((v) => `<span>R=${v}</span>`).join('');
+    }
+
+    $('loop-r-display').textContent = `R = ${state.activeLoop}`;
+    $('loop-eff-layers-display').textContent = `/ ${maxR}`;
+
+    // KPI strip updates
+    const mMeta = runner.isReady ? runner.manifest : state.demosData?.model;
+    const nPre = mMeta?.n_prelude;
+    const nCore = mMeta?.n_core;
+    const nCoda = mMeta?.n_coda;
+    $('kpi-loops-val').textContent = `R = ${state.activeLoop}`;
+    if (Number.isInteger(nPre) && Number.isInteger(nCore) && Number.isInteger(nCoda)) {
+      const effLayers = nPre + nCore * state.activeLoop + nCoda;
+      $('kpi-loops-sub').textContent = `${effLayers} effective layers (${nPre} + ${nCore}×${state.activeLoop} + ${nCoda})`;
+    } else {
+      $('kpi-loops-sub').textContent = `Recurrent step ${state.activeLoop} of ${maxR} (d=${mMeta?.d_model || '--'})`;
+    }
+
+    if (!traj || !traj.loops?.length) {
+      $('top-moves-list').innerHTML =
+        '<p class="muted-text" style="margin:0">Custom board position outside precomputed demos. Load a WebGPU/Local ONNX bundle below for live per-loop neural inference.</p>';
+      $('wdl-container').innerHTML = renderWdlBarHtml({ win: 0.333, draw: 0.334, loss: 0.333, expectedScore: 0.5 }, 0);
+      $('halting-chart-wrap').innerHTML = buildHaltingSvg([], 1);
+      $('delta-chart-wrap').innerHTML = buildDeltaSparklineSvg([], 1);
+      $('reversal-banner').className = 'reversal-banner';
+      $('reversal-banner').textContent =
+        'No neural trajectory for this FEN yet — load an ONNX bundle or select one of the 6 real-weight demo positions.';
+      $('kpi-expected-depth-val').textContent = '--';
+      $('lc-eval-fill').style.height = '50%';
+      $('lc-eval-label').textContent = '50%';
+      renderBoard();
+      return;
+    }
+
+    const idx = Math.min(Math.max(state.activeLoop - 1, 0), traj.loops.length - 1);
+    const loopData = traj.loops[idx];
+    const prevTopUci = idx > 0 ? traj.loops[idx - 1]?.topMoves?.[0]?.uci || null : null;
+
+    // Eval bar synced to White-POV expected score
+    const expPct = Math.min(Math.max((loopData.wdlWhite?.expectedScore ?? 0.5) * 100, 3), 97);
+    $('lc-eval-fill').style.height = `${expPct.toFixed(1)}%`;
+    $('lc-eval-label').textContent = `${Math.round(expPct)}%`;
+
+    $('policy-entropy-pill').textContent = `H = ${(Number(loopData.policyEntropy) || 0).toFixed(2)}`;
+    $('top-moves-list').innerHTML = renderTopMovesHtml(loopData.topMoves, prevTopUci);
+    $('wdl-container').innerHTML = renderWdlBarHtml(loopData.wdlWhite, loopData.mlhPlies);
+
+    // Reversal / commitment banner
+    const revBanner = $('reversal-banner');
+    const revs = traj.reversals || [];
+    const curTop = loopData.topMoves?.[0];
+    const loop1Top = traj.loops[0]?.topMoves?.[0];
+    if (revs.length > 0) {
+      const revList = revs
+        .map((rv) => `R=${rv.toLoop}: ${rv.fromSan || rv.fromUci} → ${rv.toSan || rv.toUci}`)
+        .join(' · ');
+      if (state.activeLoop >= traj.firstCommitLoop) {
+        revBanner.className = 'reversal-banner committed';
+        revBanner.innerHTML =
+          `<strong>Committed (${escapeHtml(curTop?.san || curTop?.uci || '')})</strong> from R=${traj.firstCommitLoop} ` +
+          `after reversing Loop 1's <code>${escapeHtml(loop1Top?.san || loop1Top?.uci || '')}</code> ` +
+          `<span class="muted-text">(${escapeHtml(revList)})</span>`;
+      } else {
+        revBanner.className = 'reversal-banner has-reversal';
+        revBanner.innerHTML =
+          `<strong>Move Reversal Ahead!</strong> At R=${state.activeLoop}, top move is <code>${escapeHtml(curTop?.san || curTop?.uci || '')}</code> — ` +
+          `scrub deeper to see the shift (${escapeHtml(revList)}).`;
+      }
+    } else {
+      revBanner.className = 'reversal-banner committed';
+      revBanner.innerHTML = `<strong>Immediate Commitment:</strong> Top move <code>${escapeHtml(curTop?.san || curTop?.uci || '')}</code> remains argmax across all R=1..${maxR} loops.`;
+    }
+
+    // Halting source badge & inline SVGs
+    const isExactHalt = traj.haltingSource === 'ouro_halt_gate';
+    const haltPill = $('halting-source-pill');
+    if (haltPill) {
+      haltPill.textContent = isExactHalt ? 'Exact Ouro Halting Gate' : 'Convergence-Delta Proxy';
+      haltPill.className = isExactHalt ? 'pill pill-ok' : 'pill pill-warn';
+    }
+
+    $('kpi-expected-depth-val').textContent = `${Number(traj.expectedDepth || 0).toFixed(2)}`;
+    $('kpi-expected-depth-sub').textContent = isExactHalt
+      ? 'Exact Ouro learned halting gate'
+      : 'Proxy from ||h_r − h_{r-1}|| (no halt_gate.onnx)';
+
+    $('halting-chart-wrap').innerHTML = buildHaltingSvg(
+      traj.loops,
+      state.activeLoop,
+      traj.haltingSource,
+    );
+    $('delta-chart-wrap').innerHTML = buildDeltaSparklineSvg(traj.loops, state.activeLoop);
+
+    renderBoard();
+  }
+
+  function updateRuntimeBadges() {
+    const modePill = $('runtime-mode-pill');
+    if (runner.isReady) {
+      const info = runner.getInfo();
+      const epLabel = info.executionProvider === 'webgpu' ? 'Live WebGPU' : 'Live WASM';
+      modePill.textContent = `${epLabel} · ${info.quant || 'ONNX'}`;
+      modePill.className = 'pill pill-ok';
+      $('kpi-model-val').textContent = info.sourceLabel || 'Loaded ONNX';
+      $('kpi-model-sub').textContent = `d=${info.dModel || '--'} · ${info.hasHaltGate ? 'Exact HaltGate' : 'Proxy Halting'}`;
+      $('kpi-latency-val').textContent = `${epLabel} Ready`;
+      $('kpi-latency-sub').textContent = '100% browser-local · $0/query';
+    } else {
+      const modelMeta = state.demosData?.model;
+      modePill.textContent = 'Offline Real-Weight Demo (50M)';
+      modePill.className = 'pill pill-info';
+      $('kpi-model-val').textContent = modelMeta?.name || 'LoopChess-50M';
+      const eloStr = modelMeta?.zero_search_bt_elo ? `${modelMeta.zero_search_bt_elo} BT Elo` : '40.82M params';
+      $('kpi-model-sub').textContent = `${eloStr} · Ouro Halting`;
+      $('kpi-latency-val').textContent = 'Precomputed Real Weights';
+      $('kpi-latency-sub').textContent = 'Zero download · Load ONNX below for live play';
+    }
+  }
+
+  async function evaluateCurrentPosition() {
+    const token = ++state.inferenceToken;
+    const fen = state.board.fen();
+
+    if (state.board.isGameOver()) {
+      state.trajectory = null;
+      updateDiagnosticsUI();
+      return;
+    }
+
+    if (runner.isReady) {
+      try {
+        $('kpi-latency-val').textContent = 'Running loops…';
+        const legalMoves = getLegalMovesUci(state.board);
+        const traj = await runner.runTrajectory(fen, legalMoves, {
+          maxLoops: state.liveMaxLoops,
+          topK: 5,
+        });
+        if (token !== state.inferenceToken) return;
+        state.trajectory = enrichTrajectorySan(traj, state.board);
+        $('kpi-latency-val').textContent = `${traj.totalLatencyMs.toFixed(0)} ms (${traj.numLoops} loops)`;
+        $('kpi-latency-sub').textContent = `${(traj.executionProvider || 'wasm').toUpperCase()} · ${(traj.totalLatencyMs / traj.numLoops).toFixed(1)} ms/loop`;
+        updateDiagnosticsUI();
+      } catch (err) {
+        if (token !== state.inferenceToken) return;
+        setLoaderStatus(`Inference error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+      return;
+    }
+
+    // Offline real-weight demo lookup
+    const demoMatch = findDemoByFen(fen);
+    if (demoMatch) {
+      state.activeDemoId = demoMatch.id;
+      state.trajectory = demoMatch;
+      renderDemoCards();
+      updateDiagnosticsUI();
+    } else {
+      state.activeDemoId = null;
+      state.trajectory = null;
+      renderDemoCards();
+      updateDiagnosticsUI();
+    }
+  }
+
+  function pickFallbackLegalMove(chessInst) {
+    const moves = chessInst.moves({ verbose: true });
+    if (moves.length === 0) return null;
+    // Prefer checkmate > capture > center development so offline fallback stays sensible
+    moves.sort((a, b) => {
+      const score = (m) =>
+        (m.san.includes('#') ? 100 : 0) +
+        (m.san.includes('+') ? 20 : 0) +
+        (m.captured ? 12 : 0) +
+        (['d4', 'e4', 'd5', 'e5', 'c4', 'f4', 'c5', 'f5'].includes(m.to) ? 4 : 0);
+      return score(b) - score(a);
+    });
+    return moves[0];
+  }
+
+  async function playModelMoveNow() {
+    if (state.board.isGameOver()) return;
+    if (!state.trajectory && runner.isReady) {
+      await evaluateCurrentPosition();
+    }
+
+    let chosenUci = null;
+    let sourceDesc = '';
+    if (state.trajectory?.loops?.length) {
+      const idx = Math.min(Math.max(state.activeLoop - 1, 0), state.trajectory.loops.length - 1);
+      chosenUci = state.trajectory.loops[idx]?.topMoves?.[0]?.uci || null;
+      sourceDesc = runner.isReady
+        ? `Live ${runner.executionProvider?.toUpperCase() || 'ONNX'} @ R=${state.activeLoop}`
+        : `Real-Weight Demo @ R=${state.activeLoop}`;
+    }
+
+    let moved = null;
+    if (chosenUci && chosenUci.length >= 4) {
+      try {
+        moved = state.board.move({
+          from: chosenUci.slice(0, 2),
+          to: chosenUci.slice(2, 4),
+          promotion: chosenUci.length === 5 ? chosenUci[4] : 'q',
+        });
+      } catch {
+        moved = null;
+      }
+    }
+
+    if (!moved) {
+      const fb = pickFallbackLegalMove(state.board);
+      if (fb) {
+        moved = state.board.move(fb);
+        sourceDesc = 'Offline legal fallback (load ONNX bundle for live neural replies)';
+      }
+    }
+
+    if (moved) {
+      state.lastMove = { from: moved.from, to: moved.to };
+      state.selectedSq = null;
+      $('play-vs-status').textContent = `LoopChess played ${moved.san} (${sourceDesc}).`;
+      await evaluateCurrentPosition();
+    }
+  }
+
+  async function maybeTriggerOpponentReply() {
+    if (!state.playVsEnabled || state.board.isGameOver()) return;
+    if (state.board.turn() !== state.humanColor) {
+      await playModelMoveNow();
+    }
+  }
+
+  async function handleSquareClick(sq) {
+    const piece = state.board.get(sq);
+    if (state.selectedSq) {
+      if (state.selectedSq === sq) {
+        state.selectedSq = null;
+        renderBoard();
+        return;
+      }
+      try {
+        const moved = state.board.move({ from: state.selectedSq, to: sq, promotion: 'q' });
+        if (moved) {
+          stopLoopAnimation();
+          state.lastMove = { from: moved.from, to: moved.to };
+          state.selectedSq = null;
+          $('play-vs-status').textContent = '';
+          await evaluateCurrentPosition();
+          await maybeTriggerOpponentReply();
+          return;
+        }
+      } catch {
+        // Fall through to reselect
+      }
+    }
+
+    if (piece && piece.color === state.board.turn()) {
+      state.selectedSq = sq;
+    } else {
+      state.selectedSq = null;
+    }
+    renderBoard();
+  }
+
+  function stopLoopAnimation() {
+    state.isPlayingLoops = false;
+    if (state.playTimer) {
+      clearInterval(state.playTimer);
+      state.playTimer = null;
+    }
+    const btn = $('loop-play-btn');
+    if (btn) btn.textContent = 'Play Loops';
+  }
+
+  function toggleLoopAnimation() {
+    if (state.isPlayingLoops) {
+      stopLoopAnimation();
+      return;
+    }
+    const maxR = state.trajectory?.loops?.length || 16;
+    if (state.activeLoop >= maxR) state.activeLoop = 1;
+    state.isPlayingLoops = true;
+    $('loop-play-btn').textContent = 'Pause';
+    updateDiagnosticsUI();
+    state.playTimer = setInterval(() => {
+      const limit = state.trajectory?.loops?.length || 16;
+      if (state.activeLoop >= limit) {
+        stopLoopAnimation();
+        return;
+      }
+      state.activeLoop += 1;
+      updateDiagnosticsUI();
+    }, 620);
+  }
+
+  function loadDemoPosition(posId) {
+    const pos = (state.demosData?.positions || []).find((p) => p.id === posId);
+    if (!pos) return;
+    stopLoopAnimation();
+    state.activeDemoId = pos.id;
+    state.board = new Chess(pos.fen);
+    state.selectedSq = null;
+    state.lastMove = null;
+    state.flipped = pos.sideToMove === 'b';
+    state.activeLoop = Math.min(8, pos.numLoops || 16);
+    $('play-vs-status').textContent = pos.description || '';
+    if (runner.isReady) {
+      evaluateCurrentPosition();
+    } else {
+      state.trajectory = pos;
+      renderDemoCards();
+      updateDiagnosticsUI();
+    }
+  }
+
+  function renderDemoCards() {
+    const grid = $('demo-cards-grid');
+    if (!grid) return;
+    const positions = state.demosData?.positions || [];
+    if (positions.length === 0) {
+      grid.innerHTML = '<p class="muted-text">No offline demos loaded.</p>';
+      return;
+    }
+
+    grid.innerHTML = positions
+      .map((pos) => {
+        const activeCls = pos.id === state.activeDemoId ? 'demo-card active' : 'demo-card';
+        const r1 = pos.loops?.[0]?.topMoves?.[0]?.san || '--';
+        const rEnd = pos.loops?.[pos.loops.length - 1]?.topMoves?.[0]?.san || '--';
+        const revPill = pos.argmaxChanged
+          ? `<span class="pill pill-warn">Reversal: ${escapeHtml(r1)} &rarr; ${escapeHtml(rEnd)}</span>`
+          : `<span class="pill pill-ok">Steady: ${escapeHtml(rEnd)}</span>`;
+        return (
+          `<button class="${activeCls}" type="button" data-demo-id="${escapeHtml(pos.id)}">` +
+          `<div class="demo-card-head"><span class="demo-card-title">${escapeHtml(pos.title)}</span></div>` +
+          `<p class="demo-card-desc">${escapeHtml(pos.category)} &middot; ${pos.sideToMove === 'b' ? 'Black' : 'White'} to move</p>` +
+          `<div class="demo-card-meta">${revPill}<span>E[R]=${Number(pos.expectedDepth || 0).toFixed(2)}</span></div>` +
+          '</button>'
+        );
+      })
+      .join('');
+
+    grid.querySelectorAll('.demo-card').forEach((btn) => {
+      btn.addEventListener('click', () => loadDemoPosition(btn.dataset.demoId));
+    });
+  }
+
+  function renderPresetCards() {
+    const grid = $('preset-cards-grid');
+    if (!grid) return;
+    grid.innerHTML = MODEL_PRESETS.map((p) => {
+      const activeCls = p.id === state.selectedPresetId ? 'preset-card active' : 'preset-card';
+      const badge = p.recommended
+        ? '<span class="pill pill-ok">Recommended</span>'
+        : `<span class="pill pill-muted">${escapeHtml(p.sizeHint)}</span>`;
+      return (
+        `<button class="${activeCls}" type="button" data-preset-id="${escapeHtml(p.id)}">` +
+        `<div class="demo-card-head"><strong class="demo-card-title">${escapeHtml(p.label)}</strong>${badge}</div>` +
+        `<span class="demo-card-desc">${escapeHtml(p.description)}</span>` +
+        '</button>'
+      );
+    }).join('');
+
+    grid.querySelectorAll('.preset-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedPresetId = btn.dataset.presetId;
+        const found = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId);
+        if (found) $('hf-url-input').value = found.baseUrl;
+        renderPresetCards();
+      });
+    });
+
+    const initial = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId) || MODEL_PRESETS[0];
+    if (initial && !$('hf-url-input').value) {
+      $('hf-url-input').value = initial.baseUrl;
+    }
+  }
+
+  function setLoaderProgress(info) {
+    const wrap = $('loader-progress-wrap');
+    const fill = $('loader-progress-fill');
+    const txt = $('loader-progress-text');
+    if (!wrap || !fill || !txt) return;
+    if (!info) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+    const pct = Math.min(Math.max(Number(info.pct) || 0, 0), 100);
+    fill.style.width = `${pct}%`;
+    const fileLabel = info.file ? ` (${info.file})` : '';
+    txt.textContent = `${info.phase || 'loading'}${fileLabel} — ${pct}%`;
+  }
+
+  function setLoaderStatus(message, kind = '') {
+    const el = $('loader-status');
+    if (!el) return;
+    el.textContent = message;
+    el.className = kind === 'error' ? 'loader-status is-error' : kind === 'ok' ? 'loader-status is-ok' : 'loader-status';
+  }
+
+  function switchDrawerTab(tab) {
+    document.querySelectorAll('.drawer-tab-btn').forEach((btn) => {
+      const active = btn.dataset.drawerTab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.drawer-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === `drawer-panel-${tab}`);
+    });
+  }
+
+  function wireEvents() {
+    $('lc-flip-btn')?.addEventListener('click', () => {
+      state.flipped = !state.flipped;
+      renderBoard();
+    });
+
+    $('lc-undo-btn')?.addEventListener('click', async () => {
+      stopLoopAnimation();
+      const undone = state.board.undo();
+      if (undone) {
+        state.selectedSq = null;
+        state.lastMove = null;
+        await evaluateCurrentPosition();
+      }
+    });
+
+    $('lc-reset-btn')?.addEventListener('click', async () => {
+      stopLoopAnimation();
+      state.board.reset();
+      state.selectedSq = null;
+      state.lastMove = null;
+      state.flipped = false;
+      $('play-vs-status').textContent = '';
+      await evaluateCurrentPosition();
+    });
+
+    $('lc-fen-load-btn')?.addEventListener('click', async () => {
+      const raw = $('lc-fen-input').value.trim();
+      try {
+        const nextBoard = new Chess(raw);
+        stopLoopAnimation();
+        state.board = nextBoard;
+        state.selectedSq = null;
+        state.lastMove = null;
+        $('play-vs-status').textContent = '';
+        await evaluateCurrentPosition();
+      } catch (err) {
+        setLoaderStatus(`Invalid FEN: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    });
+
+    $('lc-fen-copy-btn')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(state.board.fen());
+        setLoaderStatus('Copied FEN to clipboard.', 'ok');
+      } catch {
+        setLoaderStatus('Clipboard access unavailable.', 'error');
+      }
+    });
+
+    $('play-vs-checkbox')?.addEventListener('change', async (e) => {
+      state.playVsEnabled = Boolean(e.target.checked);
+      await maybeTriggerOpponentReply();
+    });
+
+    $('human-color-select')?.addEventListener('change', async (e) => {
+      state.humanColor = e.target.value === 'b' ? 'b' : 'w';
+      state.flipped = state.humanColor === 'b';
+      renderBoard();
+      await maybeTriggerOpponentReply();
+    });
+
+    $('model-move-now-btn')?.addEventListener('click', () => {
+      playModelMoveNow();
+    });
+
+    document.querySelectorAll('[data-heat-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.heatMode = btn.dataset.heatMode;
+        document.querySelectorAll('[data-heat-mode]').forEach((b) => {
+          const active = b.dataset.heatMode === state.heatMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        renderBoard();
+      });
+    });
+
+    $('loop-slider')?.addEventListener('input', (e) => {
+      stopLoopAnimation();
+      state.activeLoop = Number.parseInt(e.target.value, 10) || 1;
+      updateDiagnosticsUI();
+    });
+
+    $('loop-prev-btn')?.addEventListener('click', () => {
+      stopLoopAnimation();
+      state.activeLoop = Math.max(1, state.activeLoop - 1);
+      updateDiagnosticsUI();
+    });
+
+    $('loop-next-btn')?.addEventListener('click', () => {
+      stopLoopAnimation();
+      const maxR = state.trajectory?.loops?.length || 16;
+      state.activeLoop = Math.min(maxR, state.activeLoop + 1);
+      updateDiagnosticsUI();
+    });
+
+    $('loop-play-btn')?.addEventListener('click', () => toggleLoopAnimation());
+
+    $('max-loops-select')?.addEventListener('change', async (e) => {
+      state.liveMaxLoops = Number.parseInt(e.target.value, 10) || 16;
+      if (runner.isReady) {
+        await evaluateCurrentPosition();
+      }
+    });
+
+    document.querySelectorAll('.drawer-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchDrawerTab(btn.dataset.drawerTab));
+    });
+
+    $('hf-load-btn')?.addEventListener('click', async () => {
+      const rawUrl = $('hf-url-input').value.trim();
+      const safeUrl = sanitizeRunnerUrl(rawUrl);
+      if (!safeUrl) {
+        setLoaderStatus('Please enter a valid http(s) or relative bundle URL.', 'error');
+        return;
+      }
+      setLoaderStatus('Fetching split ONNX bundle…');
+      try {
+        const preset = MODEL_PRESETS.find((p) => p.baseUrl === safeUrl);
+        const info = await runner.loadFromUrl(safeUrl, {
+          label: preset?.label || 'Custom WebGPU ONNX',
+          onProgress: setLoaderProgress,
+        });
+        setLoaderProgress(null);
+        updateRuntimeBadges();
+        setLoaderStatus(
+          `Loaded ${info.sourceLabel} via ${(info.executionProvider || 'wasm').toUpperCase()} (${info.hasHaltGate ? 'exact Ouro HaltGate' : 'convergence proxy'}).`,
+          'ok',
+        );
+        await evaluateCurrentPosition();
+      } catch (err) {
+        setLoaderProgress(null);
+        setLoaderStatus(`Load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    });
+
+    $('clear-cache-btn')?.addEventListener('click', async () => {
+      const ok = await clearLoopChessCache();
+      setLoaderStatus(ok ? 'Cleared LoopChess IndexedDB cache.' : 'IndexedDB cache unavailable.', ok ? 'ok' : '');
+    });
+
+    $('local-load-btn')?.addEventListener('click', async () => {
+      const input = $('local-files-input');
+      const files = input?.files;
+      if (!files || files.length === 0) {
+        setLoaderStatus(
+          'Select webgpu_manifest.json + prelude.onnx + core_step.onnx + coda.onnx (and optional halt_gate.onnx) first.',
+          'error',
+        );
+        return;
+      }
+      setLoaderStatus('Initializing local ONNX sessions…');
+      try {
+        const info = await runner.loadFromFiles(files, {
+          onProgress: setLoaderProgress,
+        });
+        setLoaderProgress(null);
+        updateRuntimeBadges();
+        setLoaderStatus(
+          `Loaded local bundle via ${(info.executionProvider || 'wasm').toUpperCase()} (${info.coreAcceptsE ? 'huginn_dory' : 'ouro_halt'}, ${info.hasHaltGate ? 'exact HaltGate' : 'proxy halting'}).`,
+          'ok',
+        );
+        await evaluateCurrentPosition();
+      } catch (err) {
+        setLoaderProgress(null);
+        setLoaderStatus(`Local load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    });
+  }
+
+  async function init() {
+    wireEvents();
+    renderPresetCards();
+    try {
+      const resp = await fetch('./data/loopchess_demos.json');
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const check = validateDemosPayload(data);
+      if (!check.ok) {
+        throw new Error(`Invalid demo payload: ${check.errors.join('; ')}`);
+      }
+      state.demosData = data;
+      updateRuntimeBadges();
+      renderDemoCards();
+      loadDemoPosition(data.positions[0].id);
+    } catch (err) {
+      setLoaderStatus(
+        `Could not load offline demos (${err instanceof Error ? err.message : String(err)}). You can still load a local or Hugging Face ONNX bundle.`,
+        'error',
+      );
+      renderBoard();
+      updateDiagnosticsUI();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+}
+
+if (typeof document !== 'undefined') {
+  bootBrowserApp();
+}

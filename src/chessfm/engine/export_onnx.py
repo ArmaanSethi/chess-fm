@@ -89,6 +89,40 @@ class CodaExportWrapper(nn.Module):
         return out["policy_logits"], out["wdl_logits"], out["mlh"]
 
 
+class HaltGateExportWrapper(nn.Module):
+    """ONNX export wrapper for ``LoopChessTransformer.halting_gate`` single-step hazard.
+
+    Maps ``h_step: (B, 64, d_model)`` -> ``halt_hazard: (B, 1)``.
+    """
+
+    def __init__(self, loop_model: nn.Module) -> None:
+        super().__init__()
+        gate = getattr(loop_model, "halting_gate", None)
+        if gate is None:
+            raise ValueError("loop_model does not define a halting_gate module to export.")
+        self.halting_gate = gate
+
+    def forward(self, h_step: torch.Tensor) -> torch.Tensor:
+        hazard, _ = self.halting_gate(h_step)
+        return hazard
+
+
+def _hazards_to_halt_probs(hazards: torch.Tensor) -> torch.Tensor:
+    """Convert per-loop hazards ``(B, R)`` to normalized Ouro geometric ``halt_probs (B, R)``."""
+    batch_size, num_steps = hazards.shape
+    remaining = torch.ones(batch_size, device=hazards.device, dtype=hazards.dtype)
+    halt_list: list[torch.Tensor] = []
+    for r in range(num_steps):
+        if r == num_steps - 1:
+            halt_list.append(remaining)
+            remaining = torch.zeros_like(remaining)
+        else:
+            h_r = hazards[:, r]
+            halt_list.append(remaining * h_r)
+            remaining = remaining * (1.0 - h_r)
+    return torch.stack(halt_list, dim=1)
+
+
 class DenseExportWrapper(nn.Module):
     """ONNX export wrapper for dense ``ChessTransformer``.
 
@@ -419,15 +453,20 @@ def verify_split_equivalence(
 
         prelude = PreludeExportWrapper(loop_model)
         coda = CodaExportWrapper(loop_model)
+        has_halt_gate = getattr(loop_model, "halting_gate", None) is not None
+        halt_gate = HaltGateExportWrapper(loop_model) if has_halt_gate else None
 
         with torch.inference_mode():
             ref_out = loop_model(x, num_loops=num_loops)
 
             e = prelude(x)
             h = e
+            step_hazards: list[torch.Tensor] = []
             for r in range(num_loops):
                 step_wrapper = CoreStepExportWrapper(loop_model, loop_idx=r)
                 h = step_wrapper(h, e)
+                if halt_gate is not None:
+                    step_hazards.append(halt_gate(h).float().squeeze(-1))
             split_policy, split_wdl, split_mlh = coda(h)
 
             ref_policy = ref_out["policy_logits"].float()
@@ -442,6 +481,12 @@ def verify_split_equivalence(
             wdl_diff = float((ref_wdl - sw).abs().max().item())
             mlh_diff = float((ref_mlh - sm).abs().max().item())
 
+            halt_diff: float | None = None
+            if halt_gate is not None and "halt_probs" in ref_out:
+                split_halt_probs = _hazards_to_halt_probs(torch.stack(step_hazards, dim=1))
+                ref_halt_probs = ref_out["halt_probs"].float()
+                halt_diff = float((ref_halt_probs - split_halt_probs).abs().max().item())
+
             p_ref = F.softmax(ref_policy.double(), dim=-1).clamp(min=1e-12)
             log_p_split = F.log_softmax(sp.double(), dim=-1)
             kl = float((p_ref * (p_ref.log() - log_p_split)).sum(dim=-1).mean().item())
@@ -455,10 +500,11 @@ def verify_split_equivalence(
             policy_diff <= atol
             and wdl_diff <= atol
             and mlh_diff <= atol
+            and (halt_diff is None or halt_diff <= atol)
             and kl < 1e-6
             and top1_agree == 1.0
         )
-        return {
+        result: dict[str, Any] = {
             "passed": passed,
             "num_loops": int(num_loops),
             "atol": float(atol),
@@ -468,6 +514,9 @@ def verify_split_equivalence(
             "policy_kl": kl,
             "top1_agreement": top1_agree,
         }
+        if halt_diff is not None:
+            result["halt_probs_max_abs_diff"] = halt_diff
+        return result
     finally:
         if was_training:
             loop_model.train()
@@ -487,8 +536,9 @@ def verify_onnx_ort_parity(
     """Verify numerical parity between PyTorch ``model`` and exported ONNX graphs via ORT CPU.
 
     Runs ``onnxruntime.InferenceSession`` with ``CPUExecutionProvider`` on either:
-    - Split looped graphs (``prelude.onnx``, ``core_step.onnx``, ``coda.onnx``) unrolled
-      for ``num_loops`` steps when ``is_looped=True``.
+    - Split looped graphs (``prelude.onnx``, ``core_step.onnx``, ``coda.onnx``, plus
+      optional ``halt_gate.onnx`` when present) unrolled for ``num_loops`` steps when
+      ``is_looped=True``.
     - Dense single graph (``model.onnx`` or direct ``.onnx`` path) when ``is_looped=False``.
 
     Returns ``policy_kl``, ``max_abs_diff``, ``top1_agreement``, and ``passed``
@@ -552,17 +602,29 @@ def verify_onnx_ort_parity(
             ref_policy = ref_out["policy_logits"].detach().cpu().float()
             ref_wdl = ref_out["wdl_logits"].detach().cpu().float()
             ref_mlh = ref_out["mlh"].detach().cpu().float()
+            ref_halt_probs = (
+                ref_out["halt_probs"].detach().cpu().float()
+                if is_looped and "halt_probs" in ref_out
+                else None
+            )
 
         x_np = x_cpu.numpy().astype(np.float32)
         providers = ["CPUExecutionProvider"]
+        ort_halt_diff: float | None = None
 
         if is_looped:
             prelude_file = onnx_path / "prelude.onnx"
             core_file = onnx_path / "core_step.onnx"
             coda_file = onnx_path / "coda.onnx"
+            halt_file = onnx_path / "halt_gate.onnx"
             sess_pre = ort.InferenceSession(str(prelude_file), providers=providers)
             sess_core = ort.InferenceSession(str(core_file), providers=providers)
             sess_coda = ort.InferenceSession(str(coda_file), providers=providers)
+            sess_halt = (
+                ort.InferenceSession(str(halt_file), providers=providers)
+                if halt_file.is_file() and ref_halt_probs is not None
+                else None
+            )
             core_input_names = (
                 {inp.name for inp in sess_core.get_inputs()}
                 if hasattr(sess_core, "get_inputs")
@@ -571,14 +633,23 @@ def verify_onnx_ort_parity(
 
             e_np = sess_pre.run(["e"], {"board_planes": x_np})[0]
             h_np = e_np
+            ort_hazards: list[torch.Tensor] = []
             for _ in range(int(num_loops)):
                 core_feed = {"h_prev": h_np}
                 if "e" in core_input_names:
                     core_feed["e"] = e_np
                 h_np = sess_core.run(["h_next"], core_feed)[0]
+                if sess_halt is not None:
+                    haz_np = sess_halt.run(["halt_hazard"], {"h_step": h_np})[0]
+                    ort_hazards.append(
+                        torch.from_numpy(np.asarray(haz_np, dtype=np.float32)).reshape(batch_size)
+                    )
             ort_policy_np, ort_wdl_np, ort_mlh_np = sess_coda.run(
                 ["policy_logits", "wdl_logits", "mlh"], {"h_final": h_np}
             )
+            if sess_halt is not None and ref_halt_probs is not None:
+                ort_halt_probs = _hazards_to_halt_probs(torch.stack(ort_hazards, dim=1))
+                ort_halt_diff = float((ref_halt_probs - ort_halt_probs).abs().max().item())
         else:
             if onnx_path.is_file():
                 dense_file = onnx_path
@@ -613,13 +684,24 @@ def verify_onnx_ort_parity(
         )
 
         if is_full_or_half:
-            passed = math.isfinite(policy_kl) and policy_kl < threshold and top1_agree == 1.0
+            passed = (
+                math.isfinite(policy_kl)
+                and policy_kl < threshold
+                and top1_agree == 1.0
+                and (
+                    ort_halt_diff is None
+                    or (math.isfinite(ort_halt_diff) and ort_halt_diff <= 1e-3)
+                )
+            )
         else:
             passed = (
-                math.isfinite(policy_kl) and math.isfinite(max_abs_diff) and policy_kl < threshold
+                math.isfinite(policy_kl)
+                and math.isfinite(max_abs_diff)
+                and policy_kl < threshold
+                and (ort_halt_diff is None or math.isfinite(ort_halt_diff))
             )
 
-        return {
+        res: dict[str, Any] = {
             "passed": passed,
             "reason": "ok",
             "is_looped": bool(is_looped),
@@ -633,6 +715,9 @@ def verify_onnx_ort_parity(
             "mlh_max_abs_diff": mlh_diff,
             "top1_agreement": top1_agree,
         }
+        if ort_halt_diff is not None:
+            res["halt_probs_max_abs_diff"] = ort_halt_diff
+        return res
     finally:
         if was_training:
             model.train()
@@ -730,7 +815,9 @@ def export_looped_split_onnx(
     prelude_path = out_dir / "prelude.onnx"
     core_path = out_dir / "core_step.onnx"
     coda_path = out_dir / "coda.onnx"
+    halt_gate_path = out_dir / "halt_gate.onnx"
     manifest_path = out_dir / "webgpu_manifest.json"
+    has_halt_gate = getattr(loop_model, "halting_gate", None) is not None
 
     size_estimates = {
         q: estimate_quantized_size(loop_model, quant=q) for q in ("q4f16", "int8", "fp16")
@@ -740,6 +827,34 @@ def export_looped_split_onnx(
     core_step_inputs: dict[str, list[Any]] = {"h_prev": ["batch", 64, d_model]}
     if _core_step_uses_e(loop_model):
         core_step_inputs["e"] = ["batch", 64, d_model]
+
+    graphs_manifest: dict[str, Any] = {
+        "prelude": {
+            "file": prelude_path.name,
+            "inputs": {"board_planes": ["batch", 64, input_channels]},
+            "outputs": {"e": ["batch", 64, d_model]},
+        },
+        "core_step": {
+            "file": core_path.name,
+            "inputs": core_step_inputs,
+            "outputs": {"h_next": ["batch", 64, d_model]},
+        },
+        "coda": {
+            "file": coda_path.name,
+            "inputs": {"h_final": ["batch", 64, d_model]},
+            "outputs": {
+                "policy_logits": ["batch", 1968],
+                "wdl_logits": ["batch", 3],
+                "mlh": ["batch", 1],
+            },
+        },
+    }
+    if has_halt_gate:
+        graphs_manifest["halt_gate"] = {
+            "file": halt_gate_path.name,
+            "inputs": {"h_step": ["batch", 64, d_model]},
+            "outputs": {"halt_hazard": ["batch", 1]},
+        }
 
     manifest: dict[str, Any] = {
         "architecture": "loop_chess_transformer_split",
@@ -751,27 +866,7 @@ def export_looped_split_onnx(
         "d_model": d_model,
         "state_bytes_fp16": state_bytes_fp16,
         "state_bytes_fp16_with_e": state_bytes_fp16 * 2,
-        "graphs": {
-            "prelude": {
-                "file": prelude_path.name,
-                "inputs": {"board_planes": ["batch", 64, input_channels]},
-                "outputs": {"e": ["batch", 64, d_model]},
-            },
-            "core_step": {
-                "file": core_path.name,
-                "inputs": core_step_inputs,
-                "outputs": {"h_next": ["batch", 64, d_model]},
-            },
-            "coda": {
-                "file": coda_path.name,
-                "inputs": {"h_final": ["batch", 64, d_model]},
-                "outputs": {
-                    "policy_logits": ["batch", 1968],
-                    "wdl_logits": ["batch", 3],
-                    "mlh": ["batch", 1],
-                },
-            },
-        },
+        "graphs": graphs_manifest,
         "size_estimates": size_estimates,
         "selected_size_estimate": estimate_quantized_size(loop_model, quant=quant),
         "actual_size_bytes": 0,
@@ -831,6 +926,17 @@ def export_looped_split_onnx(
             "mlh": {0: "batch"},
         },
     )
+    if has_halt_gate:
+        halt_w = HaltGateExportWrapper(loop_model).eval()
+        _torch_onnx_export(
+            halt_w,
+            (dummy_h,),
+            halt_gate_path,
+            opset=int(opset),
+            input_names=["h_step"],
+            output_names=["halt_hazard"],
+            dynamic_axes={"h_step": {0: "batch"}, "halt_hazard": {0: "batch"}},
+        )
 
     total_actual_bytes = 0
     applied_quants: list[str] = []
@@ -847,6 +953,17 @@ def export_looped_split_onnx(
             manifest["graphs"][graph_name]["quant_warning"] = q_info["warning"]
         total_actual_bytes += q_info["actual_size_bytes"]
         applied_quants.append(str(q_info["quant_applied"]))
+
+    if has_halt_gate:
+        # Keep the tiny scalar halting gate in FP32/FP16 — never 4-bit quantize it.
+        halt_quant = "fp32" if quant.lower() == "fp32" else "fp16"
+        q_halt = quantize_onnx_file(halt_gate_path, quant=halt_quant, block_size=block_size)
+        manifest["graphs"]["halt_gate"]["actual_size_bytes"] = q_halt["actual_size_bytes"]
+        manifest["graphs"]["halt_gate"]["actual_size_mb"] = q_halt["actual_size_mb"]
+        manifest["graphs"]["halt_gate"]["quant_applied"] = q_halt["quant_applied"]
+        if "warning" in q_halt:
+            manifest["graphs"]["halt_gate"]["quant_warning"] = q_halt["warning"]
+        total_actual_bytes += q_halt["actual_size_bytes"]
 
     actual_core_inputs = _read_onnx_input_names(core_path)
     if actual_core_inputs is not None:

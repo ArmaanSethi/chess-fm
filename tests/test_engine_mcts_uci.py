@@ -935,6 +935,207 @@ class TestUCIEngineAndCoachAdapter:
         out_go = uci_engine.handle_command("go nodes 1")
         assert len(out_go) == 2 and out_go[1].startswith("bestmove ")
 
+    def test_amp_dtype_validation_cuda_autocast_and_uci_flags(self, tmp_path: Path) -> None:
+        import contextlib
+
+        from safetensors.torch import save_file
+
+        dense_model = ChessTransformer(PRESETS["tiny_test"]).eval()
+
+        # Valid amp_dtype values normalize cleanly on CPU
+        for raw, expected in (("none", "none"), ("fp16", "fp16"), ("BF16", "bf16")):
+            be = PyTorchInferenceBackend(dense_model, device="cpu", amp_dtype=raw)
+            assert be.amp_dtype == expected
+            p, w, m = be.evaluate_batch([chess.Board()])
+            assert p.dtype == np.float32
+            assert w.dtype == np.float32
+            assert m.dtype == np.float32
+            assert np.allclose(p.sum(axis=-1), 1.0, atol=1e-5)
+
+        # Invalid amp_dtype raises ValueError
+        for bad in ("int8", "fp32", "", "auto"):
+            with pytest.raises(ValueError, match="Invalid amp_dtype"):
+                PyTorchInferenceBackend(dense_model, device="cpu", amp_dtype=bad)
+        with pytest.raises(ValueError, match="amp_dtype must be one of"):
+            PyTorchInferenceBackend(dense_model, device="cpu", amp_dtype=123)  # type: ignore[arg-type]
+
+        # Verify CUDA autocast branch invokes torch.autocast and casts float16 outputs back to FP32
+        class _HalfOutputModel(nn.Module):
+            def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+                b = x.shape[0]
+                return {
+                    "policy_logits": torch.zeros((b, VOCAB_SIZE), dtype=torch.float16),
+                    "wdl_logits": torch.zeros((b, 3), dtype=torch.float16),
+                    "mlh": torch.ones((b, 1), dtype=torch.float16),
+                }
+
+        cuda_be = PyTorchInferenceBackend(_HalfOutputModel(), device="cpu", amp_dtype="fp16")
+        # Simulate CUDA device check without requiring a physical GPU
+        cuda_be.device = torch.device("cuda")
+        autocast_calls: list[tuple[str, torch.dtype]] = []
+
+        def _fake_autocast(
+            device_type: str, dtype: torch.dtype
+        ) -> contextlib.AbstractContextManager:
+            autocast_calls.append((device_type, dtype))
+            return contextlib.nullcontext()
+
+        orig_to = torch.Tensor.to
+
+        def _cpu_redirect_to(self_t: torch.Tensor, *args: object, **kwargs: object) -> torch.Tensor:
+            if kwargs.get("device") == torch.device("cuda"):
+                kwargs = {**kwargs, "device": torch.device("cpu")}
+            return orig_to(self_t, *args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            patch("torch.autocast", side_effect=_fake_autocast),
+            patch.object(torch.Tensor, "to", _cpu_redirect_to),
+        ):
+            p_h, w_h, m_h = cuda_be.evaluate_batch([chess.Board()])
+
+        assert autocast_calls == [("cuda", torch.float16)]
+        assert p_h.dtype == np.float32 and np.allclose(p_h.sum(axis=-1), 1.0, atol=1e-5)
+        assert w_h.dtype == np.float32 and np.allclose(w_h.sum(axis=-1), 1.0, atol=1e-5)
+        assert m_h.dtype == np.float32
+
+        # UCI CLI --amp-dtype and --gumbel-m parsing and main() forwarding
+        st_path = tmp_path / "tiny_dense.safetensors"
+        save_file({k: v.contiguous() for k, v in dense_model.state_dict().items()}, str(st_path))
+
+        parsed = parse_args(
+            [
+                "--checkpoint",
+                str(st_path),
+                "--preset",
+                "tiny_test",
+                "--device",
+                "cpu",
+                "--amp-dtype",
+                "bf16",
+                "--gumbel-m",
+                "8",
+            ]
+        )
+        assert parsed.amp_dtype == "bf16"
+        assert parsed.gumbel_m == 8
+
+        captured: list[UCIEngine] = []
+        with patch.object(UCIEngine, "run_stdio_loop", lambda self_uci: captured.append(self_uci)):
+            main(
+                [
+                    "--checkpoint",
+                    str(st_path),
+                    "--preset",
+                    "tiny_test",
+                    "--device",
+                    "cpu",
+                    "--amp-dtype",
+                    "fp16",
+                    "--gumbel-m",
+                    "8",
+                    "--nodes",
+                    "16",
+                ]
+            )
+        assert len(captured) == 1
+        assert isinstance(captured[0].mcts.backend, PyTorchInferenceBackend)
+        assert captured[0].mcts.backend.amp_dtype == "fp16"
+        assert captured[0].mcts.config.gumbel_m == 8
+
+    def test_run_v2_eval_and_interp_amp_and_search_flags(self, tmp_path: Path) -> None:
+        import importlib.util
+
+        import chess.pgn
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "run_v2_eval_and_interp.py"
+        spec = importlib.util.spec_from_file_location("run_v2_eval_and_interp_mod", script_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        args = mod.parse_args(
+            [
+                "--checkpoint",
+                str(tmp_path / "dummy.safetensors"),
+                "--preset",
+                "tiny_test",
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--amp-dtype",
+                "fp16",
+                "--sf-batch-size",
+                "32",
+                "--sf-search-mode",
+                "puct",
+                "--sf-gumbel-m",
+                "8",
+            ]
+        )
+        assert args.amp_dtype == "fp16"
+        assert args.sf_batch_size == 32
+        assert args.sf_search_mode == "puct"
+        assert args.sf_gumbel_m == 8
+
+        # Verify run_multi_anchor_stockfish_match forwards all new flags into MCTS & backend
+        dense_model = ChessTransformer(PRESETS["tiny_test"]).eval()
+        captured_mcts: list[BatchedMCTSEngine] = []
+
+        def _fake_play_game(
+            mcts: BatchedMCTSEngine,
+            sf_engine: object,
+            *,
+            opening_fen: str,
+            model_is_white: bool,
+            **kwargs: object,
+        ) -> tuple[float, chess.pgn.Game, dict[str, object]]:
+            captured_mcts.append(mcts)
+            game = chess.pgn.Game()
+            return (
+                0.5,
+                game,
+                {
+                    "opening_fen": opening_fen,
+                    "model_color": "white" if model_is_white else "black",
+                    "result": "1/2-1/2",
+                    "model_score": 0.5,
+                    "plies": 2,
+                    "termination": "draw",
+                },
+            )
+
+        fake_engine = MagicMock()
+        fake_engine.id = {"name": "Stockfish 17.1"}
+        fake_engine.options = {}
+
+        with (
+            patch.object(mod, "_find_stockfish_binary", return_value="/fake/stockfish"),
+            patch.object(mod.chess.engine.SimpleEngine, "popen_uci", return_value=fake_engine),
+            patch.object(mod, "_play_single_match_game", side_effect=_fake_play_game),
+        ):
+            rep = mod.run_multi_anchor_stockfish_match(
+                dense_model,
+                output_dir=tmp_path / "sf_out",
+                device=torch.device("cpu"),
+                sf_elos=[2400],
+                sf_games=2,
+                sf_nodes=16,
+                sf_batch_size=32,
+                sf_search_mode="gumbel",
+                sf_gumbel_m=8,
+                amp_dtype="bf16",
+            )
+
+        assert rep["amp_dtype"] == "bf16"
+        assert rep["model_batch_size"] == 32
+        assert rep["model_search_mode"] == "gumbel"
+        assert rep["model_gumbel_m"] == 8
+        assert len(captured_mcts) == 2
+        assert isinstance(captured_mcts[0].backend, PyTorchInferenceBackend)
+        assert captured_mcts[0].backend.amp_dtype == "bf16"
+        assert captured_mcts[0].config.batch_size == 32
+        assert captured_mcts[0].config.search_mode == "gumbel"
+        assert captured_mcts[0].config.gumbel_m == 8
+
 
 # ---------------------------------------------------------------------------
 # 5. Fastchess Match Eval & Pentanomial SPRT (match_eval.py)

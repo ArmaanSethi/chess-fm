@@ -20,6 +20,7 @@ from chessfm.engine.export_onnx import (
     CodaExportWrapper,
     CoreStepExportWrapper,
     DenseExportWrapper,
+    HaltGateExportWrapper,
     PreludeExportWrapper,
     estimate_quantized_size,
     export_dense_onnx,
@@ -52,16 +53,23 @@ class TestExportWrappersAndEquivalence:
         prelude = PreludeExportWrapper(model)
         core = CoreStepExportWrapper(model, loop_idx=0)
         coda = CodaExportWrapper(model)
+        halt = HaltGateExportWrapper(model)
 
         with torch.inference_mode():
             e = prelude(x)
             assert e.shape == (2, 64, cfg.d_model)
             h_next = core(e, e)
             assert h_next.shape == (2, 64, cfg.d_model)
+            hazard = halt(h_next)
+            assert hazard.shape == (2, 1)
+            assert torch.all((hazard >= 0.0) & (hazard <= 1.0))
             policy, wdl, mlh = coda(h_next)
             assert policy.shape == (2, cfg.num_policy_moves)
             assert wdl.shape == (2, 3)
             assert mlh.shape == (2, 1)
+
+        with pytest.raises(ValueError, match="halting_gate"):
+            HaltGateExportWrapper(_tiny_loop_model("huginn_dory"))
 
     def test_dense_wrapper_shapes(self) -> None:
         model = _tiny_dense_model().eval()
@@ -89,6 +97,25 @@ class TestExportWrappersAndEquivalence:
         assert report["policy_max_abs_diff"] <= 1e-5
         assert report["wdl_max_abs_diff"] <= 1e-5
         assert report["mlh_max_abs_diff"] <= 1e-5
+        if regime == "ouro_halt":
+            assert report["halt_probs_max_abs_diff"] <= 1e-5
+        else:
+            assert "halt_probs_max_abs_diff" not in report
+
+    def test_loop_1m_split_equivalence_and_quantized_size_budgets(self) -> None:
+        torch.manual_seed(2026)
+        model = LoopChessTransformer(PRESETS["loop_1m"]).eval()
+        assert model.parameter_count() == 928_291
+        report = verify_split_equivalence(model, num_loops=8, atol=1e-5, batch_size=2, seed=11)
+        assert report["passed"] is True
+        assert report["policy_kl"] < 1e-6
+        assert report["top1_agreement"] == 1.0
+        assert report["halt_probs_max_abs_diff"] <= 1e-5
+
+        fp16_est = estimate_quantized_size(model, "fp16")
+        q4_est = estimate_quantized_size(model, "q4f16")
+        assert fp16_est["estimated_mb"] < 2.0
+        assert q4_est["estimated_mb"] < 1.0
 
 
 class TestQuantSizeAndExportManifests:
@@ -148,7 +175,7 @@ class TestQuantSizeAndExportManifests:
         model = _tiny_loop_model("ouro_halt")
         d_model = model.config.d_model
 
-        # 1. Dry-run writes webgpu_manifest.json with q4f16/int8/fp16 estimates
+        # 1. Dry-run writes webgpu_manifest.json with q4f16/int8/fp16 estimates + halt_gate graph
         dry_dir = tmp_path / "split_dry"
         manifest = export_looped_split_onnx(
             model, dry_dir, opset=17, quant="q4f16", max_loops=32, dry_run=True
@@ -160,13 +187,19 @@ class TestQuantSizeAndExportManifests:
         assert manifest["state_bytes_fp16"] == 64 * d_model * 2
         assert manifest["state_bytes_fp16_with_e"] == 64 * d_model * 4
         assert set(manifest["size_estimates"].keys()) == {"q4f16", "int8", "fp16"}
-        assert set(manifest["graphs"].keys()) == {"prelude", "core_step", "coda"}
+        assert set(manifest["graphs"].keys()) == {"prelude", "core_step", "coda", "halt_gate"}
+        assert manifest["graphs"]["halt_gate"] == {
+            "file": "halt_gate.onnx",
+            "inputs": {"h_step": ["batch", 64, d_model]},
+            "outputs": {"halt_hazard": ["batch", 1]},
+        }
 
         manifest_file = Path(manifest["manifest_path"])
         assert manifest_file.exists()
         disk_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
         assert disk_manifest["architecture"] == "loop_chess_transformer_split"
         assert disk_manifest["graphs"]["core_step"]["file"] == "core_step.onnx"
+        assert disk_manifest["graphs"]["halt_gate"]["file"] == "halt_gate.onnx"
 
         # 2. Missing ONNX
         no_onnx_dir = tmp_path / "split_no_onnx"
@@ -176,7 +209,7 @@ class TestQuantSizeAndExportManifests:
             assert no_onnx["reason"] == "onnx_not_installed"
             assert (no_onnx_dir / "webgpu_manifest.json").exists()
 
-        # 3. Mocked ONNX export invokes torch.onnx.export 3 times (prelude, core_step, coda)
+        # 3. Mocked ONNX export invokes torch.onnx.export 4 times for ouro_halt
         ok_dir = tmp_path / "split_ok"
         with (
             patch.object(export_mod, "HAS_ONNX", True),
@@ -185,9 +218,25 @@ class TestQuantSizeAndExportManifests:
             ok = export_looped_split_onnx(model, ok_dir, opset=17, quant="q4f16", dry_run=False)
             assert ok["exported"] is True
             assert ok["reason"] == "ok"
-            assert mock_export.call_count == 3
+            assert mock_export.call_count == 4
             exported_files = [Path(c.args[2]).name for c in mock_export.call_args_list]
-            assert exported_files == ["prelude.onnx", "core_step.onnx", "coda.onnx"]
+            assert exported_files == [
+                "prelude.onnx",
+                "core_step.onnx",
+                "coda.onnx",
+                "halt_gate.onnx",
+            ]
+
+        # 4. Non-ouro model (halting_gate=None) exports only the 3 backbone graphs
+        huginn = _tiny_loop_model("huginn_dory")
+        huginn_dir = tmp_path / "split_huginn"
+        with (
+            patch.object(export_mod, "HAS_ONNX", True),
+            patch("torch.onnx.export") as mock_huginn_export,
+        ):
+            h_res = export_looped_split_onnx(huginn, huginn_dir, opset=17, quant="fp32")
+            assert set(h_res["graphs"].keys()) == {"prelude", "core_step", "coda"}
+            assert mock_huginn_export.call_count == 3
 
     def test_export_looped_split_manifest_pruned_core_step_inputs(self, tmp_path: Path) -> None:
         ouro_model = _tiny_loop_model("ouro_halt")
@@ -298,6 +347,7 @@ class TestQuantizationOrtParityAndCLI:
     ) -> None:
         model = _tiny_loop_model("ouro_halt")
         out_dir = tmp_path / "quant_split"
+        q4_targets: list[str] = []
 
         def _fake_export(mod, args, out_path, **kwargs):
             Path(out_path).write_bytes(b"F" * 1000)
@@ -305,6 +355,7 @@ class TestQuantizationOrtParityAndCLI:
         def _fake_q4(
             src: Path, dst: Path, *, block_size: int = 32, accuracy_level: int = 4
         ) -> None:
+            q4_targets.append(src.name)
             dst.write_bytes(b"Q" * 250)
 
         with (
@@ -319,14 +370,18 @@ class TestQuantizationOrtParityAndCLI:
 
         assert manifest["exported"] is True
         assert manifest["quant_applied"] == "int4_fp32"
-        assert manifest["actual_size_bytes"] == 750
-        assert manifest["actual_size_mb"] == round(750 / (1024 * 1024), 4)
+        # halt_gate.onnx MUST NEVER be passed to 4-bit quantization (stays FP32 fallback = 1000B)
+        assert "halt_gate.onnx" not in q4_targets
+        assert manifest["graphs"]["halt_gate"]["quant_applied"] == "fp32_fallback"
+        assert manifest["graphs"]["halt_gate"]["actual_size_bytes"] == 1000
+        assert manifest["actual_size_bytes"] == 1750
+        assert manifest["actual_size_mb"] == round(1750 / (1024 * 1024), 4)
         for name in ("prelude", "core_step", "coda"):
             assert manifest["graphs"][name]["actual_size_bytes"] == 250
             assert manifest["graphs"][name]["quant_applied"] == "int4_fp32"
 
         disk_manifest = json.loads((out_dir / "webgpu_manifest.json").read_text(encoding="utf-8"))
-        assert disk_manifest["actual_size_bytes"] == 750
+        assert disk_manifest["actual_size_bytes"] == 1750
         assert disk_manifest["quant_applied"] == "int4_fp32"
 
     def test_verify_onnx_ort_parity_looped_dense_and_missing_ort(self, tmp_path: Path) -> None:
@@ -342,7 +397,7 @@ class TestQuantizationOrtParityAndCLI:
         assert res_missing["passed"] is False
         assert res_missing["reason"] == "ort_not_installed"
 
-        # 2. Mocked onnxruntime.InferenceSession backed by real PyTorch wrappers (looped)
+        # 2. Mocked onnxruntime.InferenceSession backed by real PyTorch wrappers (looped, 3-graph backward compat)
         loop_dir = tmp_path / "loop_ort"
         loop_dir.mkdir()
         for fname in ("prelude.onnx", "core_step.onnx", "coda.onnx"):
@@ -351,6 +406,7 @@ class TestQuantizationOrtParityAndCLI:
         prelude_w = PreludeExportWrapper(loop_model).eval()
         core_w = CoreStepExportWrapper(loop_model, loop_idx=0).eval()
         coda_w = CodaExportWrapper(loop_model).eval()
+        halt_w = HaltGateExportWrapper(loop_model).eval()
 
         class _FakeLoopSession:
             def __init__(self, path: str, providers: list[str] | None = None) -> None:
@@ -365,6 +421,9 @@ class TestQuantizationOrtParityAndCLI:
                         h = torch.from_numpy(feed["h_prev"])  # type: ignore[arg-type]
                         e = torch.from_numpy(feed["e"])  # type: ignore[arg-type]
                         return [core_w(h, e).numpy()]
+                    if self.name == "halt_gate.onnx":
+                        h_step = torch.from_numpy(feed["h_step"])  # type: ignore[arg-type]
+                        return [halt_w(h_step).numpy()]
                     h_final = torch.from_numpy(feed["h_final"])  # type: ignore[arg-type]
                     p, w, m = coda_w(h_final)
                     return [p.numpy(), w.numpy(), m.numpy()]
@@ -379,6 +438,17 @@ class TestQuantizationOrtParityAndCLI:
         assert res_loop["policy_kl"] < 1e-5
         assert res_loop["max_abs_diff"] < 1e-5
         assert res_loop["top1_agreement"] == 1.0
+        assert "halt_probs_max_abs_diff" not in res_loop
+
+        # 2a. With optional halt_gate.onnx present, verify halt_probs parity too
+        (loop_dir / "halt_gate.onnx").write_bytes(b"stub")
+        with patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+            res_loop_halt = export_mod.verify_onnx_ort_parity(
+                loop_model, loop_dir, num_loops=4, is_looped=True, quant="fp32"
+            )
+        assert res_loop_halt["passed"] is True
+        assert res_loop_halt["halt_probs_max_abs_diff"] < 1e-5
+        (loop_dir / "halt_gate.onnx").unlink()
 
         # 2b. Mocked ORT where ONNX pruned unused 'e' from ouro_halt core_step.onnx
         class _FakePrunedELoopSession(_FakeLoopSession):

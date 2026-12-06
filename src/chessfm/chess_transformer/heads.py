@@ -149,11 +149,14 @@ class HLGaussWDLValueHead(nn.Module):
         hl_gauss_bins: int = 128,
         seq_len: int = 64,
         trunk_dim: int = 256,
+        compress_dim: int = 32,
     ) -> None:
         super().__init__()
         self.seq_len = seq_len
-        self.compress = nn.Linear(d_model, 32, bias=False)
-        flat_dim = seq_len * 32
+        self.compress_dim = compress_dim
+        self.trunk_dim = trunk_dim
+        self.compress = nn.Linear(d_model, compress_dim, bias=False)
+        flat_dim = seq_len * compress_dim
         self.w_gate = nn.Linear(flat_dim, trunk_dim, bias=False)
         self.w_up = nn.Linear(flat_dim, trunk_dim, bias=False)
         self.w_down = nn.Linear(trunk_dim, trunk_dim, bias=False)
@@ -163,7 +166,7 @@ class HLGaussWDLValueHead(nn.Module):
         self.wdl_proj = nn.Linear(trunk_dim, 3)
 
     def forward(self, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return ``(hl_gauss_logits (B, bins), wdl_logits (B, 3), trunk (B, 256))``."""
+        """Return ``(hl_gauss_logits (B, bins), wdl_logits (B, 3), trunk (B, trunk_dim))``."""
         batch_size = h.shape[0]
         z = self.compress(h).reshape(batch_size, -1)
         trunk = self.norm(self.w_down(F.silu(self.w_gate(z)) * self.w_up(z)))
@@ -199,12 +202,20 @@ class MultiPlyPVHead(nn.Module):
 class LearnedHaltingGate(nn.Module):
     """Learned sigmoid halting hazard gate for Ouro / adaptive-depth Looped Transformers."""
 
-    def __init__(self, d_model: int) -> None:
+    def __init__(self, d_model: int, fp32_precision: bool = False) -> None:
         super().__init__()
+        self.fp32_precision = bool(fp32_precision)
         self.norm = RMSNorm(d_model)
         self.proj = nn.Linear(d_model, 1)
 
     def _hazard_from_state(self, h: torch.Tensor) -> torch.Tensor:
+        if self.fp32_precision and torch.is_autocast_enabled(h.device.type):
+            with torch.amp.autocast(device_type=h.device.type, enabled=False):
+                h_f32 = h.float()
+                pooled = self.norm(h_f32).mean(dim=-2)  # (..., d_model)
+                return torch.sigmoid(self.proj(pooled)).squeeze(-1)
+        if self.fp32_precision and h.dtype != torch.float32:
+            h = h.float()
         pooled = self.norm(h).mean(dim=-2)  # (..., d_model)
         return torch.sigmoid(self.proj(pooled)).squeeze(-1)
 
@@ -259,6 +270,10 @@ class ChessOutputHeads(nn.Module):
     def __init__(self, config: ChessTransformerConfig) -> None:
         super().__init__()
         self.config = config
+        self.fp32_precision = bool(config.fp32_embed_and_heads)
+        d_policy = (
+            config.policy_head_dim if config.policy_head_dim is not None else config.smolgen_d_p
+        )
         if config.policy_head_type == "spatial_unshared":
             self.policy_head: nn.Module = SpatialUnsharedPolicyHead(
                 d_model=config.d_model,
@@ -267,7 +282,7 @@ class ChessOutputHeads(nn.Module):
         else:
             self.policy_head = Lc0AttentionPolicyHead(
                 d_model=config.d_model,
-                d_policy=config.smolgen_d_p,
+                d_policy=d_policy,
                 num_moves=config.num_policy_moves,
             )
 
@@ -275,12 +290,13 @@ class ChessOutputHeads(nn.Module):
             d_model=config.d_model,
             hl_gauss_bins=config.hl_gauss_bins,
             seq_len=config.seq_len,
+            trunk_dim=config.value_trunk_dim,
+            compress_dim=config.value_compress_dim,
         )
-        self.mlh_head = MovesLeftHead(in_dim=256)
+        self.mlh_head = MovesLeftHead(in_dim=config.value_trunk_dim)
         self.pv_head = MultiPlyPVHead(d_model=config.d_model, pv_horizon=config.pv_horizon)
 
-    def forward(self, h: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Return dict with ``policy_logits``, ``hl_gauss_logits``, ``wdl_logits``, ``mlh``, ``pv_logits``."""
+    def _forward_heads(self, h: torch.Tensor) -> dict[str, torch.Tensor]:
         policy_logits = self.policy_head(h)
         hl_gauss_logits, wdl_logits, trunk = self.value_head(h)
         mlh = self.mlh_head(trunk)
@@ -292,6 +308,15 @@ class ChessOutputHeads(nn.Module):
             "mlh": mlh,
             "pv_logits": pv_logits,
         }
+
+    def forward(self, h: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Return dict with ``policy_logits``, ``hl_gauss_logits``, ``wdl_logits``, ``mlh``, ``pv_logits``."""
+        if self.fp32_precision and torch.is_autocast_enabled(h.device.type):
+            with torch.amp.autocast(device_type=h.device.type, enabled=False):
+                return self._forward_heads(h.float())
+        if self.fp32_precision and h.dtype != torch.float32:
+            h = h.float()
+        return self._forward_heads(h)
 
 
 class ChessMultiTaskLoss(nn.Module):

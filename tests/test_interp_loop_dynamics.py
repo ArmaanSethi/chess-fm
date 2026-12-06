@@ -59,25 +59,35 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_27():
-    expected_new = {
+def test_interp_public_exports_all_37():
+    expected_loop_and_platos = {
+        "PlatosKeyTransform",
+        "RidgeLinearTransform",
         "analyze_sylvester_oscillation",
         "classify_transport_regime",
         "compare_quiet_vs_sharp_settling",
         "compute_mor_tactical_alignment",
+        "compute_orthogonality_error",
+        "compute_reconstruction_metrics",
         "compute_step_deltas",
         "compute_virtual_unrolling_jacobians",
         "detect_cyclic_fixed_points",
+        "evaluate_transplantation",
+        "extract_layer_states",
+        "extract_native_outputs",
+        "fit_platos_key",
+        "fit_ridge_map",
+        "forward_from_graft",
         "loop_logit_lens",
         "mann_whitney_u",
         "spearman_rank_correlation",
         "sustained_multi_loop_intervention",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 27
-    assert len(set(exports)) == 27
+    assert len(exports) == 37
+    assert len(set(exports)) == 37
     assert exports == sorted(exports)
-    assert expected_new.issubset(set(exports))
+    assert expected_loop_and_platos.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"

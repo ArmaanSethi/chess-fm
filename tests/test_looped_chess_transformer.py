@@ -743,3 +743,108 @@ def test_mor_expert_choice_bf16_autocast_scatter_add_safety() -> None:
     assert torch.isfinite(out["policy_logits"]).all()
     out["policy_logits"].float().pow(2).mean().backward()
     assert model.mor_router is not None and model.mor_router.weight.grad is not None
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Tests: loop_1m (< 940K params), fp32_embed_and_heads, ouro_halt eval coda-skip
+# ---------------------------------------------------------------------------
+
+
+def test_loop_1m_preset_exact_param_count_and_fp32_heads_under_bf16_autocast() -> None:
+    """Verify loop_1m exact parameter count (928,291 < 940,000), pure GAB, and FP32 heads."""
+    torch.manual_seed(2026)
+    cfg = get_config("loop_1m")
+    assert cfg.bias_type == "gab"
+    assert cfg.policy_head_type == "lc0_attn"
+    assert cfg.policy_head_dim == 128
+    assert cfg.value_compress_dim == 4
+    assert cfg.value_trunk_dim == 64
+    assert cfg.fp32_embed_and_heads is True
+    assert cfg.loop_regime == "ouro_halt"
+    assert (cfg.n_prelude, cfg.n_core, cfg.n_coda) == (1, 3, 1)
+
+    model = LoopChessTransformer(cfg)
+    assert model.shared_smolgen_proj is None
+    assert model.parameter_count() == 928_291
+    assert model.parameter_count() < 940_000
+    assert len(list(model.parameters())) == 73
+
+    x = torch.randn(2, 64, 112, dtype=torch.float32)
+    model.eval()
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out = model(x, num_loops=4)
+    for key in ("policy_logits", "hl_gauss_logits", "wdl_logits", "mlh", "pv_logits", "halt_probs"):
+        assert out[key].dtype == torch.float32, f"{key} had dtype {out[key].dtype}"
+        assert torch.isfinite(out[key]).all(), f"{key} had non-finite values"
+
+    # Also verify non-autocast bfloat16 input upcasts cleanly to FP32 heads
+    with torch.no_grad():
+        out_bf16_in = model(x.to(torch.bfloat16), num_loops=2)
+    assert out_bf16_in["policy_logits"].dtype == torch.float32
+    assert out_bf16_in["halt_probs"].dtype == torch.float32
+
+    # Training pass under BF16 autocast produces finite gradients everywhere
+    model.train()
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out_tr = model(x, num_loops=3, return_loop_outputs=True)
+    assert len(out_tr["loop_outputs"]) == 3
+    loss = (
+        out_tr["policy_logits"].pow(2).mean()
+        + out_tr["wdl_logits"].pow(2).mean()
+        + out_tr["hl_gauss_logits"].pow(2).mean()
+        + out_tr["mlh"].pow(2).mean()
+        + out_tr["pv_logits"].pow(2).mean()
+        + out_tr["halt_probs"].pow(2).mean()
+    )
+    loss.backward()
+    assert model.embedder.proj.weight.grad is not None
+    assert torch.isfinite(model.embedder.proj.weight.grad).all()
+    assert model.halting_gate is not None
+    assert model.halting_gate.proj.weight.grad is not None
+
+
+def test_ouro_halt_eval_coda_skip_exact_numerical_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In eval() mode, ouro_halt skips intermediate coda passes with exact numerical parity."""
+    torch.manual_seed(77)
+    cfg = _tiny_loop_config(loop_regime="ouro_halt", default_loops=6)
+    model = LoopChessTransformer(cfg).eval()
+    x = _dummy_board(batch_size=2, channels=cfg.input_channels, seed=19)
+
+    coda_calls = 0
+    orig_coda = model._forward_coda_with_logits
+
+    def _counting_coda(h: torch.Tensor):
+        nonlocal coda_calls
+        coda_calls += 1
+        return orig_coda(h)
+
+    monkeypatch.setattr(model, "_forward_coda_with_logits", _counting_coda)
+
+    with torch.inference_mode():
+        # 1. Eval without compute_all_loop_outputs -> runs coda ONCE (not 6 times)
+        out_fast, traj_fast = model.forward_trajectory(x, num_loops=6)
+        assert coda_calls == 1
+        assert len(traj_fast["loop_outputs"]) == 1
+        assert len(traj_fast["states"]) == 7
+
+        # 2. Eval with compute_all_loop_outputs=True -> runs coda 6 times (e.g. logit lens)
+        coda_calls = 0
+        out_full, traj_full = model.forward_trajectory(
+            x, num_loops=6, compute_all_loop_outputs=True
+        )
+        assert coda_calls == 6
+        assert len(traj_full["loop_outputs"]) == 6
+
+    # Bit-exact parity across all outputs and halting probabilities
+    for key in ("policy_logits", "wdl_logits", "hl_gauss_logits", "mlh", "pv_logits", "halt_probs"):
+        max_diff = float((out_fast[key] - out_full[key]).abs().max().item())
+        assert max_diff == 0.0, f"{key} max_diff={max_diff}"
+
+    # 3. Train mode still runs coda at every loop for Ouro deep supervision
+    model.train()
+    coda_calls = 0
+    _, traj_train = model.forward_trajectory(x, num_loops=6)
+    assert coda_calls == 6
+    assert len(traj_train["loop_outputs"]) == 6

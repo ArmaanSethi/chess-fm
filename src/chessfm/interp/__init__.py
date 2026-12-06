@@ -1,10 +1,11 @@
 """Mechanistic interpretability tools for ChessFM models.
 
-Provides four scientifically controlled interpretability analyses:
+Provides scientifically controlled interpretability analyses:
 1. Linear board-state probes and causal activation steering (``probes.py``).
 2. Exact LoRA weight-diff SVD geometry and activation steering helpers (``lora_svd.py``).
-3. Token-position logit lens and causal CoT prefill sabotage helpers (``circuits.py``).
-4. Attention-head piece-tracker scoring and matched random-head controls (``circuits.py``).
+3. Token-position logit lens, CoT sabotage, and piece-tracker heads (``circuits.py``).
+4. Looped transformer dynamics, Jacobian lens, and MoR alignment (``loop_dynamics.py``, ``jacobian_lens.py``).
+5. Closed-form Plato's Key representation transplantation (``platos_key.py``).
 """
 
 from chessfm.interp.circuits import (
@@ -37,6 +38,18 @@ from chessfm.interp.lora_svd import (
     compute_exact_lora_svd,
     parse_lora_module_key,
 )
+from chessfm.interp.platos_key import (
+    PlatosKeyTransform,
+    RidgeLinearTransform,
+    compute_orthogonality_error,
+    compute_reconstruction_metrics,
+    evaluate_transplantation,
+    extract_layer_states,
+    extract_native_outputs,
+    fit_platos_key,
+    fit_ridge_map,
+    forward_from_graft,
+)
 from chessfm.interp.probes import (
     PIECE_TO_CLASS,
     build_random_control_vector,
@@ -47,6 +60,8 @@ from chessfm.interp.probes import (
 
 __all__ = [
     "PIECE_TO_CLASS",
+    "PlatosKeyTransform",
+    "RidgeLinearTransform",
     "analyze_lora_adapter",
     "analyze_sylvester_oscillation",
     "build_corrupted_think_prefill",
@@ -57,11 +72,19 @@ __all__ = [
     "compare_quiet_vs_sharp_settling",
     "compute_exact_lora_svd",
     "compute_mor_tactical_alignment",
+    "compute_orthogonality_error",
+    "compute_reconstruction_metrics",
     "compute_step_deltas",
     "compute_virtual_unrolling_jacobians",
     "detect_cyclic_fixed_points",
+    "evaluate_transplantation",
+    "extract_layer_states",
+    "extract_native_outputs",
     "fen_to_board_targets",
     "find_square_token_indices",
+    "fit_platos_key",
+    "fit_ridge_map",
+    "forward_from_graft",
     "loop_logit_lens",
     "mann_whitney_u",
     "parse_lora_module_key",

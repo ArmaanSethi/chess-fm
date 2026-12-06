@@ -1227,3 +1227,432 @@ class TestStageCHardeningRegressions:
         time.sleep(0.25)
         seen = list(loader)
         assert seen == [0, 1, 2, 3, 4, 5]
+
+
+# ===========================================================================
+# 6. Phase 2: LoopChess-1M Parity, TPU OOM Hardening, Puzzle Exclusion & CLI
+# ===========================================================================
+
+
+class TestPhase2TPUHardeningAndLoop1M:
+    def test_loop_1m_bijective_safetensors_and_gate_k4_zero_mismatches(
+        self, tmp_path: Path
+    ) -> None:
+        from chessfm.chess_transformer.muon import build_hybrid_optimizer
+
+        torch.manual_seed(2026)
+        cfg = get_config("loop_1m")
+        src_model = LoopChessTransformer(cfg).eval()
+        assert src_model.parameter_count() == 928_291
+
+        pt_orig = {k: v.detach().cpu().numpy() for k, v in src_model.state_dict().items()}
+        flax_state = pytorch_to_flax_state_dict(pt_orig)
+        assert "shared_smolgen_proj.kernel" not in flax_state
+        assert "prelude_blocks_0.gab.rel_table" in flax_state
+        assert "core_blocks_0.gab.rel_table" in flax_state
+        assert "coda_blocks_0.gab.rel_table" in flax_state
+        assert flax_state["heads.policy_head.q_proj.kernel"].shape == (128, 128)
+        assert flax_state["heads.value_head.compress.kernel"].shape == (128, 4)
+        assert flax_state["heads.value_head.w_gate.kernel"].shape == (64 * 4, 64)
+        assert flax_state["heads.mlh_head.proj.kernel"].shape == (64, 1)
+
+        out_path = tmp_path / "loop_1m.safetensors"
+        export_flax_to_safetensors(flax_state, out_path, metadata={"preset": "loop_1m"})
+        dst_model = LoopChessTransformer(cfg).eval()
+        dst_model.load_state_dict(safetensors_load_torch(str(out_path)), strict=True)
+
+        x = torch.randn(2, 64, 112)
+        with torch.no_grad():
+            o_src = src_model(x, num_loops=4)
+            o_dst = dst_model(x, num_loops=4)
+        for key in ("policy_logits", "wdl_logits", "hl_gauss_logits", "mlh", "halt_probs"):
+            assert float(torch.max(torch.abs(o_src[key] - o_dst[key])).item()) == 0.0
+
+        # Gate K4 zero mismatches on loop_1m
+        opt = build_hybrid_optimizer(src_model)
+        pt_group: dict[int, str] = {}
+        if opt.muon is not None:
+            for g in opt.muon.param_groups:
+                for p in g["params"]:
+                    pt_group[id(p)] = "muon"
+        if opt.adamw is not None:
+            for g in opt.adamw.param_groups:
+                lbl = "adamw_decay" if float(g["weight_decay"]) > 0.0 else "adamw_nodecay"
+                for p in g["params"]:
+                    pt_group[id(p)] = lbl
+
+        for pt_name, param in src_model.named_parameters():
+            flax_k = next(iter(pytorch_to_flax_state_dict({pt_name: param.detach().numpy()})))
+            jax_grp = classify_param_group(f"params.{flax_k}", tuple(flax_state[flax_k].shape))
+            assert jax_grp == pt_group[id(param)], f"Gate K4 mismatch on {pt_name}"
+
+    def test_puzzle_exclusion_34_byte_key_parity_and_filtering(self, tmp_path: Path) -> None:
+        import chess
+
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
+        from chessfm.chess_transformer.jax_tpu.train_jax import (
+            LocalShardBatchIterator,
+            board_to_chesspos64_key,
+            load_puzzle_exclude_keys_from_csv,
+            records_to_chesspos64_keys,
+        )
+
+        # Puzzle line: initial FEN (Black to move with EP e3) + setup move e7e5 + reply g1f3
+        puzzle_fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
+        b0 = chess.Board(puzzle_fen)
+        b1 = b0.copy()
+        b1.push_uci("e7e5")
+        b2 = b1.copy()
+        b2.push_uci("g1f3")
+
+        # Keep position (not in puzzle line)
+        keep_fen = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1"
+
+        rec_p0_raw = encode_position_to_chesspos64(
+            puzzle_fen,
+            "e7e5",
+            cp_eval=10,
+            repetition=2,
+            soft_top2=["d7d5"],
+            soft_probs=(200, 55, 0),
+        )
+        rec_p0_norm = encode_position_to_chesspos64(b0.fen(), "e7e5", cp_eval=11)
+        rec_p1 = encode_position_to_chesspos64(b1.fen(), "g1f3", cp_eval=20)
+        rec_keep = encode_position_to_chesspos64(keep_fen, "d7d5", cp_eval=555)
+
+        # Exact 34-byte key matches even when repetition / has_soft bits differ on shard record
+        assert records_to_chesspos64_keys(rec_p0_raw)[0].tobytes() == board_to_chesspos64_key(b0)
+        assert records_to_chesspos64_keys(rec_p0_norm)[0].tobytes() == board_to_chesspos64_key(
+            b0, legal_ep_only=True
+        )
+        assert records_to_chesspos64_keys(rec_p1)[0].tobytes() == board_to_chesspos64_key(
+            b1, legal_ep_only=True
+        )
+        assert records_to_chesspos64_keys(rec_keep)[0].tobytes() != board_to_chesspos64_key(b0)
+
+        puzzles_csv = tmp_path / "puzzles.csv"
+        puzzles_csv.write_text(
+            f"PuzzleId,Rating,PGN,Solution,FEN,Moves\np001,1500,,,{puzzle_fen},e7e5 g1f3\n",
+            encoding="utf-8",
+        )
+        exc_arr = load_puzzle_exclude_keys_from_csv(puzzles_csv)
+        exc_bytes = {k.tobytes() for k in exc_arr}
+        assert board_to_chesspos64_key(b0, legal_ep_only=False) in exc_bytes
+        assert board_to_chesspos64_key(b0, legal_ep_only=True) in exc_bytes
+        assert board_to_chesspos64_key(b1, legal_ep_only=True) in exc_bytes
+        assert board_to_chesspos64_key(b2) in exc_bytes
+
+        shard_dir = tmp_path / "shards"
+        shard_dir.mkdir()
+        mixed_recs = np.concatenate([rec_p0_raw, rec_p0_norm, rec_p1, rec_keep, rec_keep, rec_keep])
+        write_shard_atomic(mixed_recs, shard_dir / "shard_000.bin")
+
+        it = LocalShardBatchIterator(
+            shard_dir,
+            seed=7,
+            block_records=6,
+            ring_buffer_records=6,
+            exclude_puzzles_csv=puzzles_csv,
+        )
+        batches = list(it.iter_batches(batch_size=4, num_steps=5))
+        assert it.excluded_records_dropped >= 3
+        for b in batches:
+            # All sampled cp_evals MUST come strictly from rec_keep (Black-flipped -555)
+            assert set(int(c) for c in b["cp_eval"].tolist()) == {-555}
+
+        # All-excluded shard raises ValueError cleanly
+        only_puz_dir = tmp_path / "only_puz"
+        only_puz_dir.mkdir()
+        write_shard_atomic(
+            np.concatenate([rec_p0_raw, rec_p0_norm, rec_p1]), only_puz_dir / "shard_000.bin"
+        )
+        it_all_exc = LocalShardBatchIterator(only_puz_dir, seed=7, exclude_puzzles_csv=puzzles_csv)
+        with pytest.raises(ValueError, match="All training shard records were excluded"):
+            list(it_all_exc.iter_batches(batch_size=2, num_steps=1))
+
+    def test_local_shard_batch_iterator_auto_refresh_every_cadence(self, tmp_path: Path) -> None:
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
+        from chessfm.chess_transformer.jax_tpu.train_jax import LocalShardBatchIterator
+
+        fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        recs = np.concatenate([encode_position_to_chesspos64(fen, "e2e4") for _ in range(64)])
+        write_shard_atomic(recs, tmp_path / "shard_000.bin")
+
+        # block_records=32, batch_size=4 -> auto refresh_every = max(1, 32 // 4) = 8
+        it = LocalShardBatchIterator(tmp_path, seed=1, block_records=32, ring_buffer_records=32)
+        it._prefill_ring()
+        fill_calls = 0
+        orig_fill = it._fill_next_block
+
+        def _spy_fill() -> int:
+            nonlocal fill_calls
+            fill_calls += 1
+            return orig_fill()
+
+        it._fill_next_block = _spy_fill  # type: ignore[method-assign]
+        list(it.iter_batches(batch_size=4, num_steps=17))  # triggers at steps 8 and 16
+        assert fill_calls == 2
+
+    def test_phase2_cli_kaggle_runner_and_static_tpu_guards(self) -> None:
+        import importlib.util
+        import inspect
+
+        # 1. train_jax CLI flags (--grad-accum-steps, --reset-step, --exclude-puzzles-csv, --fp32-embed-heads)
+        parsed = parse_args(
+            [
+                "--preset",
+                "loop_1m",
+                "--looped",
+                "--batch-size",
+                "4096",
+                "--grad-accum-steps",
+                "4",
+                "--reset-step",
+                "--exclude-puzzles-csv",
+                "/tmp/puzzles.csv",
+                "--fp32-embed-heads",
+            ]
+        )
+        assert parsed.preset == "loop_1m"
+        assert parsed.grad_accum_steps == 4
+        assert parsed.reset_step is True
+        assert parsed.exclude_puzzles_csv == "/tmp/puzzles.csv"
+        assert parsed.fp32_embed_and_heads is True
+
+        with pytest.raises(ValueError, match="grad_accum_steps"):
+            JAXTrainConfig(grad_accum_steps=0)
+
+        # 2. scripts/kaggle_tpu_train.py supports loop_1m + Phase 2 flags
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "kaggle_tpu_train.py"
+        spec = importlib.util.spec_from_file_location("kaggle_tpu_train_p2", script_path)
+        assert spec is not None and spec.loader is not None
+        k_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(k_mod)
+
+        assert "loop_1m" in k_mod.VALID_PRESETS
+        est_h = k_mod.estimate_tpu_v5e8_wall_hours("loop_1m", 156_000_000)
+        assert 0.1 < est_h < 2.0
+
+        cmd = k_mod.build_jax_train_cmd(
+            preset="loop_50m",
+            data_dir="/kaggle/input/chessfm-chesspos64-156m",
+            steps=488_000,
+            batch_size=2048,
+            grad_accum_steps=4,
+            checkpoint_path="/kaggle/input/ckpts/prod_loop_50m/loop_50m.safetensors",
+            reset_step=True,
+            exclude_puzzles_csv="/tmp/puzzles.csv",
+            python_bin="python3",
+        )
+        p_cmd = parse_args(cmd[3:])
+        assert p_cmd.grad_accum_steps == 4
+        assert p_cmd.reset_step is True
+        assert p_cmd.exclude_puzzles_csv == "/tmp/puzzles.csv"
+
+        # 3. Static checks confirming nn.scan + nn.remat(prevent_cse=False) + jax.lax.scan + jax.lax.map + fori_loop
+        flax_src = inspect.getsource(build_flax_chess_transformer)
+        assert "nn.scan(" in flax_src
+        assert "nn.remat(step_fn, prevent_cse=False)" in flax_src
+        assert "def setup(self)" in flax_src
+        loss_src = inspect.getsource(train_jax._compute_multitask_loss_jax)
+        assert "jax.lax.map(" in loss_src
+        step_src = inspect.getsource(make_sharded_train_step)
+        assert "jax.lax.scan(" in step_src
+
+        # 4. _PureNumpyR2RingBuffer rejects non-empty exclude_puzzles_csv cleanly
+        r2_ok = train_jax._PureNumpyR2RingBuffer(
+            shard_urls=["https://example.invalid/shard_000.bin"],
+            shard_sizes=[64],
+            buffer_records=1,
+            block_bytes=64,
+            exclude_puzzles_csv=None,
+        )
+        assert r2_ok.buffer_records == 1
+        with pytest.raises(
+            ValueError,
+            match="exclude_puzzles_csv is only supported for LocalShardBatchIterator",
+        ):
+            train_jax._PureNumpyR2RingBuffer(
+                shard_urls=["https://example.invalid/shard_000.bin"],
+                shard_sizes=[64],
+                buffer_records=1,
+                block_bytes=64,
+                exclude_puzzles_csv="/tmp/puzzles.csv",
+            )
+        muon_src = inspect.getsource(train_jax._scale_by_moonlight_muon)
+        assert "fori_loop" in muon_src
+
+    def test_moonlight_muon_uses_fori_loop_when_lax_available(self) -> None:
+        fori_calls: list[tuple[int, int]] = []
+
+        class _Arr:
+            def __init__(self, a: np.ndarray) -> None:
+                self._a = np.asarray(a, dtype=np.float32)
+                self.shape = self._a.shape
+                self.ndim = self._a.ndim
+
+            @property
+            def T(self) -> _Arr:
+                return _Arr(self._a.T)
+
+            def astype(self, _d: Any) -> _Arr:
+                return _Arr(self._a)
+
+            def __add__(self, o: Any) -> _Arr:
+                return _Arr(self._a + (o._a if isinstance(o, _Arr) else o))
+
+            def __radd__(self, o: Any) -> _Arr:
+                return self.__add__(o)
+
+            def __mul__(self, o: Any) -> _Arr:
+                return _Arr(self._a * (o._a if isinstance(o, _Arr) else o))
+
+            def __rmul__(self, o: Any) -> _Arr:
+                return self.__mul__(o)
+
+            def __truediv__(self, o: Any) -> _Arr:
+                return _Arr(self._a / (o._a if isinstance(o, _Arr) else o))
+
+            def __matmul__(self, o: Any) -> _Arr:
+                return _Arr(self._a @ o._a)
+
+        class _Lax:
+            @staticmethod
+            def fori_loop(lower: int, upper: int, body_fn: Any, init_val: Any) -> Any:
+                fori_calls.append((lower, upper))
+                val = init_val
+                for i in range(lower, upper):
+                    val = body_fn(i, val)
+                return val
+
+        class _Jax:
+            lax = _Lax()
+
+            class tree_util:
+                @staticmethod
+                def tree_map(fn: Any, *trees: Any) -> Any:
+                    if isinstance(trees[0], dict):
+                        return {
+                            k: _Jax.tree_util.tree_map(fn, *(t[k] for t in trees)) for k in trees[0]
+                        }
+                    return fn(*trees)
+
+        class _Jnp:
+            bfloat16 = np.float32
+            float32 = np.float32
+
+            class linalg:
+                @staticmethod
+                def norm(x: _Arr) -> _Arr:
+                    return _Arr(np.asarray(np.linalg.norm(x._a), dtype=np.float32))
+
+            @staticmethod
+            def zeros_like(x: _Arr, dtype: Any = None) -> _Arr:
+                del dtype
+                return _Arr(np.zeros_like(x._a, dtype=np.float32))
+
+            @staticmethod
+            def asarray(val: Any, dtype: Any = None) -> _Arr:
+                del dtype
+                return _Arr(np.asarray(val, dtype=np.float32))
+
+        class _Optax:
+            @staticmethod
+            def GradientTransformation(init_fn: Any, update_fn: Any) -> tuple[Any, Any]:
+                return init_fn, update_fn
+
+        init_fn, update_fn = train_jax._scale_by_moonlight_muon(
+            _Jax(), _Jnp(), _Optax(), ns_steps=5
+        )
+        g = {"w": _Arr(np.random.default_rng(0).standard_normal((8, 12)).astype(np.float32))}
+        st = init_fn(g)
+        upd, _ = update_fn(g, st, g)
+        assert fori_calls == [(0, 5)]
+        assert np.all(np.isfinite(upd["w"]._a))
+
+    @pytest.mark.skipif(
+        not (HAS_JAX and HAS_FLAX and HAS_OPTAX),
+        reason="Requires JAX, Flax, and Optax installed",
+    )
+    def test_real_jax_scan_remat_grad_accum_and_loop_1m_gate_k6(self) -> None:
+        import jax
+        import jax.numpy as jnp
+        from jax.sharding import Mesh
+
+        # 1. Verify nn.scan + nn.remat matches non-remat forward & gradients across regimes
+        def _loss(mdl: Any, p: Any, x_in: Any) -> Any:
+            out = mdl.apply(p, x_in, return_all_loops=True, train=True)
+            return jnp.mean(jnp.square(out["policy_logits"]))
+
+        for regime in ("ouro_halt", "huginn_dory", "uploop_loopres"):
+            cfg = replace(get_config("loop_tiny_test"), loop_regime=regime)
+            m_remat = build_flax_chess_transformer(
+                cfg, looped_mode=True, compute_dtype=jnp.float32, use_remat=True
+            )
+            m_plain = build_flax_chess_transformer(
+                cfg, looped_mode=True, compute_dtype=jnp.float32, use_remat=False
+            )
+            x = jnp.asarray(
+                np.random.default_rng(1).standard_normal((2, 64, 112)), dtype=jnp.float32
+            )
+            params = m_remat.init(jax.random.PRNGKey(0), x)
+
+            val_r, g_r = jax.value_and_grad(lambda p, _m=m_remat, _x=x: _loss(_m, p, _x))(params)
+            val_p, g_p = jax.value_and_grad(lambda p, _m=m_plain, _x=x: _loss(_m, p, _x))(params)
+            assert abs(float(val_r) - float(val_p)) < 1e-5
+            diffs = jax.tree_util.tree_leaves(
+                jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), g_r, g_p)
+            )
+            assert max(diffs) < 1e-5
+
+        # 2. Verify Gate K6 FP32 parity on loop_1m (PyTorch <-> Flax)
+        torch.manual_seed(42)
+        cfg_1m = get_config("loop_1m")
+        pt_1m = LoopChessTransformer(cfg_1m).eval()
+        flax_1m = build_flax_chess_transformer(
+            cfg_1m, looped_mode=True, compute_dtype=jnp.float32, use_remat=False
+        )
+        x_np = np.random.default_rng(7).standard_normal((2, 64, 112)).astype(np.float32)
+        flax_params = unflatten_flax_params(
+            pytorch_to_flax_state_dict(
+                {k: v.detach().numpy() for k, v in pt_1m.state_dict().items()}
+            ),
+            wrap_params=True,
+        )
+        flax_out = flax_1m.apply(
+            flax_params, jnp.asarray(x_np), return_all_loops=False, train=False
+        )
+        with torch.no_grad():
+            pt_out = pt_1m(torch.from_numpy(x_np), num_loops=cfg_1m.default_loops)
+        pt_pol = pt_out["policy_logits"].numpy()
+        fx_pol = np.asarray(flax_out["policy_logits"], dtype=np.float32)
+        assert float(np.max(np.abs(pt_pol - fx_pol))) < 1e-3
+
+        # 3. Verify grad_accum_steps=2 matches grad_accum_steps=1 in make_sharded_train_step
+        cfg_t = get_config("loop_tiny_test")
+        mdl_t = build_flax_chess_transformer(
+            cfg_t, looped_mode=True, compute_dtype=jnp.float32, use_remat=True
+        )
+        mesh = Mesh(np.array(jax.devices()[:1]), axis_names=("data",))
+        params0 = mdl_t.init(jax.random.PRNGKey(3), jnp.zeros((1, 64, 112), dtype=jnp.float32))
+        tx_cfg = JAXTrainConfig(model_preset="loop_tiny_test", total_steps=10, warmup_steps=2)
+        tx = build_jax_optimizer(tx_cfg, params0)
+        opt0 = tx.init(params0)
+        step1 = make_sharded_train_step(
+            mdl_t, tx, mesh, model_cfg=cfg_t, compute_dtype=jnp.float32, grad_accum_steps=1
+        )
+        step2 = make_sharded_train_step(
+            mdl_t, tx, mesh, model_cfg=cfg_t, compute_dtype=jnp.float32, grad_accum_steps=2
+        )
+        recs = np.zeros(4, dtype=train_jax.CHESSPOS64_DTYPE)
+        recs["target_move"] = np.array([1, 2, 3, 4], dtype=np.uint16)
+        recs["wdl_wd"] = np.array([[30000, 20000]] * 4, dtype=np.uint16)
+        recs["mlh_plies"] = np.array([20, 25, 30, 35], dtype=np.uint8)
+        recs["pv_moves"] = np.full((4, 4), 65535, dtype=np.uint16)
+        batch = pack_records_for_device(recs)
+        p1, _, _ = step1(params0, opt0, batch)
+        p2, _, _ = step2(params0, opt0, batch)
+        p_diffs = jax.tree_util.tree_leaves(
+            jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), p1, p2)
+        )
+        assert max(p_diffs) < 1e-4

@@ -14,6 +14,7 @@ Implements:
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import math
 import time
@@ -243,6 +244,24 @@ class UniformHeuristicBackend:
         return policy, wdl, mlh
 
 
+VALID_AMP_DTYPES: tuple[str, ...] = ("none", "fp16", "bf16")
+_AMP_DTYPE_MAP: dict[str, torch.dtype | None] = {
+    "none": None,
+    "fp16": torch.float16,
+    "bf16": torch.bfloat16,
+}
+
+
+def _resolve_amp_dtype(amp_dtype: str) -> tuple[str, torch.dtype | None]:
+    """Validate and resolve ``amp_dtype`` in ``{"none", "fp16", "bf16"}``."""
+    if not isinstance(amp_dtype, str):
+        raise ValueError(f"amp_dtype must be one of {VALID_AMP_DTYPES}, got {amp_dtype!r}")
+    norm = amp_dtype.strip().lower()
+    if norm not in _AMP_DTYPE_MAP:
+        raise ValueError(f"Invalid amp_dtype {amp_dtype!r}; expected one of {VALID_AMP_DTYPES}")
+    return norm, _AMP_DTYPE_MAP[norm]
+
+
 class PyTorchInferenceBackend:
     """Batched PyTorch inference backend for ``ChessTransformer`` / ``LoopChessTransformer``."""
 
@@ -252,6 +271,7 @@ class PyTorchInferenceBackend:
         *,
         device: str | torch.device | None = None,
         num_loops: int | None = None,
+        amp_dtype: str = "none",
     ) -> None:
         self.model = model
         self.model.eval()
@@ -263,6 +283,7 @@ class PyTorchInferenceBackend:
         else:
             self.device = torch.device(device)
         self.num_loops = num_loops
+        self.amp_dtype, self._torch_amp_dtype = _resolve_amp_dtype(amp_dtype)
         sig = inspect.signature(model.forward)
         self._accepts_num_loops = "num_loops" in sig.parameters
 
@@ -286,11 +307,18 @@ class PyTorchInferenceBackend:
         x = torch.from_numpy(encoded).to(device=self.device, dtype=torch.float32)
         mask_t = torch.from_numpy(masks).to(device=self.device, dtype=torch.bool)
 
+        autocast_ctx = (
+            torch.autocast(device_type="cuda", dtype=self._torch_amp_dtype)
+            if (self._torch_amp_dtype is not None and self.device.type == "cuda")
+            else contextlib.nullcontext()
+        )
+
         with torch.inference_mode():
-            if self._accepts_num_loops and self.num_loops is not None:
-                outputs = self.model(x, num_loops=self.num_loops)
-            else:
-                outputs = self.model(x)
+            with autocast_ctx:
+                if self._accepts_num_loops and self.num_loops is not None:
+                    outputs = self.model(x, num_loops=self.num_loops)
+                else:
+                    outputs = self.model(x)
 
             policy_logits = outputs["policy_logits"].float()
             # Mask illegal moves safely; guard all-false rows (terminal boards)

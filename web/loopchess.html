@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChessFM v2 — LoopChess WebGPU Lab</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='44' fill='%2358a6ff'%3E%E2%99%98%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./loopchess.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">&#9816;</span>
+        <div>
+          <h1 class="brand-title">ChessFM v2 &mdash; LoopChess WebGPU Lab</h1>
+          <p class="brand-sub">Latent-Recurrent 64-Square Chess Transformer &middot; Live Thinking Loops Slider &middot; 8&times;8 Tactical Focus Heatmap</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <span id="runtime-mode-pill" class="pill pill-info">Offline Real-Weight Demo (50M)</span>
+        <a id="nav-coach-link" class="btn btn-sm" href="./index.html">Coach Studio</a>
+        <a id="nav-dashboard-link" class="btn btn-sm" href="./dashboard.html">Benchmarks</a>
+        <a id="nav-blog-link" class="btn btn-sm btn-primary" href="./blog.html">Research Blog &rarr;</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main lab-main">
+    <!-- KPI Strip -->
+    <section class="lab-hero-strip" aria-label="LoopChess active telemetry">
+      <div class="lab-kpi">
+        <span class="lab-kpi-label">Active Model</span>
+        <strong id="kpi-model-val" class="lab-kpi-value">LoopChess-50M</strong>
+        <span id="kpi-model-sub" class="lab-kpi-sub">40.82M params &middot; Ouro Halting</span>
+      </div>
+      <div class="lab-kpi">
+        <span class="lab-kpi-label">Thinking Loops (R)</span>
+        <strong id="kpi-loops-val" class="lab-kpi-value">R = 8</strong>
+        <span id="kpi-loops-sub" class="lab-kpi-sub">52 effective layers (2 + 6&times;8 + 2)</span>
+      </div>
+      <div class="lab-kpi">
+        <span class="lab-kpi-label">Expected Depth E[R]</span>
+        <strong id="kpi-expected-depth-val" class="lab-kpi-value">--</strong>
+        <span id="kpi-expected-depth-sub" class="lab-kpi-sub">Ouro learned halting gate</span>
+      </div>
+      <div class="lab-kpi">
+        <span class="lab-kpi-label">Runtime Backend</span>
+        <strong id="kpi-latency-val" class="lab-kpi-value">Precomputed Real Weights</strong>
+        <span id="kpi-latency-sub" class="lab-kpi-sub">Zero backend &middot; $0/query</span>
+      </div>
+    </section>
+
+    <div class="lab-grid">
+      <!-- LEFT COLUMN: PLAYABLE CHESSBOARD + 8x8 HEATMAP -->
+      <div class="lab-column">
+        <section class="card board-card" aria-label="Interactive LoopChess board">
+          <div class="board-toolbar">
+            <div class="btn-row">
+              <button id="lc-flip-btn" class="btn btn-sm btn-secondary" type="button">Flip</button>
+              <button id="lc-undo-btn" class="btn btn-sm btn-secondary" type="button">Undo</button>
+              <button id="lc-reset-btn" class="btn btn-sm btn-secondary" type="button">Reset</button>
+            </div>
+            <span id="lc-turn-badge" class="pill pill-ok">White to move</span>
+          </div>
+
+          <!-- Play vs LoopChess Controls -->
+          <div class="play-vs-strip">
+            <label class="play-vs-toggle" for="play-vs-checkbox">
+              <input id="play-vs-checkbox" type="checkbox" />
+              <span>Play vs. LoopChess</span>
+            </label>
+            <div class="play-vs-controls">
+              <label class="elo-control" for="human-color-select">
+                <span>You play</span>
+                <select id="human-color-select" aria-label="Human side">
+                  <option value="w" selected>White</option>
+                  <option value="b">Black</option>
+                </select>
+              </label>
+              <button id="model-move-now-btn" class="btn btn-sm btn-accent" type="button">
+                Play Top Move @ R
+              </button>
+            </div>
+          </div>
+          <div id="play-vs-status" class="muted-text"></div>
+
+          <!-- Board + Vertical White-POV Eval Bar -->
+          <div class="board-stage">
+            <div class="eval-bar" aria-label="White-perspective expected score bar">
+              <div id="lc-eval-fill" class="eval-fill" style="height: 50%"></div>
+              <span id="lc-eval-label" class="eval-label">50%</span>
+            </div>
+            <div class="board-container">
+              <div id="lc-board" class="chessboard" aria-label="LoopChess interactive chessboard"></div>
+              <svg id="lc-arrows" class="board-overlay-svg" viewBox="0 0 800 800" aria-hidden="true"></svg>
+            </div>
+          </div>
+
+          <!-- 8x8 Heatmap Overlay Controls -->
+          <div class="heatmap-controls">
+            <div class="segmented-group" role="group" aria-label="Heatmap overlay mode">
+              <button class="seg-btn active" type="button" data-heat-mode="step" aria-pressed="true">
+                Current Loop &#8214;h<sub>r</sub>&minus;h<sub>r&minus;1</sub>&#8214;
+              </button>
+              <button class="seg-btn" type="button" data-heat-mode="cumulative" aria-pressed="false">
+                Cumulative Focus
+              </button>
+              <button class="seg-btn" type="button" data-heat-mode="off" aria-pressed="false">
+                Off
+              </button>
+            </div>
+            <div class="colorbar-wrap" aria-label="Heatmap intensity legend">
+              <span>Low</span>
+              <span class="colorbar-track"></span>
+              <span>High</span>
+            </div>
+          </div>
+
+          <div id="hot-squares-row" class="hot-squares-row"></div>
+
+          <div class="legend-row">
+            <span class="legend-item"><span class="dot dot-green"></span>Best Move @ R</span>
+            <span class="legend-item"><span class="dot dot-red"></span>Loop 1 Move (when reversed)</span>
+            <span class="legend-item"><span class="dot dot-purple"></span>Latent State Update</span>
+          </div>
+
+          <div class="fen-row">
+            <input id="lc-fen-input" class="input input-mono" type="text" aria-label="Position FEN" />
+            <button id="lc-fen-load-btn" class="btn btn-sm btn-secondary" type="button">Load FEN</button>
+            <button id="lc-fen-copy-btn" class="btn btn-sm btn-ghost" type="button">Copy</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: THINKING LOOPS SLIDER + DIAGNOSTICS + MODEL DRAWER -->
+      <div class="lab-column">
+        <!-- Thinking Loops Slider -->
+        <section class="card" aria-label="Thinking Loops Slider">
+          <div class="slider-header">
+            <div>
+              <h2 class="card-title">Live Thinking Loops Slider</h2>
+              <p class="muted-text" style="margin: 0">Scrub latent recurrence depth R without any tree search.</p>
+            </div>
+            <div class="loop-readout">
+              <span id="loop-r-display" class="loop-readout-big">R = 8</span>
+              <span id="loop-eff-layers-display" class="loop-readout-sub">/ 16</span>
+            </div>
+          </div>
+
+          <div class="loop-slider-wrap">
+            <input
+              id="loop-slider"
+              class="loop-slider"
+              type="range"
+              min="1"
+              max="16"
+              step="1"
+              value="8"
+              aria-label="Thinking loops R"
+            />
+            <div id="loop-ticks" class="loop-ticks">
+              <span>R=1</span>
+              <span>R=4</span>
+              <span>R=8</span>
+              <span>R=12</span>
+              <span>R=16</span>
+            </div>
+          </div>
+
+          <div class="slider-actions">
+            <div class="btn-row" style="margin-bottom: 0">
+              <button id="loop-prev-btn" class="btn btn-sm btn-secondary" type="button">&larr; Prev</button>
+              <button id="loop-play-btn" class="btn btn-sm btn-primary" type="button">Play Loops</button>
+              <button id="loop-next-btn" class="btn btn-sm btn-secondary" type="button">Next &rarr;</button>
+            </div>
+            <label class="elo-control" for="max-loops-select" title="Maximum loops for live ONNX inference">
+              <span>Live Max R</span>
+              <select id="max-loops-select" aria-label="Maximum live inference loops">
+                <option value="16" selected>16</option>
+                <option value="32">32</option>
+                <option value="64">64</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="reversal-banner" class="reversal-banner">
+            Inspecting LoopChess-50M latent trajectory&hellip;
+          </div>
+        </section>
+
+        <!-- Top-5 Policy & White-POV WDL -->
+        <section class="card" aria-label="Policy and WDL predictions">
+          <div class="card-head-row">
+            <h2 class="card-title">Top-5 Legal Moves &amp; White-POV WDL</h2>
+            <span id="policy-entropy-pill" class="pill pill-muted">H = --</span>
+          </div>
+          <div id="top-moves-list" class="move-bars"></div>
+          <h3 class="sub-title">White-POV Outcome &amp; Moves Left (MLH)</h3>
+          <div id="wdl-container"></div>
+        </section>
+
+        <!-- Halting Probability & Fixed-Point Contraction Charts -->
+        <section class="card" aria-label="Halting distribution and convergence dynamics">
+          <div class="card-head-row">
+            <h2 class="card-title">Halting Distribution p(halt | r) &amp; Convergence</h2>
+            <span id="halting-source-pill" class="pill pill-ok">Exact Ouro Halting Gate</span>
+          </div>
+          <div class="charts-split">
+            <div class="chart-box">
+              <div id="halting-chart-wrap" aria-label="Halting probability chart"></div>
+            </div>
+            <div class="chart-box">
+              <div id="delta-chart-wrap" aria-label="State delta contraction sparkline"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Model Source & Real-Weight Demo Drawer -->
+        <section class="card" aria-label="Model source and curated demos">
+          <div class="card-head-row">
+            <h2 class="card-title">Model Source &amp; Real-Weight Demos</h2>
+            <span class="muted-text" style="margin: 0">Zero weights in git &middot; IndexedDB cached</span>
+          </div>
+
+          <div class="drawer-tabs" role="tablist" aria-label="Model source tabs">
+            <button id="drawer-tab-demos" class="drawer-tab-btn active" type="button" role="tab" aria-selected="true" data-drawer-tab="demos">
+              Offline Real-Weight Demos (6)
+            </button>
+            <button id="drawer-tab-url" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" data-drawer-tab="url">
+              Hugging Face / WebGPU URL
+            </button>
+            <button id="drawer-tab-local" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" data-drawer-tab="local">
+              Load Local .onnx Bundle
+            </button>
+          </div>
+
+          <div id="drawer-panel-demos" class="drawer-panel active" role="tabpanel">
+            <p class="muted-text">
+              Precomputed directly from trained PyTorch <code>LoopChess-50M</code> weights
+              (<code>checkpoints/prod_loop_50m/loop_50m.safetensors</code>, 2316 zero-search BT Elo)
+              across <code>R = 1..16</code> loops. Click any position to inspect its live trajectory.
+            </p>
+            <div id="demo-cards-grid" class="demo-grid"></div>
+          </div>
+
+          <div id="drawer-panel-url" class="drawer-panel" role="tabpanel">
+            <p class="muted-text">
+              Load a split WebGPU/WASM ONNX bundle (<code>webgpu_manifest.json</code> +
+              <code>prelude.onnx</code>, <code>core_step.onnx</code>, <code>coda.onnx</code>, optional
+              <code>halt_gate.onnx</code>). Uses single-threaded WASM fallback on GitHub Pages.
+            </p>
+            <div id="preset-cards-grid" class="preset-grid"></div>
+            <div class="import-row">
+              <input
+                id="hf-url-input"
+                class="input input-mono"
+                type="url"
+                placeholder="https://huggingface.co/.../resolve/main/fp16"
+                aria-label="ONNX bundle base URL"
+              />
+              <button id="hf-load-btn" class="btn btn-primary" type="button">Load WebGPU / WASM</button>
+              <button id="clear-cache-btn" class="btn btn-sm btn-ghost" type="button">Clear Cache</button>
+            </div>
+          </div>
+
+          <div id="drawer-panel-local" class="drawer-panel" role="tabpanel">
+            <div class="dropzone-box">
+              <p class="muted-text" style="margin: 0">
+                Select all files from a local exported ONNX directory (e.g.
+                <code>results/stage_d/prod_loop_50m_onnx/</code>):
+                <code>webgpu_manifest.json</code>, <code>prelude.onnx</code>,
+                <code>core_step.onnx</code>, <code>coda.onnx</code>, and optional
+                <code>halt_gate.onnx</code>. Runs 100% locally in your browser.
+              </p>
+              <div class="btn-row" style="margin-bottom: 0">
+                <input
+                  id="local-files-input"
+                  class="input"
+                  type="file"
+                  multiple
+                  accept=".onnx,.json"
+                  aria-label="Select local ONNX bundle files"
+                />
+                <button id="local-load-btn" class="btn btn-green" type="button">Load Local Bundle</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="loader-progress-wrap" class="progress-wrap hidden">
+            <div class="progress-bar">
+              <div id="loader-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <span id="loader-progress-text" class="muted-text">Initializing&hellip;</span>
+          </div>
+          <div id="loader-status" class="loader-status" role="status"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <p>
+        <strong>ChessFM v2 LoopChess Lab</strong> (MIT) &middot; 100% Client-Side WebGPU / WASM &middot;
+        <a href="./index.html">Coach Studio</a> &middot;
+        <a href="./dashboard.html">Benchmarks &amp; Progress</a> &middot;
+        <a href="./blog.html">Research Blog</a>
+      </p>
+      <p class="licenses">
+        Zero backend server &middot; Zero tracking &middot;
+        <a href="./vendor/chess.LICENSE.txt" target="_blank" rel="noopener">chess.js (BSD-2-Clause)</a>
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/loopchess_app.js"></script>
+</body>
+</html>

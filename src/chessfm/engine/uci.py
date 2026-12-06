@@ -499,6 +499,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Disable Gumbel root noise for deterministic MCTS selection",
     )
+    parser.add_argument(
+        "--amp-dtype",
+        choices=("none", "fp16", "bf16"),
+        default="none",
+        help="Mixed precision autocast dtype on CUDA (none, fp16, bf16; default: none)",
+    )
+    parser.add_argument(
+        "--gumbel-m",
+        type=int,
+        default=16,
+        help="Top-m root candidates for Gumbel Sequential Halving (default: 16)",
+    )
     return parser.parse_args(argv)
 
 
@@ -510,6 +522,7 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         search_mode=args.search_mode,
         contempt=args.contempt,
+        gumbel_m=max(1, args.gumbel_m),
         gumbel_noise=not args.no_gumbel_noise,
     )
     backend: BatchInferenceBackend
@@ -526,6 +539,7 @@ def main(argv: list[str] | None = None) -> None:
             model,
             device=target_device,
             num_loops=args.loops,
+            amp_dtype=args.amp_dtype,
         )
     else:
         backend = UniformHeuristicBackend()

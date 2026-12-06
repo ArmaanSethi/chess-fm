@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import importlib.util
 import inspect
 import json
@@ -91,7 +92,134 @@ CHESSPOS64_DTYPE = np.dtype(
 if CHESSPOS64_DTYPE.itemsize != CHESSPOS64_SIZE:  # pragma: no cover - static invariant
     raise RuntimeError(f"CHESSPOS64_DTYPE must be 64 bytes, got {CHESSPOS64_DTYPE.itemsize}")
 
+# Exact 34-byte canonical position key: board_nibbles[32] + (meta_flags & 0x1F)[1] + ep_square[1].
+# Structured big-endian integer fields guarantee exact lexicographic ordering and equality
+# in np.sort / np.searchsorted without NUL-byte truncation or hash collisions.
+_KEY34_DTYPE = np.dtype([("w0", ">u8"), ("w1", ">u8"), ("w2", ">u8"), ("w3", ">u8"), ("w4", ">u2")])
+if _KEY34_DTYPE.itemsize != 34:  # pragma: no cover - static invariant
+    raise RuntimeError(f"_KEY34_DTYPE must be 34 bytes, got {_KEY34_DTYPE.itemsize}")
+
 _VEC_ERF = np.frompyfunc(math.erf, 1, 1)
+
+
+def board_to_chesspos64_key(board: Any, *, legal_ep_only: bool = False) -> bytes:
+    """Encode a ``chess.Board`` into its exact 34-byte canonical ``ChessPos64`` board key.
+
+    Matches ``ChessPos64`` record bytes ``0:34`` (``board_nibbles[32] + (meta_flags & 0x1F) +
+    ep_square[1]``) with vertical flip to STM POV when Black is to move, masking out
+    repetition/soft-label bits so puzzle positions match training shards regardless of
+    auxiliary flags. When ``legal_ep_only=True``, strips pseudo-legal en-passant squares
+    to match ``chess.Board.fen()`` normalization. Imports ``chess`` lazily and never
+    imports ``torch``.
+    """
+    import chess
+
+    is_black = board.turn == chess.BLACK
+    squares = np.zeros(NUM_SQUARES, dtype=np.uint8)
+    for sq, piece in board.piece_map().items():
+        dst_sq = (sq ^ 56) if is_black else sq
+        offset = 0 if piece.color == board.turn else 6
+        squares[dst_sq] = offset + piece.piece_type
+
+    nibbles = ((squares[0::2] & 0x0F) | ((squares[1::2] & 0x0F) << 4)).astype(np.uint8)
+
+    if is_black:
+        own_k = board.has_kingside_castling_rights(chess.BLACK)
+        own_q = board.has_queenside_castling_rights(chess.BLACK)
+        opp_k = board.has_kingside_castling_rights(chess.WHITE)
+        opp_q = board.has_queenside_castling_rights(chess.WHITE)
+    else:
+        own_k = board.has_kingside_castling_rights(chess.WHITE)
+        own_q = board.has_queenside_castling_rights(chess.WHITE)
+        opp_k = board.has_kingside_castling_rights(chess.BLACK)
+        opp_q = board.has_queenside_castling_rights(chess.BLACK)
+
+    meta_flags = (
+        (int(own_k) << 0)
+        | (int(own_q) << 1)
+        | (int(opp_k) << 2)
+        | (int(opp_q) << 3)
+        | (int(is_black) << 4)
+    )
+    ep_raw = board.ep_square
+    if ep_raw is not None and (not legal_ep_only or board.has_legal_en_passant()):
+        ep_sq = (ep_raw ^ 56) if is_black else ep_raw
+    else:
+        ep_sq = NO_EP_SQUARE
+
+    key_bytes = bytearray(34)
+    key_bytes[0:32] = nibbles.tobytes()
+    key_bytes[32] = meta_flags & 0x1F
+    key_bytes[33] = ep_sq & 0xFF
+    return bytes(key_bytes)
+
+
+def records_to_chesspos64_keys(records: np.ndarray) -> np.ndarray:
+    """Extract vectorized 34-byte canonical keys (``_KEY34_DTYPE``) from ``CHESSPOS64_DTYPE`` records."""
+    arr = np.ascontiguousarray(records, dtype=CHESSPOS64_DTYPE)
+    n = int(arr.shape[0])
+    if n == 0:
+        return np.empty((0,), dtype=_KEY34_DTYPE)
+    raw_u8 = arr.view(np.uint8).reshape(n, CHESSPOS64_SIZE)
+    keys_u8 = np.ascontiguousarray(raw_u8[:, :34].copy())
+    keys_u8[:, 32] &= np.uint8(0x1F)
+    return keys_u8.view(_KEY34_DTYPE).ravel()
+
+
+def _keys_bytes_to_sorted_array(keys: Sequence[bytes] | set[bytes]) -> np.ndarray:
+    """Convert raw 34-byte canonical keys into a sorted unique ``_KEY34_DTYPE`` array."""
+    unique_keys = sorted(set(keys))
+    if not unique_keys:
+        return np.empty((0,), dtype=_KEY34_DTYPE)
+    for k in unique_keys:
+        if len(k) != 34:
+            raise ValueError(f"Expected 34-byte canonical ChessPos64 key, got {len(k)} bytes")
+    buf = b"".join(unique_keys)
+    arr = np.frombuffer(buf, dtype=_KEY34_DTYPE).copy()
+    arr.sort()
+    return arr
+
+
+def load_puzzle_exclude_keys_from_csv(csv_path: str | Path) -> np.ndarray:
+    """Load all 34-byte canonical ``ChessPos64`` keys along every puzzle line in a puzzles CSV.
+
+    Supports DeepMind / Lichess ``puzzles.csv`` schemas (``FEN`` and optional ``Moves`` columns).
+    Includes the initial FEN and every board state reached along ``Moves`` (both raw and
+    legal-EP-normalized keys when a pseudo-legal en-passant square is present) to guarantee
+    0.00% train/puzzle overlap. Never imports ``torch``.
+    """
+    import chess
+
+    path = Path(csv_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Puzzle exclusion CSV does not exist: {path}")
+
+    def _add_board_keys(board: Any, dst: set[bytes]) -> None:
+        dst.add(board_to_chesspos64_key(board, legal_ep_only=False))
+        if board.ep_square is not None and not board.has_legal_en_passant():
+            dst.add(board_to_chesspos64_key(board, legal_ep_only=True))
+
+    keys: set[bytes] = set()
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None or "FEN" not in reader.fieldnames:
+            raise ValueError(f"Puzzle CSV {path} must contain a 'FEN' column")
+        for row in reader:
+            fen = (row.get("FEN") or "").strip()
+            if not fen:
+                continue
+            board = chess.Board(fen)
+            _add_board_keys(board, keys)
+            moves_raw = (row.get("Moves") or "").strip()
+            if moves_raw:
+                for uci in moves_raw.split():
+                    move = chess.Move.from_uci(uci)
+                    if move not in board.legal_moves:
+                        break
+                    board.push(move)
+                    _add_board_keys(board, keys)
+
+    return _keys_bytes_to_sorted_array(keys)
 
 
 def _require_jax_stack() -> tuple[Any, Any, Any, Any]:
@@ -356,6 +484,10 @@ class JAXTrainConfig:
     eval_batches: int = 32
     export_only: bool = False
     checkpoint_path: str | None = None
+    reset_step: bool = False
+    grad_accum_steps: int = 1
+    exclude_puzzles_csv: str | None = None
+    fp32_embed_and_heads: bool | None = None
     seed: int = 42
     bfloat16: bool = True
     use_remat: bool = True
@@ -363,6 +495,8 @@ class JAXTrainConfig:
     def __post_init__(self) -> None:
         if self.global_batch_size <= 0:
             raise ValueError("global_batch_size must be positive")
+        if self.grad_accum_steps <= 0:
+            raise ValueError("grad_accum_steps must be positive")
         if self.total_steps <= 0:
             raise ValueError("total_steps must be positive")
         if self.warmup_steps < 0 or self.cooldown_steps < 0:
@@ -703,6 +837,8 @@ def build_flax_chess_transformer(
 
     c_dtype = jnp.bfloat16 if compute_dtype is None else compute_dtype
     p_dtype = jnp.float32
+    fp32_eh = bool(getattr(model_config, "fp32_embed_and_heads", False))
+    embed_head_dtype = jnp.float32 if fp32_eh else c_dtype
     is_looped = bool(looped_mode or getattr(model_config, "loop_regime", "none") != "none")
     remat_enabled = is_looped if use_remat is None else bool(use_remat)
 
@@ -985,6 +1121,11 @@ def build_flax_chess_transformer(
                         self.n_heads, dtype=self.dtype, param_dtype=self.param_dtype, name="gab"
                     )(seq_len=seq_len, active_indices=active_indices)
                 scores = scores + bias.astype(scores.dtype)
+            elif self.bias_type == "gab":
+                bias = FlaxGeometricAttentionBias(
+                    self.n_heads, dtype=self.dtype, param_dtype=self.param_dtype, name="gab"
+                )(seq_len=seq_len, active_indices=active_indices)
+                scores = scores + bias.astype(scores.dtype)
             elif self.bias_type == "bias64":
                 bias = FlaxStaticBias64(
                     self.n_heads,
@@ -1094,7 +1235,9 @@ def build_flax_chess_transformer(
 
     class FlaxHLGaussWDLValueHead(nn.Module):
         hl_gauss_bins: int
+        compress_dim: int = 32
         trunk_dim: int = 256
+        seq_len: int = 64
         dtype: Any = c_dtype
         param_dtype: Any = p_dtype
 
@@ -1102,12 +1245,12 @@ def build_flax_chess_transformer(
         def __call__(self, h: Any) -> tuple[Any, Any, Any]:
             bsz = h.shape[0]
             z = nn.Dense(
-                32,
+                self.compress_dim,
                 use_bias=False,
                 dtype=self.dtype,
                 param_dtype=self.param_dtype,
                 name="compress",
-            )(h).reshape((bsz, 64 * 32))
+            )(h).reshape((bsz, self.seq_len * self.compress_dim))
             v_gate = nn.silu(
                 nn.Dense(
                     self.trunk_dim,
@@ -1277,6 +1420,9 @@ def build_flax_chess_transformer(
         pv_horizon: int = 3
         policy_head_type: str = "spatial_unshared"
         d_policy: int = 128
+        value_compress_dim: int = 32
+        value_trunk_dim: int = 256
+        seq_len: int = 64
         dtype: Any = c_dtype
         param_dtype: Any = p_dtype
 
@@ -1301,6 +1447,9 @@ def build_flax_chess_transformer(
                 )(h)
             hl_gauss_logits, wdl_logits, trunk = FlaxHLGaussWDLValueHead(
                 self.hl_gauss_bins,
+                compress_dim=self.value_compress_dim,
+                trunk_dim=self.value_trunk_dim,
+                seq_len=self.seq_len,
                 dtype=self.dtype,
                 param_dtype=self.param_dtype,
                 name="value_head",
@@ -1333,13 +1482,21 @@ def build_flax_chess_transformer(
             train: bool = False,
         ) -> dict[str, Any]:
             del return_all_loops, train
+            d_policy = (
+                self.cfg.policy_head_dim
+                if getattr(self.cfg, "policy_head_dim", None) is not None
+                else self.cfg.smolgen_d_p
+            )
+            value_compress_dim = int(getattr(self.cfg, "value_compress_dim", 32))
+            value_trunk_dim = int(getattr(self.cfg, "value_trunk_dim", 256))
+
             h = FlaxDualModeBoardEmbedder(
                 self.cfg.d_model,
                 self.cfg.seq_len,
-                dtype=c_dtype,
+                dtype=embed_head_dtype,
                 param_dtype=p_dtype,
                 name="embedder",
-            )(x)
+            )(x).astype(c_dtype)
             bias_type = getattr(self.cfg, "bias_type", "smolgen")
             shared_kernel = (
                 FlaxSharedSmolgenProj(
@@ -1375,16 +1532,22 @@ def build_flax_chess_transformer(
                 overall_max = jnp.maximum(overall_max, b_max)
 
             h = FlaxRMSNorm(
-                self.cfg.d_model, dtype=c_dtype, param_dtype=p_dtype, name="final_norm"
-            )(h)
+                self.cfg.d_model,
+                dtype=embed_head_dtype,
+                param_dtype=p_dtype,
+                name="final_norm",
+            )(h.astype(embed_head_dtype))
             outputs = FlaxChessHeads(
                 self.cfg.d_model,
                 self.cfg.num_policy_moves,
                 self.cfg.hl_gauss_bins,
                 self.cfg.pv_horizon,
                 policy_head_type=getattr(self.cfg, "policy_head_type", "spatial_unshared"),
-                d_policy=self.cfg.smolgen_d_p,
-                dtype=c_dtype,
+                d_policy=d_policy,
+                value_compress_dim=value_compress_dim,
+                value_trunk_dim=value_trunk_dim,
+                seq_len=self.cfg.seq_len,
+                dtype=embed_head_dtype,
                 param_dtype=p_dtype,
                 name="heads",
             )(h)
@@ -1393,46 +1556,44 @@ def build_flax_chess_transformer(
             return outputs
 
     class FlaxLoopChessTransformer(nn.Module):
-        """Flax LoopChess-50M with 1:1 PyTorch parameter, Ouro, Huginn/Dory, MoR & UpLoop parity."""
+        """Flax LoopChess with ``setup()`` + ``nn.scan`` + ``nn.remat`` & 1:1 PyTorch key parity."""
 
         cfg: Any
 
-        @nn.compact
-        def __call__(
-            self,
-            x: Any,
-            *,
-            return_all_loops: bool = False,
-            train: bool = False,
-        ) -> dict[str, Any]:
-            bsz = x.shape[0]
+        def setup(self) -> None:
             bias_type = getattr(self.cfg, "bias_type", "smolgen")
             total_depth = max(self.cfg.n_prelude + self.cfg.n_core + self.cfg.n_coda, 1)
+            d_policy = (
+                self.cfg.policy_head_dim
+                if getattr(self.cfg, "policy_head_dim", None) is not None
+                else self.cfg.smolgen_d_p
+            )
+            value_compress_dim = int(getattr(self.cfg, "value_compress_dim", 32))
+            value_trunk_dim = int(getattr(self.cfg, "value_trunk_dim", 256))
+            regime = getattr(self.cfg, "loop_regime", "ouro_halt")
+            # For scanned regimes, nn.remat wraps the entire loop iteration inside nn.scan;
+            # for shape-varying mor_expert_choice, remat wraps individual blocks.
+            loop_block_cls: Any = block_cls if regime == "mor_expert_choice" else FlaxChessBlock
 
-            h = FlaxDualModeBoardEmbedder(
+            self.embedder = FlaxDualModeBoardEmbedder(
                 self.cfg.d_model,
                 self.cfg.seq_len,
-                dtype=c_dtype,
+                dtype=embed_head_dtype,
                 param_dtype=p_dtype,
                 name="embedder",
-            )(x)
-            shared_kernel = (
+            )
+            self.shared_smolgen_proj = (
                 FlaxSharedSmolgenProj(
                     self.cfg.smolgen_d_p,
                     self.cfg.seq_len * self.cfg.seq_len,
                     param_dtype=p_dtype,
                     name="shared_smolgen_proj",
-                )()
+                )
                 if bias_type in ("smolgen", "smolgen_gab")
                 else None
             )
-
-            block_max_logits: dict[str, Any] = {}
-            overall_max = jnp.asarray(0.0, dtype=jnp.float32)
-
-            for i in range(self.cfg.n_prelude):
-                bname = f"prelude_blocks_{i}"
-                h, b_max = block_cls(
+            self.prelude_blocks = [
+                block_cls(
                     d_model=self.cfg.d_model,
                     n_heads=self.cfg.n_heads,
                     d_ff=self.cfg.d_ff,
@@ -1445,93 +1606,82 @@ def build_flax_chess_transformer(
                     seq_len_full=self.cfg.seq_len,
                     dtype=c_dtype,
                     param_dtype=p_dtype,
-                    name=bname,
-                )(h, shared_kernel)
-                block_max_logits[bname] = b_max
-                overall_max = jnp.maximum(overall_max, b_max)
-
-            e = h
-            core_blocks = [
-                (
-                    f"core_blocks_{i}",
-                    block_cls(
-                        d_model=self.cfg.d_model,
-                        n_heads=self.cfg.n_heads,
-                        d_ff=self.cfg.d_ff,
-                        c_h=self.cfg.smolgen_c_h,
-                        d_g=self.cfg.smolgen_d_g,
-                        d_p=self.cfg.smolgen_d_p,
-                        use_qk_norm=self.cfg.use_qk_norm,
-                        bias_type=bias_type,
-                        layer_depth=total_depth,
-                        seq_len_full=self.cfg.seq_len,
-                        dtype=c_dtype,
-                        param_dtype=p_dtype,
-                        name=f"core_blocks_{i}",
-                    ),
+                    name=f"prelude_blocks_{i}",
+                )
+                for i in range(self.cfg.n_prelude)
+            ]
+            self.core_blocks = [
+                loop_block_cls(
+                    d_model=self.cfg.d_model,
+                    n_heads=self.cfg.n_heads,
+                    d_ff=self.cfg.d_ff,
+                    c_h=self.cfg.smolgen_c_h,
+                    d_g=self.cfg.smolgen_d_g,
+                    d_p=self.cfg.smolgen_d_p,
+                    use_qk_norm=self.cfg.use_qk_norm,
+                    bias_type=bias_type,
+                    layer_depth=total_depth,
+                    seq_len_full=self.cfg.seq_len,
+                    dtype=c_dtype,
+                    param_dtype=p_dtype,
+                    name=f"core_blocks_{i}",
                 )
                 for i in range(self.cfg.n_core)
             ]
-            coda_blocks = [
-                (
-                    f"coda_blocks_{i}",
-                    block_cls(
-                        d_model=self.cfg.d_model,
-                        n_heads=self.cfg.n_heads,
-                        d_ff=self.cfg.d_ff,
-                        c_h=self.cfg.smolgen_c_h,
-                        d_g=self.cfg.smolgen_d_g,
-                        d_p=self.cfg.smolgen_d_p,
-                        use_qk_norm=self.cfg.use_qk_norm,
-                        bias_type=bias_type,
-                        layer_depth=total_depth,
-                        seq_len_full=self.cfg.seq_len,
-                        dtype=c_dtype,
-                        param_dtype=p_dtype,
-                        name=f"coda_blocks_{i}",
-                    ),
+            self.coda_blocks = [
+                loop_block_cls(
+                    d_model=self.cfg.d_model,
+                    n_heads=self.cfg.n_heads,
+                    d_ff=self.cfg.d_ff,
+                    c_h=self.cfg.smolgen_c_h,
+                    d_g=self.cfg.smolgen_d_g,
+                    d_p=self.cfg.smolgen_d_p,
+                    use_qk_norm=self.cfg.use_qk_norm,
+                    bias_type=bias_type,
+                    layer_depth=total_depth,
+                    seq_len_full=self.cfg.seq_len,
+                    dtype=c_dtype,
+                    param_dtype=p_dtype,
+                    name=f"coda_blocks_{i}",
                 )
                 for i in range(self.cfg.n_coda)
             ]
-            final_norm = FlaxRMSNorm(
-                self.cfg.d_model, dtype=c_dtype, param_dtype=p_dtype, name="final_norm"
+            self.final_norm = FlaxRMSNorm(
+                self.cfg.d_model,
+                dtype=embed_head_dtype,
+                param_dtype=p_dtype,
+                name="final_norm",
             )
-            heads = FlaxChessHeads(
+            self.heads = FlaxChessHeads(
                 self.cfg.d_model,
                 self.cfg.num_policy_moves,
                 self.cfg.hl_gauss_bins,
                 self.cfg.pv_horizon,
                 policy_head_type=getattr(self.cfg, "policy_head_type", "spatial_unshared"),
-                d_policy=self.cfg.smolgen_d_p,
-                dtype=c_dtype,
+                d_policy=d_policy,
+                value_compress_dim=value_compress_dim,
+                value_trunk_dim=value_trunk_dim,
+                seq_len=self.cfg.seq_len,
+                dtype=embed_head_dtype,
                 param_dtype=p_dtype,
                 name="heads",
             )
-
-            def _run_coda(h_state: Any) -> dict[str, Any]:
-                nonlocal overall_max
-                cur_c = h_state
-                for cname, cblk in coda_blocks:
-                    cur_c, c_max = cblk(cur_c, shared_kernel)
-                    prev = block_max_logits.get(cname)
-                    block_max_logits[cname] = c_max if prev is None else jnp.maximum(prev, c_max)
-                    overall_max = jnp.maximum(overall_max, c_max)
-                return heads(final_norm(cur_c))
-
-            regime = getattr(self.cfg, "loop_regime", "ouro_halt")
-            mor_router = (
+            self.mor_router = (
                 nn.Dense(1, dtype=c_dtype, param_dtype=p_dtype, name="mor_router")
                 if regime == "mor_expert_choice"
                 else None
             )
-            halting_gate = (
+            self.halting_gate = (
                 FlaxLearnedHaltingGate(
-                    self.cfg.d_model, dtype=c_dtype, param_dtype=p_dtype, name="halting_gate"
+                    self.cfg.d_model,
+                    dtype=embed_head_dtype,
+                    param_dtype=p_dtype,
+                    name="halting_gate",
                 )
                 if regime == "ouro_halt"
                 else None
             )
-            input_injector = (
+            self.input_injector = (
                 FlaxLoopInputInjector(
                     self.cfg.d_model,
                     injection_type=getattr(self.cfg, "injection_type", "concat"),
@@ -1542,7 +1692,7 @@ def build_flax_chess_transformer(
                 if regime == "huginn_dory"
                 else None
             )
-            loop_res_scales = (
+            self.loop_res_scales = (
                 self.param(
                     "loop_res_scales",
                     nn.initializers.ones,
@@ -1552,7 +1702,7 @@ def build_flax_chess_transformer(
                 if regime == "uploop_loopres"
                 else None
             )
-            loop_embed = (
+            self.loop_embed = (
                 nn.Embed(
                     self.cfg.max_loops,
                     self.cfg.d_model,
@@ -1565,6 +1715,64 @@ def build_flax_chess_transformer(
                 else None
             )
 
+        def _get_shared_kernel(self) -> Any:
+            return self.shared_smolgen_proj() if self.shared_smolgen_proj is not None else None
+
+        def _run_core_blocks_pure(
+            self,
+            h_state: Any,
+            shared_kernel: Any,
+            active_indices: Any | None = None,
+        ) -> tuple[Any, Any]:
+            cur = h_state
+            max_list: list[Any] = []
+            for blk in self.core_blocks:
+                cur, b_max = blk(cur, shared_kernel, active_indices=active_indices)
+                max_list.append(b_max)
+            core_maxes = (
+                jnp.stack(max_list, axis=0) if max_list else jnp.zeros((0,), dtype=jnp.float32)
+            )
+            return cur, core_maxes
+
+        def _run_coda_pure(
+            self,
+            h_state: Any,
+            shared_kernel: Any,
+        ) -> tuple[dict[str, Any], Any]:
+            cur_c = h_state
+            max_list: list[Any] = []
+            for cblk in self.coda_blocks:
+                cur_c, c_max = cblk(cur_c, shared_kernel)
+                max_list.append(c_max)
+            coda_maxes = (
+                jnp.stack(max_list, axis=0) if max_list else jnp.zeros((0,), dtype=jnp.float32)
+            )
+            h_head = self.final_norm(cur_c.astype(embed_head_dtype))
+            return self.heads(h_head), coda_maxes
+
+        def __call__(
+            self,
+            x: Any,
+            *,
+            return_all_loops: bool = False,
+            train: bool = False,
+        ) -> dict[str, Any]:
+            bsz = x.shape[0]
+            regime = getattr(self.cfg, "loop_regime", "ouro_halt")
+
+            h = self.embedder(x).astype(c_dtype)
+            shared_kernel = self._get_shared_kernel()
+
+            block_max_logits: dict[str, Any] = {}
+            overall_max = jnp.asarray(0.0, dtype=jnp.float32)
+
+            for i, pblk in enumerate(self.prelude_blocks):
+                bname = f"prelude_blocks_{i}"
+                h, b_max = pblk(h, shared_kernel)
+                block_max_logits[bname] = b_max
+                overall_max = jnp.maximum(overall_max, b_max)
+
+            e = h
             schedule = (
                 self.cfg.mor_schedule
                 if regime == "mor_expert_choice" and self.cfg.mor_schedule
@@ -1578,90 +1786,206 @@ def build_flax_chess_transformer(
             )
             eval_each_loop = bool(return_all_loops and regime == "ouro_halt")
 
-            loop_states: list[Any] = []
-            loop_outputs: list[dict[str, Any]] = []
+            # Use direct Python unroll ONLY during parameter initialization (so every
+            # submodule in setup() initializes directly in self's scope) or for
+            # shape-varying mor_expert_choice schedules.
+            if self.is_initializing() or regime == "mor_expert_choice":
+                loop_states: list[Any] = []
+                loop_outputs: list[dict[str, Any]] = []
+                core_max_acc: Any | None = None
+                coda_max_acc: Any | None = None
 
-            for loop_idx, k_r in enumerate(schedule):
-                if regime == "huginn_dory" and input_injector is not None:
-                    cur = input_injector(h, e)
-                    for bname, blk in core_blocks:
-                        cur, b_max = blk(cur, shared_kernel)
-                        prev = block_max_logits.get(bname)
-                        block_max_logits[bname] = (
-                            b_max if prev is None else jnp.maximum(prev, b_max)
-                        )
-                        overall_max = jnp.maximum(overall_max, b_max)
-                    h = cur
-                elif regime == "mor_expert_choice" and mor_router is not None:
-                    scores = jax.nn.sigmoid(mor_router(h).squeeze(-1).astype(jnp.float32)).astype(
-                        h.dtype
-                    )
-                    if k_r >= 64:
-                        cur = h
-                        for bname, blk in core_blocks:
-                            cur, b_max = blk(cur, shared_kernel)
-                            prev = block_max_logits.get(bname)
-                            block_max_logits[bname] = (
-                                b_max if prev is None else jnp.maximum(prev, b_max)
+                for loop_idx, k_r in enumerate(schedule):
+                    if regime == "huginn_dory" and self.input_injector is not None:
+                        cur = self.input_injector(h, e)
+                        h, step_core_maxes = self._run_core_blocks_pure(cur, shared_kernel)
+                    elif regime == "mor_expert_choice" and self.mor_router is not None:
+                        scores = jax.nn.sigmoid(
+                            self.mor_router(h).squeeze(-1).astype(jnp.float32)
+                        ).astype(h.dtype)
+                        if k_r >= 64:
+                            cur, step_core_maxes = self._run_core_blocks_pure(h, shared_kernel)
+                            h = h + (cur - h) * scores[..., None]
+                        else:
+                            top_scores, top_idx = jax.lax.top_k(scores, int(k_r))
+                            gates = top_scores[..., None]
+                            batch_idx = jnp.arange(bsz)[:, None]
+                            active = h[batch_idx, top_idx]
+                            cur, step_core_maxes = self._run_core_blocks_pure(
+                                active, shared_kernel, active_indices=top_idx
                             )
-                            overall_max = jnp.maximum(overall_max, b_max)
-                        h = h + (cur - h) * scores[..., None]
+                            h = h.at[batch_idx, top_idx].add(gates * (cur - active))
+                    elif (
+                        regime == "uploop_loopres"
+                        and self.loop_res_scales is not None
+                        and self.loop_embed is not None
+                    ):
+                        r_clamped = min(loop_idx, self.cfg.max_loops - 1)
+                        h_in = (
+                            h
+                            + self.loop_embed(jnp.asarray(r_clamped, dtype=jnp.int32))[
+                                None, None, :
+                            ]
+                        )
+                        cur, step_core_maxes = self._run_core_blocks_pure(h_in, shared_kernel)
+                        scale = self.loop_res_scales[r_clamped].astype(h.dtype)[None, None, :]
+                        h = h + scale * (cur - h)
                     else:
-                        top_scores, top_idx = jax.lax.top_k(scores, int(k_r))
-                        gates = top_scores[..., None]
-                        batch_idx = jnp.arange(bsz)[:, None]
-                        active = h[batch_idx, top_idx]
-                        cur = active
-                        for bname, blk in core_blocks:
-                            cur, b_max = blk(cur, shared_kernel, active_indices=top_idx)
-                            prev = block_max_logits.get(bname)
-                            block_max_logits[bname] = (
-                                b_max if prev is None else jnp.maximum(prev, b_max)
-                            )
-                            overall_max = jnp.maximum(overall_max, b_max)
-                        h = h.at[batch_idx, top_idx].add(gates * (cur - active))
-                elif (
-                    regime == "uploop_loopres"
-                    and loop_res_scales is not None
-                    and loop_embed is not None
-                ):
-                    r_clamped = min(loop_idx, self.cfg.max_loops - 1)
-                    h_in = h + loop_embed(jnp.asarray(r_clamped, dtype=jnp.int32))[None, None, :]
-                    cur = h_in
-                    for bname, blk in core_blocks:
-                        cur, b_max = blk(cur, shared_kernel)
-                        prev = block_max_logits.get(bname)
-                        block_max_logits[bname] = (
-                            b_max if prev is None else jnp.maximum(prev, b_max)
+                        h, step_core_maxes = self._run_core_blocks_pure(h, shared_kernel)
+
+                    core_max_acc = (
+                        step_core_maxes
+                        if core_max_acc is None
+                        else jnp.maximum(core_max_acc, step_core_maxes)
+                    )
+                    if detach_before > 0 and loop_idx == detach_before - 1:
+                        h = jax.lax.stop_gradient(h)
+                    loop_states.append(h)
+                    if eval_each_loop:
+                        out_r, step_coda_maxes = self._run_coda_pure(h, shared_kernel)
+                        coda_max_acc = (
+                            step_coda_maxes
+                            if coda_max_acc is None
+                            else jnp.maximum(coda_max_acc, step_coda_maxes)
                         )
-                        overall_max = jnp.maximum(overall_max, b_max)
-                    scale = loop_res_scales[r_clamped].astype(h.dtype)[None, None, :]
-                    h = h + scale * (cur - h)
+                        loop_outputs.append(out_r)
+
+                if loop_outputs:
+                    outputs = dict(loop_outputs[-1])
+                    outputs["loop_outputs"] = loop_outputs
                 else:
-                    cur = h
-                    for bname, blk in core_blocks:
-                        cur, b_max = blk(cur, shared_kernel)
-                        prev = block_max_logits.get(bname)
-                        block_max_logits[bname] = (
-                            b_max if prev is None else jnp.maximum(prev, b_max)
-                        )
-                        overall_max = jnp.maximum(overall_max, b_max)
-                    h = cur
+                    outputs, coda_max_acc = self._run_coda_pure(h, shared_kernel)
 
-                if detach_before > 0 and loop_idx == detach_before - 1:
-                    h = jax.lax.stop_gradient(h)
+                if core_max_acc is not None:
+                    for i in range(self.cfg.n_core):
+                        block_max_logits[f"core_blocks_{i}"] = core_max_acc[i]
+                        overall_max = jnp.maximum(overall_max, core_max_acc[i])
+                if coda_max_acc is not None:
+                    for i in range(self.cfg.n_coda):
+                        block_max_logits[f"coda_blocks_{i}"] = coda_max_acc[i]
+                        overall_max = jnp.maximum(overall_max, coda_max_acc[i])
 
-                loop_states.append(h)
+                if regime == "ouro_halt" and self.halting_gate is not None:
+                    stacked_states = jnp.stack(loop_states, axis=1).astype(embed_head_dtype)
+                    halt_probs, _ = self.halting_gate(stacked_states)
+                    outputs["halt_probs"] = halt_probs
+
+                outputs["max_attn_logit"] = overall_max
+                outputs["block_max_attn_logits"] = block_max_logits
+                return outputs
+
+            # Scanned + rematerialized recurrent core execution (eliminates R-way HLO
+            # unrolling and host-RAM OOM on TPU v5e-8 while preserving exact param keys).
+            def _make_scan(step_fn: Any) -> Any:
+                target = nn.remat(step_fn, prevent_cse=False) if remat_enabled else step_fn
+                return nn.scan(
+                    target,
+                    variable_broadcast="params",
+                    split_rngs={"params": False},
+                    in_axes=0,
+                    out_axes=0,
+                )
+
+            coda_max_per_block: Any
+            if regime == "huginn_dory" and self.input_injector is not None:
+
+                def _huginn_step(
+                    mdl: FlaxLoopChessTransformer,
+                    carry: tuple[Any, Any],
+                    _step_x: Any,
+                ) -> tuple[tuple[Any, Any], Any]:
+                    h_cur, e_cur = carry
+                    sk = mdl._get_shared_kernel()
+                    cur = mdl.input_injector(h_cur, e_cur)
+                    h_next, core_maxes = mdl._run_core_blocks_pure(cur, sk)
+                    return (h_next, e_cur), core_maxes
+
+                huginn_scan = _make_scan(_huginn_step)
+                if detach_before > 0:
+                    (h_mid, _), cm1 = huginn_scan(
+                        self, (h, e), jnp.arange(detach_before, dtype=jnp.int32)
+                    )
+                    h_mid = jax.lax.stop_gradient(h_mid)
+                    (h, _), cm2 = huginn_scan(
+                        self, (h_mid, e), jnp.arange(detach_before, r_total, dtype=jnp.int32)
+                    )
+                    core_max_per_block = jnp.maximum(jnp.max(cm1, axis=0), jnp.max(cm2, axis=0))
+                else:
+                    (h, _), cm_all = huginn_scan(self, (h, e), jnp.arange(r_total, dtype=jnp.int32))
+                    core_max_per_block = jnp.max(cm_all, axis=0)
+                outputs, coda_max_per_block = self._run_coda_pure(h, shared_kernel)
+
+            elif (
+                regime == "uploop_loopres"
+                and self.loop_res_scales is not None
+                and self.loop_embed is not None
+            ):
+
+                def _uploop_step(
+                    mdl: FlaxLoopChessTransformer,
+                    h_cur: Any,
+                    r_clamped: Any,
+                ) -> tuple[Any, Any]:
+                    sk = mdl._get_shared_kernel()
+                    h_in = h_cur + mdl.loop_embed(r_clamped)[None, None, :]
+                    cur, core_maxes = mdl._run_core_blocks_pure(h_in, sk)
+                    scale = mdl.loop_res_scales[r_clamped].astype(h_cur.dtype)[None, None, :]
+                    h_next = h_cur + scale * (cur - h_cur)
+                    return h_next, core_maxes
+
+                xs_r = jnp.minimum(jnp.arange(r_total, dtype=jnp.int32), self.cfg.max_loops - 1)
+                h, cm_all = _make_scan(_uploop_step)(self, h, xs_r)
+                core_max_per_block = jnp.max(cm_all, axis=0)
+                outputs, coda_max_per_block = self._run_coda_pure(h, shared_kernel)
+
+            else:
+                # ouro_halt / default recurrent scan
+                xs_steps = jnp.arange(r_total, dtype=jnp.int32)
                 if eval_each_loop:
-                    loop_outputs.append(_run_coda(h))
 
-            outputs = dict(loop_outputs[-1]) if loop_outputs else _run_coda(h)
-            if eval_each_loop:
-                outputs["loop_outputs"] = loop_outputs
+                    def _ouro_step_with_coda(
+                        mdl: FlaxLoopChessTransformer,
+                        h_cur: Any,
+                        _step_x: Any,
+                    ) -> tuple[Any, tuple[Any, Any, Any, dict[str, Any]]]:
+                        sk = mdl._get_shared_kernel()
+                        h_next, core_maxes = mdl._run_core_blocks_pure(h_cur, sk)
+                        out_r, coda_maxes = mdl._run_coda_pure(h_next, sk)
+                        return h_next, (h_next, core_maxes, coda_maxes, out_r)
 
-            if regime == "ouro_halt" and halting_gate is not None:
-                halt_probs, _ = halting_gate(jnp.stack(loop_states, axis=1))
-                outputs["halt_probs"] = halt_probs
+                    h, (scanned_h, cm_all, coda_all, scanned_out) = _make_scan(
+                        _ouro_step_with_coda
+                    )(self, h, xs_steps)
+                    core_max_per_block = jnp.max(cm_all, axis=0)
+                    coda_max_per_block = jnp.max(coda_all, axis=0)
+                    outputs = {k: v[-1] for k, v in scanned_out.items()}
+                    outputs["loop_outputs"] = scanned_out
+                else:
+
+                    def _ouro_step_no_coda(
+                        mdl: FlaxLoopChessTransformer,
+                        h_cur: Any,
+                        _step_x: Any,
+                    ) -> tuple[Any, tuple[Any, Any]]:
+                        sk = mdl._get_shared_kernel()
+                        h_next, core_maxes = mdl._run_core_blocks_pure(h_cur, sk)
+                        return h_next, (h_next, core_maxes)
+
+                    h, (scanned_h, cm_all) = _make_scan(_ouro_step_no_coda)(self, h, xs_steps)
+                    core_max_per_block = jnp.max(cm_all, axis=0)
+                    outputs, coda_max_per_block = self._run_coda_pure(h, shared_kernel)
+
+                if regime == "ouro_halt" and self.halting_gate is not None:
+                    stacked_states = jnp.swapaxes(scanned_h, 0, 1).astype(embed_head_dtype)
+                    halt_probs, _ = self.halting_gate(stacked_states)
+                    outputs["halt_probs"] = halt_probs
+
+            for i in range(self.cfg.n_core):
+                block_max_logits[f"core_blocks_{i}"] = core_max_per_block[i]
+                overall_max = jnp.maximum(overall_max, core_max_per_block[i])
+            for i in range(self.cfg.n_coda):
+                block_max_logits[f"coda_blocks_{i}"] = coda_max_per_block[i]
+                overall_max = jnp.maximum(overall_max, coda_max_per_block[i])
 
             outputs["max_attn_logit"] = overall_max
             outputs["block_max_attn_logits"] = block_max_logits
@@ -1682,7 +2006,7 @@ def _scale_by_moonlight_muon(
     ns_steps: int = 5,
     eps: float = 1e-7,
 ) -> Any:
-    """Pure-JAX Moonlight Muon (5-step BF16 Newton-Schulz + ``0.2 * sqrt(max(m, n))`` RMS)."""
+    """Pure-JAX Moonlight Muon (5-step BF16 Newton-Schulz via ``fori_loop`` + RMS scaling)."""
 
     def init_fn(params: Any) -> Any:
         return jax.tree_util.tree_map(lambda p: jnp.zeros_like(p, dtype=jnp.bfloat16), params)
@@ -1700,10 +2024,19 @@ def _scale_by_moonlight_muon(
         a = jnp.asarray(3.4445, dtype=jnp.bfloat16)
         b = jnp.asarray(-4.7750, dtype=jnp.bfloat16)
         c = jnp.asarray(2.0315, dtype=jnp.bfloat16)
-        for _ in range(ns_steps):
-            gram = x @ x.T
+
+        def _ns_body(_i: Any, cur_x: Any) -> Any:
+            gram = cur_x @ cur_x.T
             poly = b * gram + c * (gram @ gram)
-            x = a * x + poly @ x
+            return a * cur_x + poly @ cur_x
+
+        lax_mod = getattr(jax, "lax", None)
+        if lax_mod is not None and hasattr(lax_mod, "fori_loop"):
+            x = lax_mod.fori_loop(0, ns_steps, _ns_body, x)
+        else:
+            for _ in range(ns_steps):
+                x = _ns_body(0, x)
+
         if tall:
             x = x.T
         rms_scale = 0.2 * math.sqrt(max(m, n))
@@ -1894,13 +2227,17 @@ def _compute_multitask_loss_jax(
 
     if "loop_outputs" in out and "halt_probs" in out:
         loop_outputs = out["loop_outputs"]
-        per_loop_losses: list[Any] = []
-        last_comps: dict[str, Any] = {}
-        for out_r in loop_outputs:
-            l_r, comps_r = _single_head_losses(out_r)
-            per_loop_losses.append(l_r)
-            last_comps = comps_r
-        losses_r = jnp.stack(per_loop_losses, axis=-1)  # (R,)
+        if isinstance(loop_outputs, Mapping):
+            losses_r, comps_r = jax.lax.map(_single_head_losses, loop_outputs)
+            last_comps = {k: v[-1] for k, v in comps_r.items()}
+        else:
+            per_loop_losses: list[Any] = []
+            last_comps = {}
+            for out_r in loop_outputs:
+                l_r, comps_r = _single_head_losses(out_r)
+                per_loop_losses.append(l_r)
+                last_comps = comps_r
+            losses_r = jnp.stack(per_loop_losses, axis=-1)  # (R,)
         probs = jnp.clip(out["halt_probs"].astype(jnp.float32), 1e-8, 1.0)
         probs = probs / jnp.sum(probs, axis=-1, keepdims=True)
         expected_loss = jnp.mean(jnp.sum(probs * losses_r[None, :], axis=-1))
@@ -1951,8 +2288,11 @@ def make_sharded_train_step(
     model_cfg: Any = None,
     compute_dtype: Any = None,
     qk_clip_tau: float = 100.0,
+    grad_accum_steps: int = 1,
 ) -> Any:
-    """Create a 8-chip SPMD ``shard_map`` + ``jit`` TPU training step with on-TPU unpack & QK-Clip."""
+    """Create a 8-chip SPMD ``shard_map`` + ``jit`` TPU training step with on-TPU unpack, grad accum & QK-Clip."""
+    if grad_accum_steps <= 0:
+        raise ValueError(f"grad_accum_steps must be positive, got {grad_accum_steps}")
     jax, jnp, _, optax = _require_jax_stack()
     from jax.sharding import NamedSharding
     from jax.sharding import PartitionSpec as P
@@ -1961,41 +2301,82 @@ def make_sharded_train_step(
 
     shard_map_fn = _get_shard_map(jax)
     c_dtype = jnp.bfloat16 if compute_dtype is None else compute_dtype
+    unpack_dtype = (
+        jnp.float32 if bool(getattr(model_cfg, "fp32_embed_and_heads", False)) else c_dtype
+    )
     hl_bins = int(getattr(model_cfg, "hl_gauss_bins", 128))
     hl_sigma = float(getattr(model_cfg, "hl_gauss_sigma", 0.75 / 128))
     mlh_max = int(getattr(model_cfg, "mlh_max_plies", 200))
     pv_h = int(getattr(model_cfg, "pv_horizon", 3))
     from_sq_np = np.asarray(MOVE_FROM_SQ, dtype=np.int32)
     to_sq_np = np.asarray(MOVE_TO_SQ, dtype=np.int32)
+    accum_steps = int(grad_accum_steps)
 
     def _local_step(params: Any, opt_state: Any, batch: Mapping[str, Any]) -> Any:
         from_sq_arr = jnp.asarray(from_sq_np)
         to_sq_arr = jnp.asarray(to_sq_np)
-        x = unpack_chesspos64_jax(
-            batch["board_nibbles"],
-            batch["meta_flags"],
-            batch["ep_square"],
-            batch["rule50"],
-            dtype=c_dtype,
-        )
 
-        def loss_fn(p: Any) -> tuple[Any, dict[str, Any]]:
-            out = model.apply(p, x, return_all_loops=True, train=True)
-            return _compute_multitask_loss_jax(
-                out,
-                batch,
-                hl_gauss_bins=hl_bins,
-                hl_gauss_sigma=hl_sigma,
-                mlh_max_plies=mlh_max,
-                pv_horizon=pv_h,
-                move_from_sq=from_sq_arr,
-                move_to_sq=to_sq_arr,
-                jax=jax,
-                jnp=jnp,
-                optax=optax,
+        def _micro_grad(micro_batch: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+            x = unpack_chesspos64_jax(
+                micro_batch["board_nibbles"],
+                micro_batch["meta_flags"],
+                micro_batch["ep_square"],
+                micro_batch["rule50"],
+                dtype=unpack_dtype,
             )
 
-        (_, aux), grads = jax.value_and_grad(loss_fn, has_aux=True)(params)
+            def loss_fn(p: Any) -> tuple[Any, dict[str, Any]]:
+                out = model.apply(p, x, return_all_loops=True, train=True)
+                return _compute_multitask_loss_jax(
+                    out,
+                    micro_batch,
+                    hl_gauss_bins=hl_bins,
+                    hl_gauss_sigma=hl_sigma,
+                    mlh_max_plies=mlh_max,
+                    pv_horizon=pv_h,
+                    move_from_sq=from_sq_arr,
+                    move_to_sq=to_sq_arr,
+                    jax=jax,
+                    jnp=jnp,
+                    optax=optax,
+                )
+
+            (_, aux_micro), g_micro = jax.value_and_grad(loss_fn, has_aux=True)(params)
+            return g_micro, aux_micro
+
+        if accum_steps == 1:
+            grads, aux = _micro_grad(batch)
+        else:
+            b_local = int(batch["board_nibbles"].shape[0])
+            if b_local % accum_steps != 0:
+                raise ValueError(
+                    f"Per-device batch size ({b_local}) must be divisible by "
+                    f"grad_accum_steps ({accum_steps})"
+                )
+            b_micro = b_local // accum_steps
+            micro_batches = {
+                k: v.reshape((accum_steps, b_micro, *v.shape[1:])) for k, v in batch.items()
+            }
+            init_grads = jax.tree_util.tree_map(jnp.zeros_like, params)
+
+            def _accum_body(
+                grad_acc: Any, micro_b: Mapping[str, Any]
+            ) -> tuple[Any, dict[str, Any]]:
+                g_micro, aux_micro = _micro_grad(micro_b)
+                return jax.tree_util.tree_map(jnp.add, grad_acc, g_micro), aux_micro
+
+            grad_sum, aux_stacked = jax.lax.scan(_accum_body, init_grads, micro_batches)
+            inv_accum = jnp.asarray(1.0 / float(accum_steps), dtype=jnp.float32)
+            grads = jax.tree_util.tree_map(lambda g: g * inv_accum.astype(g.dtype), grad_sum)
+            aux = {
+                k: (
+                    jax.tree_util.tree_map(lambda a: jnp.max(a, axis=0), v)
+                    if k in ("block_max_attn_logits", "max_attn_logit")
+                    else jnp.mean(v, axis=0)
+                )
+                for k, v in aux_stacked.items()
+            }
+
         grads = jax.lax.pmean(grads, axis_name="data")
 
         block_max = jax.lax.pmax(aux["block_max_attn_logits"], axis_name="data")
@@ -2072,6 +2453,9 @@ def make_sharded_eval_step(
 
     shard_map_fn = _get_shard_map(jax)
     c_dtype = jnp.bfloat16 if compute_dtype is None else compute_dtype
+    unpack_dtype = (
+        jnp.float32 if bool(getattr(model_cfg, "fp32_embed_and_heads", False)) else c_dtype
+    )
     hl_bins = int(getattr(model_cfg, "hl_gauss_bins", 128))
     hl_sigma = float(getattr(model_cfg, "hl_gauss_sigma", 0.75 / 128))
     mlh_max = int(getattr(model_cfg, "mlh_max_plies", 200))
@@ -2087,7 +2471,7 @@ def make_sharded_eval_step(
             batch["meta_flags"],
             batch["ep_square"],
             batch["rule50"],
-            dtype=c_dtype,
+            dtype=unpack_dtype,
         )
         out = model.apply(params, x, return_all_loops=False, train=False)
         _, aux = _compute_multitask_loss_jax(
@@ -2149,6 +2533,8 @@ class LocalShardBatchIterator:
         val_dir: str | Path | None = None,
         ring_buffer_records: int = 2_097_152,
         block_records: int = 65_536,
+        exclude_puzzles_csv: str | Path | None = None,
+        exclude_keys: np.ndarray | Sequence[bytes] | set[bytes] | None = None,
     ) -> None:
         if val_shards < 0:
             raise ValueError(f"val_shards must be non-negative, got {val_shards}")
@@ -2209,6 +2595,26 @@ class LocalShardBatchIterator:
 
         self._rng = np.random.default_rng(int(seed) + int(start_step))
         self.disk_bytes_written: int = 0
+        self.excluded_records_dropped: int = 0
+
+        # Optional on-the-fly 34-byte canonical ChessPos64 key exclusion (e.g., DeepMind 10K puzzles)
+        exclude_arrays: list[np.ndarray] = []
+        if exclude_puzzles_csv is not None and str(exclude_puzzles_csv).strip():
+            exclude_arrays.append(load_puzzle_exclude_keys_from_csv(exclude_puzzles_csv))
+        if exclude_keys is not None:
+            if isinstance(exclude_keys, np.ndarray) and exclude_keys.dtype == _KEY34_DTYPE:
+                exclude_arrays.append(np.sort(exclude_keys.ravel()))
+            else:
+                exclude_arrays.append(_keys_bytes_to_sorted_array(exclude_keys))
+        if exclude_arrays:
+            combined = (
+                np.concatenate(exclude_arrays) if len(exclude_arrays) > 1 else exclude_arrays[0]
+            )
+            self._exclude_keys_sorted: np.ndarray | None = (
+                np.unique(combined) if len(combined) > 0 else None
+            )
+        else:
+            self._exclude_keys_sorted = None
 
         # Build contiguous block descriptors across training shards for sequential reads
         self._block_records: int = max(1, min(int(block_records), self.total_records))
@@ -2227,25 +2633,51 @@ class LocalShardBatchIterator:
         self._ring_valid: int = 0
         self._ring_write_pos: int = 0
 
+    def _filter_excluded_records(self, chunk_arr: np.ndarray) -> np.ndarray:
+        if self._exclude_keys_sorted is None or len(chunk_arr) == 0:
+            return chunk_arr
+        keys = records_to_chesspos64_keys(chunk_arr)
+        sorted_exc = self._exclude_keys_sorted
+        idx = np.searchsorted(sorted_exc, keys)
+        idx_clipped = np.minimum(idx, len(sorted_exc) - 1)
+        matched = (idx < len(sorted_exc)) & (sorted_exc[idx_clipped] == keys)
+        n_dropped = int(np.sum(matched))
+        if n_dropped > 0:
+            self.excluded_records_dropped += n_dropped
+            return np.ascontiguousarray(chunk_arr[~matched], dtype=CHESSPOS64_DTYPE)
+        return chunk_arr
+
     def _fill_next_block(self) -> int:
-        if self._block_cursor >= len(self._block_order):
-            self._block_order = self._rng.permutation(len(self._blocks))
-            self._block_cursor = 0
-        sid, start, end = self._blocks[int(self._block_order[self._block_cursor])]
-        self._block_cursor += 1
-        chunk_arr = np.asarray(self._mmaps[sid][start:end], dtype=CHESSPOS64_DTYPE)
-        n = int(chunk_arr.shape[0])
-        written = 0
-        while written < n:
-            space = self._ring_capacity - self._ring_write_pos
-            take = min(space, n - written)
-            self._ring[self._ring_write_pos : self._ring_write_pos + take] = chunk_arr[
-                written : written + take
-            ]
-            self._ring_write_pos = (self._ring_write_pos + take) % self._ring_capacity
-            written += take
-        self._ring_valid = min(self._ring_capacity, self._ring_valid + n)
-        return n
+        attempts = 0
+        max_attempts = len(self._blocks)
+        while attempts < max_attempts:
+            if self._block_cursor >= len(self._block_order):
+                self._block_order = self._rng.permutation(len(self._blocks))
+                self._block_cursor = 0
+            sid, start, end = self._blocks[int(self._block_order[self._block_cursor])]
+            self._block_cursor += 1
+            attempts += 1
+            chunk_arr = np.asarray(self._mmaps[sid][start:end], dtype=CHESSPOS64_DTYPE)
+            chunk_arr = self._filter_excluded_records(chunk_arr)
+            n = int(chunk_arr.shape[0])
+            if n == 0:
+                continue
+            written = 0
+            while written < n:
+                space = self._ring_capacity - self._ring_write_pos
+                take = min(space, n - written)
+                self._ring[self._ring_write_pos : self._ring_write_pos + take] = chunk_arr[
+                    written : written + take
+                ]
+                self._ring_write_pos = (self._ring_write_pos + take) % self._ring_capacity
+                written += take
+            self._ring_valid = min(self._ring_capacity, self._ring_valid + n)
+            return n
+        if self._ring_valid == 0:
+            raise ValueError(
+                "All training shard records were excluded by exclude_puzzles_csv / exclude_keys."
+            )
+        return 0
 
     def _prefill_ring(self) -> None:
         blocks_needed = max(
@@ -2265,17 +2697,22 @@ class LocalShardBatchIterator:
         batch_size: int,
         num_steps: int,
         *,
-        refresh_every: int = 4,
+        refresh_every: int | None = None,
     ) -> Iterator[np.ndarray]:
         """Yield ``num_steps`` shuffled ``CHESSPOS64_DTYPE`` batches from the RAM ring buffer."""
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         if num_steps <= 0:
             return
+        eff_refresh = (
+            max(1, self._block_records // batch_size)
+            if refresh_every is None
+            else int(refresh_every)
+        )
         if self._ring_valid == 0:
             self._prefill_ring()
         for step in range(num_steps):
-            if refresh_every > 0 and step > 0 and step % refresh_every == 0:
+            if eff_refresh > 0 and step > 0 and step % eff_refresh == 0:
                 self._fill_next_block()
             indices = self._rng.integers(0, self._ring_valid, size=batch_size, dtype=np.int64)
             yield np.ascontiguousarray(self._ring[indices], dtype=CHESSPOS64_DTYPE)
@@ -2310,7 +2747,10 @@ class _PureNumpyR2RingBuffer:
         buffer_records: int = 524_288,
         block_bytes: int = 4_194_304,
         seed: int = 42,
+        exclude_puzzles_csv: str | Path | None = None,
     ) -> None:
+        if exclude_puzzles_csv is not None and str(exclude_puzzles_csv).strip():
+            raise ValueError("exclude_puzzles_csv is only supported for LocalShardBatchIterator")
         if not shard_urls:
             raise ValueError("shard_urls must be non-empty")
         if len(shard_sizes) != len(shard_urls):
@@ -2366,12 +2806,17 @@ class _PureNumpyR2RingBuffer:
             self._fill_next_block()
 
     def iter_batches(
-        self, batch_size: int, num_steps: int, *, refresh_every: int = 4
+        self, batch_size: int, num_steps: int, *, refresh_every: int | None = None
     ) -> Iterator[np.ndarray]:
+        eff_refresh = (
+            max(1, self.block_records // max(1, batch_size))
+            if refresh_every is None
+            else int(refresh_every)
+        )
         if self._valid_records == 0:
             self.prefill()
         for step in range(num_steps):
-            if refresh_every > 0 and step > 0 and step % refresh_every == 0:
+            if eff_refresh > 0 and step > 0 and step % eff_refresh == 0:
                 self._fill_next_block()
             idx = self._rng.integers(0, self._valid_records, size=batch_size, dtype=np.int64)
             yield np.ascontiguousarray(self._buffer[idx], dtype=CHESSPOS64_DTYPE)
@@ -2529,6 +2974,8 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
     cfg_overrides: dict[str, Any] = {}
     if config.loop_regime:
         cfg_overrides["loop_regime"] = config.loop_regime
+    if config.fp32_embed_and_heads is not None:
+        cfg_overrides["fp32_embed_and_heads"] = bool(config.fp32_embed_and_heads)
     model_cfg = get_config(config.model_preset, **cfg_overrides)
     is_looped = bool(config.looped_mode or getattr(model_cfg, "loop_regime", "none") != "none")
     compute_dtype = jnp.bfloat16 if config.bfloat16 else jnp.float32
@@ -2549,7 +2996,10 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
     metrics_jsonl = out_dir / "metrics.jsonl"
 
     rng = jax.random.PRNGKey(config.seed)
-    dummy_x = jnp.zeros((1, 64, model_cfg.input_channels), dtype=compute_dtype)
+    init_dtype = (
+        jnp.float32 if bool(getattr(model_cfg, "fp32_embed_and_heads", False)) else compute_dtype
+    )
+    dummy_x = jnp.zeros((1, 64, model_cfg.input_channels), dtype=init_dtype)
     params = model.init(rng, dummy_x)
     if hasattr(params, "unfreeze"):
         params = params.unfreeze()
@@ -2564,27 +3014,39 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
 
     if resume_src is not None:
         params = load_safetensors_as_flax_tree(resume_src, template_params=params, as_jax=True)
-        for cand_state in (resume_src.parent / "train_state.json", state_file):
-            if cand_state.is_file():
+        if config.reset_step:
+            start_step = 0
+            best_val_loss = float("inf")
+            print(
+                f"[resume] Warm-started weights from {resume_src} with --reset-step "
+                "(fresh optimizer & WSD schedule from step 0)",
+                flush=True,
+            )
+        else:
+            for cand_state in (resume_src.parent / "train_state.json", state_file):
+                if cand_state.is_file():
+                    try:
+                        saved_state = json.loads(cand_state.read_text(encoding="utf-8"))
+                        start_step = int(saved_state.get("step", 0))
+                        if (
+                            "best_val_loss" in saved_state
+                            and saved_state["best_val_loss"] is not None
+                        ):
+                            best_val_loss = float(saved_state["best_val_loss"])
+                        break
+                    except (OSError, ValueError, TypeError):
+                        continue
+            if start_step == 0:
                 try:
-                    saved_state = json.loads(cand_state.read_text(encoding="utf-8"))
-                    start_step = int(saved_state.get("step", 0))
-                    if "best_val_loss" in saved_state and saved_state["best_val_loss"] is not None:
-                        best_val_loss = float(saved_state["best_val_loss"])
-                    break
+                    meta = load_safetensors_metadata(resume_src)
+                    start_step = int(meta.get("step", 0))
                 except (OSError, ValueError, TypeError):
-                    continue
-        if start_step == 0:
-            try:
-                meta = load_safetensors_metadata(resume_src)
-                start_step = int(meta.get("step", 0))
-            except (OSError, ValueError, TypeError):
-                start_step = 0
-        print(
-            f"[resume] Loaded weights from {resume_src} (start_step={start_step}, "
-            f"best_val_loss={best_val_loss:.4f})",
-            flush=True,
-        )
+                    start_step = 0
+            print(
+                f"[resume] Loaded weights from {resume_src} (start_step={start_step}, "
+                f"best_val_loss={best_val_loss:.4f})",
+                flush=True,
+            )
 
     has_data_source = bool(config.data_dir) or bool(config.shard_urls)
     is_export_only = config.export_only or (
@@ -2625,18 +3087,20 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
 
     devices = jax.devices()
     num_devices = len(devices)
-    if config.global_batch_size % num_devices != 0:
+    min_batch_divisor = num_devices * config.grad_accum_steps
+    if config.global_batch_size % min_batch_divisor != 0:
         raise ValueError(
             f"global_batch_size ({config.global_batch_size}) must be divisible by "
-            f"num_devices ({num_devices})"
+            f"num_devices * grad_accum_steps ({num_devices} * {config.grad_accum_steps} = "
+            f"{min_batch_divisor})"
         )
     mesh = Mesh(np.array(devices), axis_names=("data",))
     rep_sharding = NamedSharding(mesh, P())
     data_sharding = NamedSharding(mesh, P("data"))
 
-    # Restore optimizer state if available; else offset WSD schedule by start_step
+    # Restore optimizer state if available and not --reset-step; else offset WSD schedule
     opt_state_src: Path | None = None
-    if resume_src is not None:
+    if resume_src is not None and not config.reset_step:
         for cand_opt in (resume_src.parent / "latest_opt_state.msgpack", latest_opt_file):
             if cand_opt.is_file():
                 opt_state_src = cand_opt
@@ -2670,6 +3134,7 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
         model_cfg=model_cfg,
         compute_dtype=compute_dtype,
         qk_clip_tau=config.qk_clip_tau,
+        grad_accum_steps=config.grad_accum_steps,
     )
     eval_fn = make_sharded_eval_step(
         model,
@@ -2689,12 +3154,20 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
             val_dir=config.val_dir,
             ring_buffer_records=config.ring_buffer_records,
             block_records=max(1, config.block_bytes // CHESSPOS64_SIZE),
+            exclude_puzzles_csv=config.exclude_puzzles_csv,
+        )
+        micro_per_chip = config.global_batch_size // (num_devices * config.grad_accum_steps)
+        exc_msg = (
+            f", puzzle_exclude_keys={len(batch_source._exclude_keys_sorted):,}"
+            if batch_source._exclude_keys_sorted is not None
+            else ""
         )
         print(
             f"[data] Mounted {len(batch_source.train_shard_paths)} train shards "
             f"({batch_source.total_records:,} pos) + {len(batch_source.val_shard_paths)} val shards "
             f"({batch_source.val_total_records:,} pos) on {num_devices} devices "
-            f"(bs={config.global_batch_size}, {config.global_batch_size // num_devices}/chip)",
+            f"(bs={config.global_batch_size}, grad_accum={config.grad_accum_steps}, "
+            f"micro={micro_per_chip}/chip{exc_msg})",
             flush=True,
         )
     else:
@@ -2704,6 +3177,7 @@ def run_jax_training(config: JAXTrainConfig) -> dict[str, Any]:
             buffer_records=config.ring_buffer_records,
             block_bytes=config.block_bytes,
             seed=config.seed + start_step,
+            exclude_puzzles_csv=config.exclude_puzzles_csv,
         )
         batch_source.prefill()
 
@@ -3041,6 +3515,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional checkpoint path (.safetensors) to load before training or exporting",
     )
+    parser.add_argument(
+        "--reset-step",
+        action="store_true",
+        dest="reset_step",
+        help="Warm-start weights from --checkpoint-path with a fresh optimizer & WSD schedule from step 0",
+    )
+    parser.add_argument(
+        "--grad-accum-steps",
+        type=int,
+        default=1,
+        help="Microbatch gradient accumulation steps via jax.lax.scan inside each TPU step (default: 1)",
+    )
+    parser.add_argument(
+        "--exclude-puzzles-csv",
+        default=None,
+        help="Optional puzzles.csv path; drops any training ChessPos64 record matching a puzzle position on the fly",
+    )
+    parser.add_argument(
+        "--fp32-embed-heads",
+        action="store_true",
+        default=None,
+        dest="fp32_embed_and_heads",
+        help="Force FP32 embeddings, final_norm, output heads, and halting gate (defaults to preset config)",
+    )
     parser.add_argument("--no-remat", action="store_false", dest="use_remat")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -3079,6 +3577,10 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         eval_batches=args.eval_batches,
         export_only=args.export_only,
         checkpoint_path=args.checkpoint_path,
+        reset_step=args.reset_step,
+        grad_accum_steps=args.grad_accum_steps,
+        exclude_puzzles_csv=args.exclude_puzzles_csv,
+        fp32_embed_and_heads=args.fp32_embed_and_heads,
         use_remat=args.use_remat,
         seed=args.seed,
     )

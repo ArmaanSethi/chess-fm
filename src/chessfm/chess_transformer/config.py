@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-VALID_BIAS_TYPES = frozenset({"smolgen", "smolgen_gab", "bias64"})
+VALID_BIAS_TYPES = frozenset({"smolgen", "smolgen_gab", "gab", "bias64"})
 VALID_POLICY_HEAD_TYPES = frozenset({"spatial_unshared", "lc0_attn"})
 VALID_HISTORY_PLIES = frozenset({1, 8})
 VALID_LOOP_REGIMES = frozenset(
@@ -34,12 +34,16 @@ class ChessTransformerConfig:
 
     # Output heads & multi-task targets
     policy_head_type: str = "spatial_unshared"
+    policy_head_dim: int | None = None
     num_policy_moves: int = 1968
+    value_compress_dim: int = 32
+    value_trunk_dim: int = 256
     hl_gauss_bins: int = 128
     hl_gauss_sigma: float = 0.75 / 128
     pv_horizon: int = 3
     mlh_max_plies: int = 200
     history_plies: int = 8
+    fp32_embed_and_heads: bool = False
 
     # Attention stability & regularization
     use_qk_norm: bool = True
@@ -97,6 +101,12 @@ class ChessTransformerConfig:
                 f"injection_type must be one of {sorted(VALID_INJECTION_TYPES)}, "
                 f"got {self.injection_type!r}"
             )
+        if self.policy_head_dim is not None and self.policy_head_dim <= 0:
+            raise ValueError(f"policy_head_dim must be positive, got {self.policy_head_dim}")
+        if self.value_compress_dim <= 0:
+            raise ValueError(f"value_compress_dim must be positive, got {self.value_compress_dim}")
+        if self.value_trunk_dim <= 0:
+            raise ValueError(f"value_trunk_dim must be positive, got {self.value_trunk_dim}")
         if not (1 <= self.pv_horizon <= 4):
             raise ValueError(f"pv_horizon must be in [1, 4], got {self.pv_horizon}")
         if self.hl_gauss_bins < 2:
@@ -254,6 +264,27 @@ PRESETS: dict[str, ChessTransformerConfig] = {
         max_loops=16,
         bptt_k=2,
         mor_schedule=(64, 32, 16, 8),
+    ),
+    "loop_1m": ChessTransformerConfig(
+        name="loop_1m",
+        n_layers=5,
+        d_model=128,
+        n_heads=4,
+        d_ff=256,
+        bias_type="gab",
+        use_qk_norm=True,
+        policy_head_type="lc0_attn",
+        policy_head_dim=128,
+        value_compress_dim=4,
+        value_trunk_dim=64,
+        fp32_embed_and_heads=True,
+        loop_regime="ouro_halt",
+        n_prelude=1,
+        n_core=3,
+        n_coda=1,
+        default_loops=8,
+        max_loops=64,
+        bptt_k=4,
     ),
     "loop_50m": ChessTransformerConfig(
         name="loop_50m",
