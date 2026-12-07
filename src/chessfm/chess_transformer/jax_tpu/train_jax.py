@@ -1017,9 +1017,12 @@ def build_flax_chess_transformer(
 
         @nn.compact
         def __call__(self, seq_len: int = 64, active_indices: Any | None = None) -> Any:
-            rel_table = self.param(
-                "rel_table", nn.initializers.zeros, (self.n_heads, 15, 15), self.param_dtype
-            ).astype(self.dtype)
+            rel_table = jnp.asarray(
+                self.param(
+                    "rel_table", nn.initializers.zeros, (self.n_heads, 15, 15), self.param_dtype
+                ),
+                dtype=self.dtype,
+            )
             dr = jnp.asarray(_dr_idx_np, dtype=jnp.int32)
             df = jnp.asarray(_df_idx_np, dtype=jnp.int32)
             bias_3d = rel_table[:, dr, df]  # (H, 64, 64)
@@ -1040,9 +1043,12 @@ def build_flax_chess_transformer(
 
         @nn.compact
         def __call__(self, seq_len: int = 64, active_indices: Any | None = None) -> Any:
-            bias = self.param(
-                "bias", nn.initializers.zeros, (1, self.n_heads, 64, 64), self.param_dtype
-            ).astype(self.dtype)
+            bias = jnp.asarray(
+                self.param(
+                    "bias", nn.initializers.zeros, (1, self.n_heads, 64, 64), self.param_dtype
+                ),
+                dtype=self.dtype,
+            )
             if active_indices is not None:
                 h_idx = jnp.arange(self.n_heads)[None, :, None, None]
                 row_idx = active_indices[:, None, :, None]
@@ -1828,7 +1834,9 @@ def build_flax_chess_transformer(
                             ]
                         )
                         cur, step_core_maxes = self._run_core_blocks_pure(h_in, shared_kernel)
-                        scale = self.loop_res_scales[r_clamped].astype(h.dtype)[None, None, :]
+                        scale = jnp.asarray(self.loop_res_scales, dtype=h.dtype)[r_clamped][
+                            None, None, :
+                        ]
                         h = h + scale * (cur - h)
                     else:
                         h, step_core_maxes = self._run_core_blocks_pure(h, shared_kernel)
@@ -1929,7 +1937,9 @@ def build_flax_chess_transformer(
                     sk = mdl._get_shared_kernel()
                     h_in = h_cur + mdl.loop_embed(r_clamped)[None, None, :]
                     cur, core_maxes = mdl._run_core_blocks_pure(h_in, sk)
-                    scale = mdl.loop_res_scales[r_clamped].astype(h_cur.dtype)[None, None, :]
+                    scale = jnp.asarray(mdl.loop_res_scales, dtype=h_cur.dtype)[r_clamped][
+                        None, None, :
+                    ]
                     h_next = h_cur + scale * (cur - h_cur)
                     return h_next, core_maxes
 

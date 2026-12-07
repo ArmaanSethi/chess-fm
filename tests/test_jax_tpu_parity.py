@@ -1570,6 +1570,408 @@ class TestPhase2TPUHardeningAndLoop1M:
         assert fori_calls == [(0, 5)]
         assert np.all(np.isfinite(upd["w"]._a))
 
+    def test_numpy_param_indexed_by_jax_tracer_regression(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression test for train_jax.py TracerArrayConversionError inside nn.scan.
+
+        When Flax params come from ``unflatten_flax_params(pytorch_to_flax_state_dict(...))``,
+        every leaf is a raw ``np.ndarray`` and ``nn.scan(..., variable_broadcast='params')``
+        broadcasts those raw NumPy leaves into the traced scan body. Indexing a raw
+        ``np.ndarray`` with a JAX tracer raises ``TracerArrayConversionError`` via
+        ``__array__()``. Wrapping ``self.param(...)`` / ``loop_res_scales`` in
+        ``jnp.asarray(...)`` dispatches indexing to JAX instead of NumPy.
+        """
+
+        def _unwrap(obj: Any) -> Any:
+            if isinstance(obj, _FakeTracer):
+                return obj._arr
+            if isinstance(obj, tuple):
+                return tuple(_unwrap(v) for v in obj)
+            return obj
+
+        class _AtHelper:
+            def __init__(self, parent: _FakeTracer, idx: Any) -> None:
+                self._parent = parent
+                self._idx = idx
+
+            def add(self, val: Any) -> _FakeTracer:
+                out = self._parent._arr.copy()
+                out[_unwrap(self._idx)] += _unwrap(val)
+                return _FakeTracer(out)
+
+            def set(self, val: Any) -> _FakeTracer:
+                out = self._parent._arr.copy()
+                out[_unwrap(self._idx)] = _unwrap(val)
+                return _FakeTracer(out)
+
+        class _AtIndex:
+            def __init__(self, parent: _FakeTracer) -> None:
+                self._parent = parent
+
+            def __getitem__(self, idx: Any) -> _AtHelper:
+                return _AtHelper(self._parent, idx)
+
+        class _FakeTracer:
+            def __init__(self, arr: Any, dtype: Any = None) -> None:
+                self._arr = np.asarray(arr, dtype=dtype)
+
+            def __array__(self, *args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError("TracerArrayConversionError: __array__ called on traced array")
+
+            @property
+            def shape(self) -> tuple[int, ...]:
+                return self._arr.shape
+
+            @property
+            def dtype(self) -> Any:
+                return self._arr.dtype
+
+            @property
+            def ndim(self) -> int:
+                return self._arr.ndim
+
+            @property
+            def at(self) -> _AtIndex:
+                return _AtIndex(self)
+
+            def astype(self, dtype: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr.astype(dtype))
+
+            def reshape(self, shape: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr.reshape(shape))
+
+            def squeeze(self, axis: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.squeeze(self._arr, axis=axis))
+
+            def __getitem__(self, idx: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr[_unwrap(idx)])
+
+            def __add__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr + _unwrap(other))
+
+            def __radd__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(_unwrap(other) + self._arr)
+
+            def __sub__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr - _unwrap(other))
+
+            def __rsub__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(_unwrap(other) - self._arr)
+
+            def __mul__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr * _unwrap(other))
+
+            def __rmul__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(_unwrap(other) * self._arr)
+
+            def __truediv__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr / _unwrap(other))
+
+            def __ge__(self, other: Any) -> _FakeTracer:
+                return _FakeTracer(self._arr >= _unwrap(other))
+
+        # Negative control: raw np.ndarray indexed by _FakeTracer MUST trigger the exact error
+        raw_rel_table = np.zeros((4, 15, 15), dtype=np.float32)
+        traced_dr = _FakeTracer(np.zeros((64, 64), dtype=np.int32))
+        traced_df = _FakeTracer(np.zeros((64, 64), dtype=np.int32))
+        with pytest.raises(RuntimeError, match="TracerArrayConversionError"):
+            _ = raw_rel_table[:, traced_dr, traced_df]
+
+        raw_scales = np.ones((8, 16), dtype=np.float32)
+        traced_step = _FakeTracer(np.asarray(2, dtype=np.int32))
+        with pytest.raises(RuntimeError, match="TracerArrayConversionError"):
+            _ = raw_scales[traced_step]
+
+        # Build a lightweight fake JAX/Flax stack where nn.Module.param returns raw np.ndarray
+        param_calls: list[str] = []
+        initializing_flag = [False]
+
+        class _FakeJnp:
+            bfloat16 = np.float32
+            float32 = np.float32
+            int32 = np.int32
+
+            @staticmethod
+            def asarray(val: Any, dtype: Any = None) -> _FakeTracer:
+                return _FakeTracer(_unwrap(val), dtype=dtype)
+
+            @staticmethod
+            def arange(*args: Any, dtype: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.arange(*args, dtype=dtype))
+
+            @staticmethod
+            def zeros(shape: Any, dtype: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.zeros(shape, dtype=dtype))
+
+            @staticmethod
+            def ones(shape: Any, dtype: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.ones(shape, dtype=dtype))
+
+            @staticmethod
+            def zeros_like(x: Any) -> _FakeTracer:
+                return _FakeTracer(np.zeros_like(_unwrap(x)))
+
+            @staticmethod
+            def full(shape: Any, fill_value: Any, dtype: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.full(shape, fill_value, dtype=dtype))
+
+            @staticmethod
+            def mean(x: Any, axis: Any = None, keepdims: bool = False) -> _FakeTracer:
+                return _FakeTracer(np.mean(_unwrap(x), axis=axis, keepdims=keepdims))
+
+            @staticmethod
+            def square(x: Any) -> _FakeTracer:
+                return _FakeTracer(np.square(_unwrap(x)))
+
+            @staticmethod
+            def max(x: Any, axis: Any = None) -> _FakeTracer:
+                return _FakeTracer(np.max(_unwrap(x), axis=axis))
+
+            @staticmethod
+            def maximum(a: Any, b: Any) -> _FakeTracer:
+                return _FakeTracer(np.maximum(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def minimum(a: Any, b: Any) -> _FakeTracer:
+                return _FakeTracer(np.minimum(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def swapaxes(x: Any, a: int, b: int) -> _FakeTracer:
+                return _FakeTracer(np.swapaxes(_unwrap(x), a, b))
+
+            @staticmethod
+            def transpose(x: Any, axes: Any) -> _FakeTracer:
+                return _FakeTracer(np.transpose(_unwrap(x), axes))
+
+            @staticmethod
+            def einsum(eq: str, *ops: Any) -> _FakeTracer:
+                return _FakeTracer(np.einsum(eq, *(_unwrap(o) for o in ops)))
+
+            @staticmethod
+            def matmul(a: Any, b: Any) -> _FakeTracer:
+                return _FakeTracer(np.matmul(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def where(cond: Any, a: Any, b: Any) -> _FakeTracer:
+                return _FakeTracer(np.where(_unwrap(cond), _unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def stack(xs: Any, axis: int = 0) -> _FakeTracer:
+                return _FakeTracer(np.stack([_unwrap(x) for x in xs], axis=axis))
+
+            @staticmethod
+            def concatenate(xs: Any, axis: int = -1) -> _FakeTracer:
+                return _FakeTracer(np.concatenate([_unwrap(x) for x in xs], axis=axis))
+
+        class _FakeLax:
+            @staticmethod
+            def rsqrt(x: Any) -> _FakeTracer:
+                return _FakeTracer(1.0 / np.sqrt(_unwrap(x)))
+
+            @staticmethod
+            def stop_gradient(x: Any) -> Any:
+                return x
+
+            @staticmethod
+            def top_k(x: Any, k: int) -> tuple[_FakeTracer, _FakeTracer]:
+                arr = _unwrap(x)
+                idx = np.argsort(-arr, axis=-1)[..., :k].astype(np.int32)
+                vals = np.take_along_axis(arr, idx, axis=-1)
+                return _FakeTracer(vals), _FakeTracer(idx)
+
+        class _FakeJaxNn:
+            @staticmethod
+            def softmax(x: Any, axis: int = -1) -> _FakeTracer:
+                arr = _unwrap(x).astype(np.float32)
+                shifted = arr - np.max(arr, axis=axis, keepdims=True)
+                exp_v = np.exp(shifted)
+                return _FakeTracer(exp_v / np.sum(exp_v, axis=axis, keepdims=True))
+
+            @staticmethod
+            def sigmoid(x: Any) -> _FakeTracer:
+                arr = _unwrap(x).astype(np.float32)
+                return _FakeTracer(1.0 / (1.0 + np.exp(-arr)))
+
+        class _FakeJax:
+            lax = _FakeLax()
+            nn = _FakeJaxNn()
+
+        def _stack_tree(items: list[Any]) -> Any:
+            first = items[0]
+            if isinstance(first, _FakeTracer):
+                return _FakeTracer(np.stack([x._arr for x in items], axis=0))
+            if isinstance(first, tuple):
+                return tuple(_stack_tree([it[i] for it in items]) for i in range(len(first)))
+            if isinstance(first, dict):
+                return {k: _stack_tree([it[k] for it in items]) for k in first}
+            return items
+
+        class _FakeModule:
+            def __init__(self, *args: Any, name: str | None = None, **kwargs: Any) -> None:
+                self.name = name
+                fields: list[str] = []
+                for cls in reversed(type(self).__mro__):
+                    if cls in (object, _FakeModule):
+                        continue
+                    for fname in getattr(cls, "__annotations__", {}):
+                        if fname not in fields:
+                            fields.append(fname)
+                for fname, val in zip(fields, args, strict=False):
+                    setattr(self, fname, val)
+                for fname in fields[len(args) :]:
+                    if fname in kwargs:
+                        setattr(self, fname, kwargs.pop(fname))
+                    elif hasattr(type(self), fname):
+                        setattr(self, fname, getattr(type(self), fname))
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+                if hasattr(self, "setup") and callable(self.setup):
+                    self.setup()
+
+            def is_initializing(self) -> bool:
+                return initializing_flag[0]
+
+            def param(
+                self,
+                name: str,
+                init_fn: Any,
+                shape: tuple[int, ...],
+                dtype: Any = np.float32,
+            ) -> np.ndarray:
+                del init_fn
+                param_calls.append(name)
+                # Intentionally return a raw np.ndarray (NOT _FakeTracer), matching
+                # unflatten_flax_params(pytorch_to_flax_state_dict(...)) in nn.scan.
+                return np.full(shape, 0.05, dtype=dtype)
+
+        class _FakeDense:
+            def __init__(self, features: int, use_bias: bool = True, **kwargs: Any) -> None:
+                self.features = features
+                self.use_bias = use_bias
+                self.dtype = kwargs.get("dtype", np.float32)
+
+            def __call__(self, x: Any) -> _FakeTracer:
+                arr = _unwrap(x).astype(np.float32)
+                w = np.full((arr.shape[-1], self.features), 0.01, dtype=np.float32)
+                out = arr @ w
+                if self.use_bias:
+                    out = out + 0.001
+                return _FakeTracer(out.astype(self.dtype))
+
+        class _FakeEmbed:
+            def __init__(self, num_embeddings: int, features: int, **kwargs: Any) -> None:
+                self.table = np.full((num_embeddings, features), 0.02, dtype=np.float32)
+                self.dtype = kwargs.get("dtype", np.float32)
+
+            def __call__(self, idx: Any) -> _FakeTracer:
+                return _FakeTracer(self.table[_unwrap(idx)].astype(self.dtype))
+
+        class _FakeInitializers:
+            ones = staticmethod(lambda *a, **kw: None)
+            zeros = staticmethod(lambda *a, **kw: None)
+            normal = staticmethod(lambda stddev=0.02: lambda *a, **kw: None)
+            lecun_normal = staticmethod(lambda: lambda *a, **kw: None)
+
+        class _FakeNn:
+            Module = _FakeModule
+            Dense = _FakeDense
+            Embed = _FakeEmbed
+            initializers = _FakeInitializers()
+
+            @staticmethod
+            def compact(fn: Any) -> Any:
+                return fn
+
+            @staticmethod
+            def silu(x: Any) -> _FakeTracer:
+                arr = _unwrap(x).astype(np.float32)
+                return _FakeTracer(arr / (1.0 + np.exp(-arr)))
+
+            @staticmethod
+            def remat(fn: Any, **kwargs: Any) -> Any:
+                del kwargs
+                return fn
+
+            @staticmethod
+            def scan(fn: Any, **kwargs: Any) -> Any:
+                del kwargs
+
+                def _run(mdl: Any, carry: Any, xs: Any) -> tuple[Any, Any]:
+                    xs_arr = _unwrap(xs)
+                    outs: list[Any] = []
+                    for i in range(xs_arr.shape[0]):
+                        carry, y = fn(mdl, carry, _FakeTracer(np.asarray(xs_arr[i])))
+                        outs.append(y)
+                    return carry, _stack_tree(outs)
+
+                return _run
+
+        monkeypatch.setattr(
+            train_jax,
+            "_require_jax_stack",
+            lambda: (_FakeJax(), _FakeJnp(), _FakeNn(), None),
+        )
+
+        x_traced = _FakeTracer(np.zeros((2, 64, 112), dtype=np.float32))
+
+        # 1. Exact failing site: FlaxGeometricAttentionBias (bias_type='gab') inside nn.scan
+        cfg_gab = replace(
+            get_config("loop_tiny_test"),
+            bias_type="gab",
+            loop_regime="ouro_halt",
+            policy_head_type="lc0_attn",
+            default_loops=2,
+        )
+        mdl_gab = build_flax_chess_transformer(
+            cfg_gab, looped_mode=True, compute_dtype=np.float32, use_remat=True
+        )
+        out_gab = mdl_gab(x_traced, return_all_loops=False, train=False)
+        assert "rel_table" in param_calls
+        assert out_gab["policy_logits"].shape == (2, cfg_gab.num_policy_moves)
+        assert np.all(np.isfinite(out_gab["policy_logits"]._arr))
+
+        # 2. Companion latent site: FlaxStaticBias64 (bias_type='bias64') with active_indices
+        cfg_b64 = replace(
+            get_config("loop_tiny_test"),
+            bias_type="bias64",
+            loop_regime="mor_expert_choice",
+            mor_schedule=(64, 16),
+            default_loops=2,
+        )
+        mdl_b64 = build_flax_chess_transformer(
+            cfg_b64, looped_mode=True, compute_dtype=np.float32, use_remat=False
+        )
+        out_b64 = mdl_b64(x_traced, return_all_loops=False, train=False)
+        assert "bias" in param_calls
+        assert out_b64["policy_logits"].shape == (2, cfg_b64.num_policy_moves)
+        assert np.all(np.isfinite(out_b64["policy_logits"]._arr))
+
+        # 3. Companion latent site: uploop_loopres (loop_res_scales) in nn.scan & eager init
+        cfg_up = replace(
+            get_config("loop_tiny_test"),
+            bias_type="gab",
+            loop_regime="uploop_loopres",
+            default_loops=2,
+            max_loops=4,
+        )
+        mdl_up = build_flax_chess_transformer(
+            cfg_up, looped_mode=True, compute_dtype=np.float32, use_remat=True
+        )
+        out_up_scan = mdl_up(x_traced, return_all_loops=False, train=False)
+        assert "loop_res_scales" in param_calls
+        assert out_up_scan["policy_logits"].shape == (2, cfg_up.num_policy_moves)
+        assert np.all(np.isfinite(out_up_scan["policy_logits"]._arr))
+
+        # Also exercise eager uploop_loopres path (initializing_flag=True)
+        initializing_flag[0] = True
+        try:
+            out_up_eager = mdl_up(x_traced, return_all_loops=False, train=False)
+        finally:
+            initializing_flag[0] = False
+        assert out_up_eager["policy_logits"].shape == (2, cfg_up.num_policy_moves)
+        assert np.all(np.isfinite(out_up_eager["policy_logits"]._arr))
+
     @pytest.mark.skipif(
         not (HAS_JAX and HAS_FLAX and HAS_OPTAX),
         reason="Requires JAX, Flax, and Optax installed",
