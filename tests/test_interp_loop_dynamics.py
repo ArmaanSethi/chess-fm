@@ -59,33 +59,44 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_37():
+def test_interp_public_exports_all_48():
     expected_loop_and_platos = {
         "PlatosKeyTransform",
         "RidgeLinearTransform",
         "analyze_sylvester_oscillation",
+        "blend_square_states",
         "classify_transport_regime",
         "compare_quiet_vs_sharp_settling",
+        "compose_platos_key_chain",
+        "compose_platos_keys",
+        "compose_ridge_maps",
         "compute_mor_tactical_alignment",
         "compute_orthogonality_error",
+        "compute_per_square_loop_delta",
         "compute_reconstruction_metrics",
         "compute_step_deltas",
+        "compute_subspace_alignment",
         "compute_virtual_unrolling_jacobians",
         "detect_cyclic_fixed_points",
+        "evaluate_localized_surgery",
+        "evaluate_transitive_composition",
         "evaluate_transplantation",
         "extract_layer_states",
         "extract_native_outputs",
         "fit_platos_key",
+        "fit_random_orthogonal_key",
         "fit_ridge_map",
         "forward_from_graft",
         "loop_logit_lens",
         "mann_whitney_u",
+        "sample_random_square_masks",
+        "select_topk_squares",
         "spearman_rank_correlation",
         "sustained_multi_loop_intervention",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 37
-    assert len(set(exports)) == 37
+    assert len(exports) == 48
+    assert len(set(exports)) == 48
     assert exports == sorted(exports)
     assert expected_loop_and_platos.issubset(set(exports))
     for name in exports:

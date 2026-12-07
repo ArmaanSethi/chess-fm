@@ -32,6 +32,7 @@ oracle functional transplantation tests:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -42,7 +43,16 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from chessfm.chess_transformer.move_vocab import MOVE_FROM_SQ, MOVE_TO_SQ
+from chessfm.interp.loop_dynamics import compute_step_deltas, mann_whitney_u
+
 _VALID_AMP_DTYPES = frozenset({"none", "fp16", "bf16"})
+
+
+def _finite_or_none(value: float) -> float | None:
+    """Return ``float(value)`` if finite, else ``None`` (prevents JSON ``NaN``/``Inf``)."""
+    val = float(value)
+    return val if math.isfinite(val) else None
 
 
 # ---------------------------------------------------------------------------
@@ -298,8 +308,8 @@ class PlatosKeyTransform:
             "d_recipient": self.d_recipient,
             "is_cross_scale": self.d_donor != self.d_recipient,
             "scale": float(self.scale),
-            "fit_r2": float(self.fit_r2),
-            "fit_cosine": float(self.fit_cosine),
+            "fit_r2": _finite_or_none(self.fit_r2),
+            "fit_cosine": _finite_or_none(self.fit_cosine),
             "orthogonality_error": float(self.orthogonality_error),
             "singular_value_sum": float(np.sum(sv)),
             "top_singular_values": [float(v) for v in sv[:8]],
@@ -424,8 +434,8 @@ class RidgeLinearTransform:
             "d_donor": self.d_donor,
             "d_recipient": self.d_recipient,
             "ridge_lambda": float(self.ridge_lambda),
-            "fit_r2": float(self.fit_r2),
-            "fit_cosine": float(self.fit_cosine),
+            "fit_r2": _finite_or_none(self.fit_r2),
+            "fit_cosine": _finite_or_none(self.fit_cosine),
         }
 
 
@@ -765,25 +775,38 @@ def _mask_policy_logits(
     return lg.masked_fill(~effective_mask, -1e9)
 
 
+def _per_board_policy_kl(
+    logits_p: torch.Tensor,
+    logits_q: torch.Tensor,
+    legal_masks: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Compute exact per-board ``KL(p || q)`` in float64 over legal (or full) moves."""
+    lp = _mask_policy_logits(logits_p, legal_masks)
+    lq = _mask_policy_logits(logits_q, legal_masks)
+    log_p = F.log_softmax(lp, dim=-1)
+    p = log_p.exp()
+    log_q = F.log_softmax(lq, dim=-1)
+    return (p * (log_p - log_q)).sum(dim=-1).clamp(min=0.0)
+
+
 def _mean_policy_kl(
     logits_p: torch.Tensor,
     logits_q: torch.Tensor,
     legal_masks: torch.Tensor | None = None,
 ) -> float:
     """Compute exact mean ``KL(p || q)`` in float64 over legal (or full) action distributions."""
-    lp = _mask_policy_logits(logits_p, legal_masks)
-    lq = _mask_policy_logits(logits_q, legal_masks)
-    log_p = F.log_softmax(lp, dim=-1)
-    p = log_p.exp()
-    log_q = F.log_softmax(lq, dim=-1)
-    kl = (p * (log_p - log_q)).sum(dim=-1).clamp(min=0.0)
-    return float(kl.mean().item())
+    return float(_per_board_policy_kl(logits_p, logits_q, legal_masks).mean().item())
 
 
 def _safe_ratio(numer: float, denom: float, *, eps: float = 1e-12) -> float | None:
     if abs(denom) <= eps:
         return None
     return float(numer / denom)
+
+
+def _safe_pct(numer: float, denom: float, *, eps: float = 1e-12) -> float | None:
+    ratio = _safe_ratio(numer, denom, eps=eps)
+    return None if ratio is None else float(100.0 * ratio)
 
 
 def _normalize_optional_mask(
@@ -1251,4 +1274,1338 @@ def evaluate_transplantation(
             ),
         }
 
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 5. INTERP #9b-v2: 3-Model Transitive Composition & Subspace Alignment
+# ---------------------------------------------------------------------------
+
+
+def compose_platos_keys(
+    first: PlatosKeyTransform,
+    second: PlatosKeyTransform,
+    *,
+    X_donor: np.ndarray | torch.Tensor | None = None,
+    X_recipient: np.ndarray | torch.Tensor | None = None,
+    reorthogonalize: bool = False,
+    eps: float = 1e-12,
+) -> PlatosKeyTransform:
+    """Compose two row-vector Plato's Keys ``T_chain(x) = second(first(x))``.
+
+    Because :class:`PlatosKeyTransform` acts on row vectors via
+    ``T(x) = mu_r + alpha * ((x - mu_d) @ R)``, the exact single-matrix
+    composition (requiring zero middle-model inference) is:
+
+    - ``R_chain = first.rotation @ second.rotation`` (shape ``(d_A, d_C)``)
+    - ``scale_chain = first.scale * second.scale``
+    - ``mu_dst = second.mu_recipient + second.scale * ((first.mu_recipient - second.mu_donor) @ second.rotation)``
+
+    In monotonic dimension regimes (``d_A >= d_B >= d_C`` or ``d_A <= d_B <= d_C``),
+    ``R_chain`` is provably exact semi-orthogonal without re-orthogonalization.
+    In non-monotonic bottleneck regimes (e.g. ``d_A > d_B < d_C``), setting
+    ``reorthogonalize=True`` applies polar projection ``U @ V^T`` onto the
+    nearest Stiefel matrix.
+    """
+    if first.d_recipient != second.d_donor:
+        raise ValueError(
+            f"Incompatible key dimensions for composition: first.d_recipient "
+            f"({first.d_recipient}) != second.d_donor ({second.d_donor})"
+        )
+    if (X_donor is None) != (X_recipient is None):
+        raise ValueError("X_donor and X_recipient must either both be provided or both be None")
+
+    r_chain = np.ascontiguousarray(
+        np.asarray(first.rotation, dtype=np.float64)
+        @ np.asarray(second.rotation, dtype=np.float64),
+        dtype=np.float64,
+    )
+    if reorthogonalize:
+        u, _, vt = np.linalg.svd(r_chain, full_matrices=False)
+        r_chain = np.ascontiguousarray(u @ vt, dtype=np.float64)
+
+    sv = np.ascontiguousarray(np.linalg.svd(r_chain, compute_uv=False), dtype=np.float64)
+    scale_chain = float(first.scale) * float(second.scale)
+    mu_src = np.ascontiguousarray(first.mu_donor, dtype=np.float64)
+    mu_offset = (
+        np.asarray(first.mu_recipient, dtype=np.float64)
+        - np.asarray(second.mu_donor, dtype=np.float64)
+    ) @ np.asarray(second.rotation, dtype=np.float64)
+    mu_dst = np.ascontiguousarray(
+        np.asarray(second.mu_recipient, dtype=np.float64) + float(second.scale) * mu_offset,
+        dtype=np.float64,
+    )
+    ortho_err = compute_orthogonality_error(r_chain)
+
+    if X_donor is not None and X_recipient is not None:
+        x_d = _to_2d_float64(X_donor, "X_donor")
+        x_r = _to_2d_float64(X_recipient, "X_recipient")
+        if x_d.shape[0] != x_r.shape[0]:
+            raise ValueError(
+                f"Sample count mismatch: X_donor ({x_d.shape[0]}) vs X_recipient ({x_r.shape[0]})"
+            )
+        if x_d.shape[1] != first.d_donor or x_r.shape[1] != second.d_recipient:
+            raise ValueError(
+                f"Feature dim mismatch: expected ({first.d_donor}, {second.d_recipient}), "
+                f"got ({x_d.shape[1]}, {x_r.shape[1]})"
+            )
+        x_pred = mu_dst + scale_chain * ((x_d - mu_src) @ r_chain)
+        metrics = compute_reconstruction_metrics(x_pred, x_r, eps=eps)
+        fit_r2 = metrics["r2"]
+        fit_cosine = metrics["cosine"]
+    else:
+        fit_r2 = float("nan")
+        fit_cosine = float("nan")
+
+    return PlatosKeyTransform(
+        mu_donor=mu_src,
+        mu_recipient=mu_dst,
+        rotation=r_chain,
+        scale=scale_chain,
+        singular_values=sv,
+        fit_r2=fit_r2,
+        fit_cosine=fit_cosine,
+        orthogonality_error=ortho_err,
+    )
+
+
+def compose_platos_key_chain(
+    transforms: Sequence[PlatosKeyTransform],
+    *,
+    X_donor: np.ndarray | torch.Tensor | None = None,
+    X_recipient: np.ndarray | torch.Tensor | None = None,
+    reorthogonalize: bool = False,
+    eps: float = 1e-12,
+) -> PlatosKeyTransform:
+    """Left-fold :func:`compose_platos_keys` over a sequence of ``>= 2`` transforms."""
+    if len(transforms) < 2:
+        raise ValueError(
+            f"compose_platos_key_chain requires at least 2 transforms, got {len(transforms)}"
+        )
+    if (X_donor is None) != (X_recipient is None):
+        raise ValueError("X_donor and X_recipient must either both be provided or both be None")
+
+    acc = transforms[0]
+    last_idx = len(transforms) - 1
+    for idx in range(1, len(transforms)):
+        is_last = idx == last_idx
+        acc = compose_platos_keys(
+            acc,
+            transforms[idx],
+            X_donor=X_donor if is_last else None,
+            X_recipient=X_recipient if is_last else None,
+            reorthogonalize=reorthogonalize,
+            eps=eps,
+        )
+    return acc
+
+
+def compose_ridge_maps(
+    first: RidgeLinearTransform,
+    second: RidgeLinearTransform,
+    *,
+    X_donor: np.ndarray | torch.Tensor | None = None,
+    X_recipient: np.ndarray | torch.Tensor | None = None,
+    eps: float = 1e-12,
+) -> RidgeLinearTransform:
+    """Compose two unconstrained Ridge maps ``T_chain(x) = second(first(x))``."""
+    if first.d_recipient != second.d_donor:
+        raise ValueError(
+            f"Incompatible Ridge dimensions for composition: first.d_recipient "
+            f"({first.d_recipient}) != second.d_donor ({second.d_donor})"
+        )
+    if (X_donor is None) != (X_recipient is None):
+        raise ValueError("X_donor and X_recipient must either both be provided or both be None")
+
+    w_chain = np.ascontiguousarray(
+        np.asarray(first.weight, dtype=np.float64) @ np.asarray(second.weight, dtype=np.float64),
+        dtype=np.float64,
+    )
+    mu_src = np.ascontiguousarray(first.mu_donor, dtype=np.float64)
+    mu_offset = (
+        np.asarray(first.mu_recipient, dtype=np.float64)
+        - np.asarray(second.mu_donor, dtype=np.float64)
+    ) @ np.asarray(second.weight, dtype=np.float64)
+    mu_dst = np.ascontiguousarray(
+        np.asarray(second.mu_recipient, dtype=np.float64) + mu_offset,
+        dtype=np.float64,
+    )
+    ridge_lambda = float(max(first.ridge_lambda, second.ridge_lambda))
+
+    if X_donor is not None and X_recipient is not None:
+        x_d = _to_2d_float64(X_donor, "X_donor")
+        x_r = _to_2d_float64(X_recipient, "X_recipient")
+        if x_d.shape[0] != x_r.shape[0]:
+            raise ValueError(
+                f"Sample count mismatch: X_donor ({x_d.shape[0]}) vs X_recipient ({x_r.shape[0]})"
+            )
+        if x_d.shape[1] != first.d_donor or x_r.shape[1] != second.d_recipient:
+            raise ValueError(
+                f"Feature dim mismatch: expected ({first.d_donor}, {second.d_recipient}), "
+                f"got ({x_d.shape[1]}, {x_r.shape[1]})"
+            )
+        x_pred = mu_dst + ((x_d - mu_src) @ w_chain)
+        metrics = compute_reconstruction_metrics(x_pred, x_r, eps=eps)
+        fit_r2 = metrics["r2"]
+        fit_cosine = metrics["cosine"]
+    else:
+        fit_r2 = float("nan")
+        fit_cosine = float("nan")
+
+    return RidgeLinearTransform(
+        mu_donor=mu_src,
+        mu_recipient=mu_dst,
+        weight=w_chain,
+        ridge_lambda=ridge_lambda,
+        fit_r2=fit_r2,
+        fit_cosine=fit_cosine,
+    )
+
+
+def fit_random_orthogonal_key(
+    X_donor: np.ndarray | torch.Tensor,
+    X_recipient: np.ndarray | torch.Tensor,
+    *,
+    seed: int = 0,
+    eps: float = 1e-12,
+    match_norm: bool = True,
+) -> PlatosKeyTransform:
+    """Construct a Haar-uniform random orthogonal/semi-orthogonal control key.
+
+    Uses Mezzadri's diagonal sign-corrected QR factorization to draw a genuinely
+    Haar-uniform orthogonal (or Stiefel semi-orthogonal) matrix ``R_rand`` of
+    shape ``(d_d, d_r)``. When ``match_norm=True`` (default), sets the global
+    scalar to the exact RMS norm ratio ``||X_rc||_F / ||X_dc @ R_rand||_F`` so
+    the random control injects energy-matched activations rather than collapsing
+    to the mean vector ``mu_r`` when ``<X_dc R_rand, X_rc>_F <= 0``.
+    """
+    x_d = _to_2d_float64(X_donor, "X_donor")
+    x_r = _to_2d_float64(X_recipient, "X_recipient")
+    if x_d.shape[0] != x_r.shape[0]:
+        raise ValueError(
+            f"Sample count mismatch: X_donor has {x_d.shape[0]} rows vs X_recipient {x_r.shape[0]}"
+        )
+
+    d_d, d_r = x_d.shape[1], x_r.shape[1]
+    rng = np.random.default_rng(seed)
+    if d_d >= d_r:
+        z = rng.standard_normal((d_d, d_r))
+        q, r_fac = np.linalg.qr(z, mode="reduced")
+        signs = np.where(np.diag(r_fac) >= 0.0, 1.0, -1.0)
+        rotation = np.ascontiguousarray(q * signs[None, :], dtype=np.float64)
+    else:
+        z = rng.standard_normal((d_r, d_d))
+        q, r_fac = np.linalg.qr(z, mode="reduced")
+        signs = np.where(np.diag(r_fac) >= 0.0, 1.0, -1.0)
+        rotation = np.ascontiguousarray((q * signs[None, :]).T, dtype=np.float64)
+
+    mu_d = x_d.mean(axis=0)
+    mu_r = x_r.mean(axis=0)
+    x_dc = x_d - mu_d
+    x_rc = x_r - mu_r
+
+    projected = x_dc @ rotation
+    denom = float(np.sum(projected * projected))
+    numer = float(np.sum(projected * x_rc))
+    rc_norm_sq = float(np.sum(x_rc * x_rc))
+
+    if denom <= eps:
+        scale = 1.0
+    elif match_norm:
+        scale = math.sqrt(rc_norm_sq / denom) if rc_norm_sq > eps else 1.0
+    else:
+        scale = max(numer / denom, eps)
+
+    x_pred = mu_r + scale * projected
+    metrics = compute_reconstruction_metrics(x_pred, x_r, eps=eps)
+    ortho_err = compute_orthogonality_error(rotation)
+    sv = np.ascontiguousarray(np.linalg.svd(rotation, compute_uv=False), dtype=np.float64)
+
+    return PlatosKeyTransform(
+        mu_donor=np.ascontiguousarray(mu_d, dtype=np.float64),
+        mu_recipient=np.ascontiguousarray(mu_r, dtype=np.float64),
+        rotation=rotation,
+        scale=float(scale),
+        singular_values=sv,
+        fit_r2=metrics["r2"],
+        fit_cosine=metrics["cosine"],
+        orthogonality_error=ortho_err,
+    )
+
+
+def compute_subspace_alignment(
+    rotation_a: np.ndarray,
+    rotation_b: np.ndarray,
+    *,
+    eps: float = 1e-12,
+) -> dict[str, float]:
+    """Measure principal-angle subspace alignment between two rotation matrices of equal shape."""
+    a = np.asarray(rotation_a, dtype=np.float64)
+    b = np.asarray(rotation_b, dtype=np.float64)
+    if a.ndim != 2 or b.ndim != 2:
+        raise ValueError(f"Expected 2D matrices, got shapes {a.shape} and {b.shape}")
+    if a.shape != b.shape:
+        raise ValueError(f"Shape mismatch: rotation_a {a.shape} vs rotation_b {b.shape}")
+    if a.shape[0] == 0 or a.shape[1] == 0:
+        raise ValueError(f"Rotation matrices must be non-empty, got shape {a.shape}")
+
+    d_d, d_r = a.shape
+    k = min(d_d, d_r)
+    overlap = (a.T @ b) if d_d >= d_r else (a @ b.T)
+    sv = np.linalg.svd(overlap, compute_uv=False)
+    cosines = np.clip(sv, 0.0, 1.0)
+    frob_sim = float(np.linalg.norm(overlap, ord="fro") / math.sqrt(k))
+    b_norm = float(np.linalg.norm(b, ord="fro"))
+    rel_diff = float(np.linalg.norm(a - b, ord="fro") / max(b_norm, eps))
+
+    return {
+        "subspace_dim": float(k),
+        "mean_principal_cosine": float(np.mean(cosines)),
+        "min_principal_cosine": float(np.min(cosines)),
+        "max_principal_cosine": float(np.max(cosines)),
+        "frobenius_similarity": frob_sim,
+        "relative_matrix_diff": rel_diff,
+    }
+
+
+def evaluate_transitive_composition(
+    recipient_model: nn.Module,
+    board_planes: torch.Tensor | np.ndarray,
+    donor_test_states: np.ndarray | torch.Tensor,
+    recipient_test_states: np.ndarray | torch.Tensor,
+    composed_key: PlatosKeyTransform,
+    direct_key: PlatosKeyTransform,
+    *,
+    inject_at: int | str,
+    best_move_idx: torch.Tensor | np.ndarray | Sequence[int],
+    donor_native_outputs: dict[str, torch.Tensor],
+    recipient_native_outputs: dict[str, torch.Tensor],
+    legal_masks: torch.Tensor | np.ndarray | None = None,
+    wdl_targets: torch.Tensor | np.ndarray | None = None,
+    composed_ridge: RidgeLinearTransform | None = None,
+    direct_ridge: RidgeLinearTransform | None = None,
+    random_key: PlatosKeyTransform | None = None,
+    total_loops: int | None = None,
+    device: str | torch.device = "cpu",
+    batch_size: int = 64,
+    amp_dtype: str = "none",
+    counterfactual_shift: int = 1,
+) -> dict[str, Any]:
+    """Evaluate 3-model transitive composition ``R_chain`` vs direct ``R_direct`` on exact chess oracles.
+
+    Runs exact functional transplantation for ``composed_key`` and ``direct_key``
+    (plus optional composed/direct Ridge and Haar-random orthogonal controls)
+    without redundant self-swap or graft forward passes, and computes direct
+    retention percentages, move agreement, ``KL(direct || chain)``, and
+    principal-angle subspace alignment.
+    """
+    if (
+        composed_key.d_donor != direct_key.d_donor
+        or composed_key.d_recipient != direct_key.d_recipient
+    ):
+        raise ValueError(
+            f"Shape mismatch between composed_key ({composed_key.d_donor}, {composed_key.d_recipient}) "
+            f"and direct_key ({direct_key.d_donor}, {direct_key.d_recipient})"
+        )
+
+    x_boards = _to_board_tensor(board_planes)
+    d_states_np = _to_state_tensor(donor_test_states).numpy()
+    r_states_np = _to_state_tensor(recipient_test_states).numpy()
+    batch_n = x_boards.shape[0]
+    if d_states_np.shape[0] != batch_n or r_states_np.shape[0] != batch_n:
+        raise ValueError(
+            f"Batch size mismatch: boards={batch_n}, donor_states={d_states_np.shape[0]}, "
+            f"recipient_states={r_states_np.shape[0]}"
+        )
+
+    donor_logits = (
+        donor_native_outputs["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+    )
+    recip_logits = (
+        recipient_native_outputs["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+    )
+    vocab_size = int(recip_logits.shape[1])
+    best_moves = _normalize_best_moves(best_move_idx, batch_n)
+    masks_t = _normalize_optional_mask(legal_masks, batch_n, vocab_size)
+    wdl_classes = _normalize_wdl_target_classes(wdl_targets, batch_n)
+
+    donor_wdl = (
+        donor_native_outputs["wdl_logits"].detach().to(device="cpu", dtype=torch.float64)
+        if "wdl_logits" in donor_native_outputs
+        else None
+    )
+    recip_wdl = (
+        recipient_native_outputs["wdl_logits"].detach().to(device="cpu", dtype=torch.float64)
+        if "wdl_logits" in recipient_native_outputs
+        else None
+    )
+
+    donor_masked = _mask_policy_logits(donor_logits, masks_t)
+    recip_masked = _mask_policy_logits(recip_logits, masks_t)
+    donor_top1 = donor_masked.argmax(dim=-1)
+    recip_top1 = recip_masked.argmax(dim=-1)
+
+    recip_native_acc = float((recip_top1 == best_moves).double().mean().item())
+    recip_native_raw_acc = float((recip_logits.argmax(dim=-1) == best_moves).double().mean().item())
+
+    native_baselines: dict[str, Any] = {
+        "donor_top1_acc": float((donor_top1 == best_moves).double().mean().item()),
+        "donor_unconstrained_top1_acc": float(
+            (donor_logits.argmax(dim=-1) == best_moves).double().mean().item()
+        ),
+        "recipient_top1_acc": recip_native_acc,
+        "recipient_unconstrained_top1_acc": recip_native_raw_acc,
+        "donor_recipient_top1_agreement": float((donor_top1 == recip_top1).double().mean().item()),
+        "kl_donor_to_recipient": _mean_policy_kl(donor_logits, recip_logits, masks_t),
+    }
+
+    run_cf = batch_n >= 2
+    shift = int(counterfactual_shift) % batch_n if run_cf else 0
+    if run_cf and shift == 0:
+        shift = 1
+
+    if run_cf:
+        rolled_recip_states = np.roll(r_states_np, shift=shift, axis=0)
+        best_moves_B = torch.roll(best_moves, shifts=shift, dims=0)
+        masks_B = torch.roll(masks_t, shifts=shift, dims=0) if masks_t is not None else None
+        donor_logits_B = torch.roll(donor_logits, shifts=shift, dims=0)
+        recip_logits_B = torch.roll(recip_logits, shifts=shift, dims=0)
+        donor_wdl_B = torch.roll(donor_wdl, shifts=shift, dims=0) if donor_wdl is not None else None
+        recip_wdl_B = torch.roll(recip_wdl, shifts=shift, dims=0) if recip_wdl is not None else None
+
+        self_swap_out = forward_from_graft(
+            recipient_model,
+            x_boards,
+            rolled_recip_states,
+            inject_at=inject_at,
+            total_loops=total_loops,
+            device=device,
+            batch_size=batch_size,
+            amp_dtype=amp_dtype,
+        )
+        self_swap_ceiling = _eval_counterfactual_metrics(
+            self_swap_out,
+            source_B_logits=recip_logits_B,
+            recipient_A_logits=recip_logits,
+            best_moves_B=best_moves_B,
+            legal_masks_A=masks_t,
+            legal_masks_B=masks_B,
+            source_B_wdl=recip_wdl_B,
+            source_label="recipient",
+        )
+    else:
+        self_swap_ceiling = {"skipped": True, "reason": "need_at_least_2_boards"}
+
+    def _eval_one(
+        transform: PlatosKeyTransform | RidgeLinearTransform,
+    ) -> tuple[dict[str, Any], torch.Tensor]:
+        mapped_states = np.asarray(transform.transform(d_states_np), dtype=np.float32)
+        recon = compute_reconstruction_metrics(mapped_states, r_states_np)
+        graft_out = forward_from_graft(
+            recipient_model,
+            x_boards,
+            mapped_states,
+            inject_at=inject_at,
+            total_loops=total_loops,
+            device=device,
+            batch_size=batch_size,
+            amp_dtype=amp_dtype,
+        )
+        full_board = _eval_full_board_metrics(
+            graft_out,
+            best_moves=best_moves,
+            donor_logits=donor_logits,
+            recipient_logits=recip_logits,
+            donor_wdl=donor_wdl,
+            recipient_wdl=recip_wdl,
+            legal_masks=masks_t,
+            wdl_classes=wdl_classes,
+            recipient_native_top1_acc=recip_native_acc,
+            recipient_native_unconstrained_acc=recip_native_raw_acc,
+        )
+        full_board["test_r2"] = recon["r2"]
+        full_board["test_cosine"] = recon["cosine"]
+        full_board["test_mse"] = recon["mse"]
+        full_board["test_relative_l2"] = recon["relative_l2"]
+
+        if run_cf:
+            rolled_mapped = np.roll(mapped_states, shift=shift, axis=0)
+            cf_out = forward_from_graft(
+                recipient_model,
+                x_boards,
+                rolled_mapped,
+                inject_at=inject_at,
+                total_loops=total_loops,
+                device=device,
+                batch_size=batch_size,
+                amp_dtype=amp_dtype,
+            )
+            cf_metrics = _eval_counterfactual_metrics(
+                cf_out,
+                source_B_logits=donor_logits_B,
+                recipient_A_logits=recip_logits,
+                best_moves_B=best_moves_B,
+                legal_masks_A=masks_t,
+                legal_masks_B=masks_B,
+                source_B_wdl=donor_wdl_B,
+                source_label="donor",
+            )
+            cf_metrics["causal_transport_fraction_donor_B"] = _safe_ratio(
+                cf_metrics["legal_on_B_matches_donor_B"],
+                self_swap_ceiling["legal_on_B_matches_recipient_B"],
+            )
+            cf_metrics["causal_transport_fraction_stockfish_B"] = _safe_ratio(
+                cf_metrics["legal_on_B_matches_stockfish_B"],
+                self_swap_ceiling["legal_on_B_matches_stockfish_B"],
+            )
+            cf_metrics["causal_transport_fraction_unconstrained_donor_B"] = _safe_ratio(
+                cf_metrics["unconstrained_matches_donor_B"],
+                self_swap_ceiling["unconstrained_matches_recipient_B"],
+            )
+            cf_metrics["causal_transport_fraction_flip"] = _safe_ratio(
+                cf_metrics["legal_on_A_flipped_from_recipient_A"],
+                self_swap_ceiling["legal_on_A_flipped_from_recipient_A"],
+            )
+            cf_metrics["causal_transport_fraction_legality_B"] = _safe_ratio(
+                cf_metrics["unconstrained_is_legal_on_B"],
+                self_swap_ceiling["unconstrained_is_legal_on_B"],
+            )
+        else:
+            cf_metrics = {"skipped": True, "reason": "need_at_least_2_boards"}
+
+        payload = {
+            "transform": transform.to_dict(),
+            "full_board": full_board,
+            "counterfactual_swap": cf_metrics,
+        }
+        return payload, graft_out["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+
+    composed_eval, composed_logits = _eval_one(composed_key)
+    direct_eval, direct_logits = _eval_one(direct_key)
+
+    chain_fb = composed_eval["full_board"]
+    direct_fb = direct_eval["full_board"]
+    chain_cf = composed_eval["counterfactual_swap"]
+    direct_cf = direct_eval["counterfactual_swap"]
+
+    chain_top1 = _mask_policy_logits(composed_logits, masks_t).argmax(dim=-1)
+    direct_top1 = _mask_policy_logits(direct_logits, masks_t).argmax(dim=-1)
+    chain_vs_direct_agree = float((chain_top1 == direct_top1).double().mean().item())
+    kl_direct_to_chain = _mean_policy_kl(direct_logits, composed_logits, masks_t)
+
+    comparison: dict[str, Any] = {
+        "top1_retention_pct": _safe_pct(
+            chain_fb["grafted_top1_acc"], direct_fb["grafted_top1_acc"]
+        ),
+        "cf_b_retention_pct": (
+            _safe_pct(
+                chain_cf["legal_on_B_matches_donor_B"],
+                direct_cf["legal_on_B_matches_donor_B"],
+            )
+            if run_cf
+            else None
+        ),
+        "cf_stockfish_b_retention_pct": (
+            _safe_pct(
+                chain_cf["legal_on_B_matches_stockfish_B"],
+                direct_cf["legal_on_B_matches_stockfish_B"],
+            )
+            if run_cf
+            else None
+        ),
+        "r2_retention_pct": (
+            _safe_pct(chain_fb["test_r2"], direct_fb["test_r2"])
+            if direct_fb["test_r2"] > 1e-12
+            else None
+        ),
+        "cosine_retention_pct": (
+            _safe_pct(chain_fb["test_cosine"], direct_fb["test_cosine"])
+            if direct_fb["test_cosine"] > 1e-12
+            else None
+        ),
+        "top1_acc_diff": float(chain_fb["grafted_top1_acc"] - direct_fb["grafted_top1_acc"]),
+        "cf_b_diff": (
+            float(chain_cf["legal_on_B_matches_donor_B"] - direct_cf["legal_on_B_matches_donor_B"])
+            if run_cf
+            else None
+        ),
+        "chain_vs_direct_top1_agreement": chain_vs_direct_agree,
+        "kl_direct_to_chain": kl_direct_to_chain,
+        "subspace_alignment": compute_subspace_alignment(
+            composed_key.rotation, direct_key.rotation
+        ),
+        "scale_ratio": _safe_ratio(composed_key.scale, direct_key.scale),
+    }
+
+    looped = is_looped_model(recipient_model)
+    resolved_loops = (
+        (int(recipient_model.config.default_loops) if total_loops is None else int(total_loops))
+        if looped
+        else len(recipient_model.blocks)
+    )
+
+    result: dict[str, Any] = {
+        "num_test_boards": int(batch_n),
+        "inject_at": format_tap_key(inject_at, looped=looped),
+        "inject_index": parse_tap_index(inject_at),
+        "recipient_is_looped": looped,
+        "total_loops": resolved_loops,
+        "d_donor": composed_key.d_donor,
+        "d_recipient": composed_key.d_recipient,
+        "is_cross_scale": composed_key.d_donor != composed_key.d_recipient,
+        "native_baselines": native_baselines,
+        "self_swap_ceiling": self_swap_ceiling,
+        "composed": composed_eval,
+        "direct": direct_eval,
+        "comparison": comparison,
+    }
+
+    if composed_ridge is not None:
+        comp_r_eval, _ = _eval_one(composed_ridge)
+        result["composed_ridge"] = comp_r_eval
+        comparison["composed_platos_vs_composed_ridge_top1_diff"] = float(
+            chain_fb["grafted_top1_acc"] - comp_r_eval["full_board"]["grafted_top1_acc"]
+        )
+        if run_cf:
+            comparison["composed_platos_vs_composed_ridge_cf_b_diff"] = float(
+                chain_cf["legal_on_B_matches_donor_B"]
+                - comp_r_eval["counterfactual_swap"]["legal_on_B_matches_donor_B"]
+            )
+    if direct_ridge is not None:
+        dir_r_eval, _ = _eval_one(direct_ridge)
+        result["direct_ridge"] = dir_r_eval
+    if composed_ridge is not None and direct_ridge is not None:
+        comparison["ridge_top1_retention_pct"] = _safe_pct(
+            result["composed_ridge"]["full_board"]["grafted_top1_acc"],
+            result["direct_ridge"]["full_board"]["grafted_top1_acc"],
+        )
+        if run_cf:
+            comparison["ridge_cf_b_retention_pct"] = _safe_pct(
+                result["composed_ridge"]["counterfactual_swap"]["legal_on_B_matches_donor_B"],
+                result["direct_ridge"]["counterfactual_swap"]["legal_on_B_matches_donor_B"],
+            )
+
+    if random_key is not None:
+        rand_eval, _ = _eval_one(random_key)
+        result["random_orthogonal_control"] = rand_eval
+        comparison["composed_vs_random_top1_diff"] = float(
+            chain_fb["grafted_top1_acc"] - rand_eval["full_board"]["grafted_top1_acc"]
+        )
+        if run_cf:
+            comparison["composed_vs_random_cf_b_diff"] = float(
+                chain_cf["legal_on_B_matches_donor_B"]
+                - rand_eval["counterfactual_swap"]["legal_on_B_matches_donor_B"]
+            )
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 6. INTERP #9c-v2: Localized Square-Selective PV-Square Surgery
+# ---------------------------------------------------------------------------
+
+_VALID_LOOP_DELTA_MODES = frozenset({"cumulative_step_delta", "net_displacement", "last_step"})
+
+
+def _stack_trajectory_to_4d_tensor(
+    states: Sequence[np.ndarray | torch.Tensor] | np.ndarray | torch.Tensor,
+) -> torch.Tensor:
+    """Convert trajectory states to contiguous float32 tensor of shape ``(T, B, S, D)``."""
+    if isinstance(states, torch.Tensor):
+        stacked = states.detach().to(device="cpu", dtype=torch.float32)
+    elif isinstance(states, np.ndarray):
+        stacked = torch.from_numpy(np.asarray(states, dtype=np.float32))
+    else:
+        if len(states) < 2:
+            raise ValueError(f"states trajectory must contain at least 2 steps, got {len(states)}")
+        items = [
+            s.detach().to(device="cpu", dtype=torch.float32)
+            if isinstance(s, torch.Tensor)
+            else torch.from_numpy(np.asarray(s, dtype=np.float32))
+            for s in states
+        ]
+        stacked = torch.stack(items, dim=0)
+
+    if stacked.ndim == 3:
+        # (T, S, D) -> (T, 1, S, D)
+        stacked = stacked.unsqueeze(1)
+    elif stacked.ndim != 4:
+        raise ValueError(
+            f"states must normalize to 3D (T, S, D) or 4D (T, B, S, D), got {tuple(stacked.shape)}"
+        )
+    if stacked.shape[0] < 2:
+        raise ValueError(
+            f"states trajectory must contain at least 2 steps, got T={stacked.shape[0]}"
+        )
+    if not bool(torch.isfinite(stacked).all()):
+        raise ValueError("states contains non-finite values (NaN or Inf)")
+    return stacked.contiguous()
+
+
+def compute_per_square_loop_delta(
+    states: Sequence[np.ndarray | torch.Tensor] | np.ndarray | torch.Tensor,
+    *,
+    mode: str = "cumulative_step_delta",
+) -> np.ndarray:
+    """Compute unsupervised per-square loop-delta salience scores ``(B, S)`` (INTERP #7c-v2).
+
+    - ``"cumulative_step_delta"`` (default): exact match to INTERP #7c-v2
+      ``compute_step_deltas(states)["per_square_deltas"].sum(dim=1)``.
+    - ``"net_displacement"``: ``||h^{(R)} - h^{(0)}||_2`` per square.
+    - ``"last_step"``: ``||h^{(R)} - h^{(R-1)}||_2`` per square.
+    """
+    if mode not in _VALID_LOOP_DELTA_MODES:
+        raise ValueError(f"mode must be one of {sorted(_VALID_LOOP_DELTA_MODES)}, got {mode!r}")
+
+    h = _stack_trajectory_to_4d_tensor(states)  # (T, B, S, D)
+    if mode == "cumulative_step_delta":
+        per_sq = compute_step_deltas(h)["per_square_deltas"]  # (B, R, S)
+        scores = per_sq.sum(dim=1).to(dtype=torch.float64).cpu().numpy()
+    elif mode == "net_displacement":
+        diff = (h[-1] - h[0]).to(dtype=torch.float64)
+        scores = diff.norm(dim=-1).cpu().numpy()
+    else:
+        diff = (h[-1] - h[-2]).to(dtype=torch.float64)
+        scores = diff.norm(dim=-1).cpu().numpy()
+    return np.ascontiguousarray(scores, dtype=np.float64)
+
+
+def select_topk_squares(
+    square_scores: np.ndarray | torch.Tensor,
+    *,
+    k: int = 8,
+    largest: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministically select Top-k (or Bottom-k) square indices and boolean mask ``(B, S)``.
+
+    Uses stable ``mergesort`` tie-breaking (lowest square index wins ties).
+    """
+    scores = (
+        square_scores.detach().to(device="cpu", dtype=torch.float64).numpy()
+        if isinstance(square_scores, torch.Tensor)
+        else np.asarray(square_scores, dtype=np.float64)
+    )
+    if scores.ndim != 2:
+        raise ValueError(f"square_scores must be 2D (B, S), got shape {scores.shape}")
+    batch_size, num_squares = scores.shape
+    if batch_size < 1 or num_squares < 1:
+        raise ValueError(f"square_scores must be non-empty, got shape {scores.shape}")
+    if not np.all(np.isfinite(scores)):
+        raise ValueError("square_scores contains non-finite values (NaN or Inf)")
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)):
+        raise ValueError(f"k must be an integer, got {k!r}")
+    k_int = int(k)
+    if k_int < 1 or k_int > num_squares:
+        raise ValueError(f"k must be in [1, {num_squares}], got {k_int}")
+
+    order_key = -scores if largest else scores
+    indices = np.argsort(order_key, axis=-1, kind="mergesort")[:, :k_int].astype(
+        np.int64, copy=False
+    )
+    mask = np.zeros((batch_size, num_squares), dtype=bool)
+    np.put_along_axis(mask, indices, True, axis=-1)
+    return np.ascontiguousarray(indices, dtype=np.int64), np.ascontiguousarray(mask, dtype=bool)
+
+
+def sample_random_square_masks(
+    batch_size: int,
+    *,
+    k: int = 8,
+    num_squares: int = 64,
+    seed: int = 0,
+) -> np.ndarray:
+    """Deterministically sample ``k`` distinct squares per board without replacement."""
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+    if num_squares < 1:
+        raise ValueError(f"num_squares must be >= 1, got {num_squares}")
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)):
+        raise ValueError(f"k must be an integer, got {k!r}")
+    k_int = int(k)
+    if k_int < 1 or k_int > num_squares:
+        raise ValueError(f"k must be in [1, {num_squares}], got {k_int}")
+
+    rng = np.random.default_rng(seed)
+    masks = np.zeros((batch_size, num_squares), dtype=bool)
+    for idx in range(batch_size):
+        chosen = rng.choice(num_squares, size=k_int, replace=False)
+        masks[idx, chosen] = True
+    return masks
+
+
+def blend_square_states(
+    base_states: np.ndarray | torch.Tensor,
+    donor_mapped_states: np.ndarray | torch.Tensor,
+    square_mask: np.ndarray | torch.Tensor,
+) -> np.ndarray:
+    """Splice ``donor_mapped_states`` onto ``base_states`` strictly at ``square_mask == True``."""
+    base = _to_state_tensor(base_states).numpy()
+    donor = _to_state_tensor(donor_mapped_states).numpy()
+    if base.shape != donor.shape:
+        raise ValueError(
+            f"State shape mismatch: base_states {base.shape} vs donor_mapped_states {donor.shape}"
+        )
+    mask = (
+        square_mask.detach().to(device="cpu", dtype=torch.bool).numpy()
+        if isinstance(square_mask, torch.Tensor)
+        else np.asarray(square_mask, dtype=bool)
+    )
+    if mask.ndim != 2 or mask.shape != base.shape[:2]:
+        raise ValueError(f"square_mask must have shape {base.shape[:2]}, got {mask.shape}")
+    return np.ascontiguousarray(np.where(mask[..., None], donor, base), dtype=np.float32)
+
+
+def _compute_move_square_coverage(
+    square_mask: np.ndarray,
+    move_indices: torch.Tensor,
+) -> dict[str, float]:
+    """Compute fraction of boards whose move's from-square, to-square, or both fall inside ``square_mask``."""
+    batch_n = int(square_mask.shape[0])
+    moves_np = move_indices.detach().cpu().numpy().astype(np.int64, copy=False)
+    from_sq = np.array([MOVE_FROM_SQ[int(m)] for m in moves_np], dtype=np.int64)
+    to_sq = np.array([MOVE_TO_SQ[int(m)] for m in moves_np], dtype=np.int64)
+    row_idx = np.arange(batch_n, dtype=np.int64)
+    from_in = square_mask[row_idx, from_sq]
+    to_in = square_mask[row_idx, to_sq]
+    return {
+        "from_sq_in_mask_rate": float(np.mean(from_in)),
+        "to_sq_in_mask_rate": float(np.mean(to_in)),
+        "either_sq_in_mask_rate": float(np.mean(from_in | to_in)),
+        "both_sq_in_mask_rate": float(np.mean(from_in & to_in)),
+    }
+
+
+def _eval_localized_counterfactual_metrics(
+    swap_outputs: dict[str, torch.Tensor],
+    *,
+    source_B_logits: torch.Tensor,
+    recipient_A_logits: torch.Tensor,
+    best_moves_B: torch.Tensor,
+    legal_masks_A: torch.Tensor | None,
+    legal_masks_B: torch.Tensor | None,
+    source_B_wdl: torch.Tensor | None,
+    square_mask: np.ndarray,
+    source_label: str,
+) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """Compute discrete + continuous counterfactual surgery metrics and per-board diagnostic arrays."""
+    metrics = _eval_counterfactual_metrics(
+        swap_outputs,
+        source_B_logits=source_B_logits,
+        recipient_A_logits=recipient_A_logits,
+        best_moves_B=best_moves_B,
+        legal_masks_A=legal_masks_A,
+        legal_masks_B=legal_masks_B,
+        source_B_wdl=source_B_wdl,
+        source_label=source_label,
+    )
+
+    swap_logits = swap_outputs["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+    src_B_top1 = _mask_policy_logits(source_B_logits, legal_masks_B).argmax(dim=-1)
+
+    swap_logp_B = F.log_softmax(_mask_policy_logits(swap_logits, legal_masks_B), dim=-1)
+    recip_A_logp_B = F.log_softmax(_mask_policy_logits(recipient_A_logits, legal_masks_B), dim=-1)
+    swap_probs_B = swap_logp_B.exp()
+    recip_A_probs_B = recip_A_logp_B.exp()
+
+    gather_idx = src_B_top1.unsqueeze(1)
+    prob_graft = swap_probs_B.gather(1, gather_idx).squeeze(1)
+    prob_recip_A = recip_A_probs_B.gather(1, gather_idx).squeeze(1)
+    delta_prob = prob_graft - prob_recip_A
+    logp_shift = swap_logp_B.gather(1, gather_idx).squeeze(1) - recip_A_logp_B.gather(
+        1, gather_idx
+    ).squeeze(1)
+
+    kl_src_to_swap = _per_board_policy_kl(source_B_logits, swap_logits, legal_masks_B)
+    kl_src_to_recip_A = _per_board_policy_kl(source_B_logits, recipient_A_logits, legal_masks_B)
+    kl_reduction = kl_src_to_recip_A - kl_src_to_swap
+
+    raw_prob_graft = F.softmax(swap_logits, dim=-1).gather(1, gather_idx).squeeze(1)
+    raw_prob_recip_A = F.softmax(recipient_A_logits, dim=-1).gather(1, gather_idx).squeeze(1)
+    delta_raw_prob = raw_prob_graft - raw_prob_recip_A
+
+    src_cov = _compute_move_square_coverage(square_mask, src_B_top1)
+    sf_cov = _compute_move_square_coverage(square_mask, best_moves_B)
+
+    metrics[f"mean_prob_{source_label}_B_top1_on_B"] = float(prob_graft.mean().item())
+    metrics[f"mean_prob_recipient_A_for_{source_label}_B_top1_on_B"] = float(
+        prob_recip_A.mean().item()
+    )
+    metrics[f"delta_prob_{source_label}_B_top1_on_B"] = float(delta_prob.mean().item())
+    metrics[f"mean_logp_shift_{source_label}_B_top1"] = float(logp_shift.mean().item())
+    metrics[f"kl_{source_label}_B_to_graft"] = float(kl_src_to_swap.mean().item())
+    metrics[f"kl_{source_label}_B_to_recipient_A"] = float(kl_src_to_recip_A.mean().item())
+    metrics["kl_reduction_vs_recipient_A"] = float(kl_reduction.mean().item())
+    metrics[f"raw_prob_{source_label}_B_top1"] = float(raw_prob_graft.mean().item())
+    metrics[f"delta_raw_prob_{source_label}_B_top1"] = float(delta_raw_prob.mean().item())
+    metrics["pv_from_to_coverage"] = {
+        f"{source_label}_top1_from_sq_in_mask_rate": src_cov["from_sq_in_mask_rate"],
+        f"{source_label}_top1_to_sq_in_mask_rate": src_cov["to_sq_in_mask_rate"],
+        f"{source_label}_top1_either_sq_in_mask_rate": src_cov["either_sq_in_mask_rate"],
+        f"{source_label}_top1_both_sq_in_mask_rate": src_cov["both_sq_in_mask_rate"],
+        "stockfish_B_from_sq_in_mask_rate": sf_cov["from_sq_in_mask_rate"],
+        "stockfish_B_to_sq_in_mask_rate": sf_cov["to_sq_in_mask_rate"],
+        "stockfish_B_either_sq_in_mask_rate": sf_cov["either_sq_in_mask_rate"],
+        "stockfish_B_both_sq_in_mask_rate": sf_cov["both_sq_in_mask_rate"],
+    }
+
+    per_board = {
+        "delta_prob": delta_prob.numpy(),
+        "kl_reduction": kl_reduction.numpy(),
+    }
+    return metrics, per_board
+
+
+def _aggregate_seed_metric_dicts(
+    seed_results: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute element-wise ``mean`` and ``std`` across multi-seed metric dictionaries."""
+    mean_out: dict[str, Any] = {}
+    std_out: dict[str, Any] = {}
+    first = seed_results[0]
+    for key, val in first.items():
+        if key == "seed":
+            continue
+        if isinstance(val, dict):
+            sub_mean, sub_std = _aggregate_seed_metric_dicts([r[key] for r in seed_results])
+            mean_out[key] = sub_mean
+            std_out[key] = sub_std
+        elif isinstance(val, (int, float)) and not isinstance(val, bool):
+            arr = np.array([float(r[key]) for r in seed_results], dtype=np.float64)
+            mean_out[key] = float(np.mean(arr))
+            std_out[key] = float(np.std(arr, ddof=0))
+        elif val is None:
+            mean_out[key] = None
+            std_out[key] = None
+    return mean_out, std_out
+
+
+def evaluate_localized_surgery(
+    recipient_model: nn.Module,
+    board_planes: torch.Tensor | np.ndarray,
+    donor_test_states: np.ndarray | torch.Tensor,
+    recipient_test_states: np.ndarray | torch.Tensor,
+    platos_key: PlatosKeyTransform,
+    donor_square_scores: np.ndarray | torch.Tensor,
+    *,
+    inject_at: int | str,
+    best_move_idx: torch.Tensor | np.ndarray | Sequence[int],
+    donor_native_outputs: dict[str, torch.Tensor],
+    recipient_native_outputs: dict[str, torch.Tensor],
+    k_squares: int = 8,
+    random_seeds: Sequence[int] = (0, 1, 2, 3, 4),
+    same_board_random_seeds: Sequence[int] | None = None,
+    include_bottom_k: bool = True,
+    include_same_board: bool = True,
+    legal_masks: torch.Tensor | np.ndarray | None = None,
+    wdl_targets: torch.Tensor | np.ndarray | None = None,
+    total_loops: int | None = None,
+    device: str | torch.device = "cpu",
+    batch_size: int = 64,
+    amp_dtype: str = "none",
+    counterfactual_shift: int = 1,
+) -> dict[str, Any]:
+    """Run localized square-selective Plato's Key surgery (INTERP #9c-v2).
+
+    Splices ONLY ``k_squares`` mapped donor square states into the recipient's
+    native state via genuine (non-equivariant) :func:`forward_from_graft` calls
+    under four controlled conditions:
+
+    1. ``top_k_pv``: Donor Board B's Top-k unsupervised loop-delta PV squares.
+    2. ``random_k``: Multi-seed uniformly sampled ``k`` squares (``mean +- std``
+       + exact one-sided :func:`mann_whitney_u` p-value vs ``top_k_pv``).
+    3. ``bottom_k`` (optional): Donor Board B's ``k`` quietest squares.
+    4. ``all_64`` & ``self_swap_{top_k,all_64}``: Full-board and native
+       self-swap causal ceilings.
+
+    Optionally also evaluates same-board ``A -> A`` sparse injection.
+    """
+    if len(random_seeds) < 1:
+        raise ValueError("random_seeds must contain at least one seed")
+    sb_seeds = tuple(random_seeds if same_board_random_seeds is None else same_board_random_seeds)
+    if include_same_board and len(sb_seeds) < 1:
+        raise ValueError("same_board_random_seeds must contain at least one seed")
+
+    x_boards = _to_board_tensor(board_planes)
+    d_states_np = _to_state_tensor(donor_test_states).numpy()
+    r_states_np = _to_state_tensor(recipient_test_states).numpy()
+    batch_n, num_squares, _ = r_states_np.shape
+    if x_boards.shape[0] != batch_n or d_states_np.shape[0] != batch_n:
+        raise ValueError(
+            f"Batch size mismatch: boards={x_boards.shape[0]}, donor={d_states_np.shape[0]}, "
+            f"recipient={batch_n}"
+        )
+
+    scores_np = (
+        donor_square_scores.detach().to(device="cpu", dtype=torch.float64).numpy()
+        if isinstance(donor_square_scores, torch.Tensor)
+        else np.asarray(donor_square_scores, dtype=np.float64)
+    )
+    if scores_np.shape != (batch_n, num_squares):
+        raise ValueError(
+            f"donor_square_scores must have shape ({batch_n}, {num_squares}), got {scores_np.shape}"
+        )
+    if not np.all(np.isfinite(scores_np)):
+        raise ValueError("donor_square_scores contains non-finite values (NaN or Inf)")
+
+    donor_logits = (
+        donor_native_outputs["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+    )
+    recip_logits = (
+        recipient_native_outputs["policy_logits"].detach().to(device="cpu", dtype=torch.float64)
+    )
+    vocab_size = int(recip_logits.shape[1])
+    best_moves = _normalize_best_moves(best_move_idx, batch_n)
+    masks_t = _normalize_optional_mask(legal_masks, batch_n, vocab_size)
+    wdl_classes = _normalize_wdl_target_classes(wdl_targets, batch_n)
+
+    donor_wdl = (
+        donor_native_outputs["wdl_logits"].detach().to(device="cpu", dtype=torch.float64)
+        if "wdl_logits" in donor_native_outputs
+        else None
+    )
+    recip_wdl = (
+        recipient_native_outputs["wdl_logits"].detach().to(device="cpu", dtype=torch.float64)
+        if "wdl_logits" in recipient_native_outputs
+        else None
+    )
+
+    donor_masked = _mask_policy_logits(donor_logits, masks_t)
+    recip_masked = _mask_policy_logits(recip_logits, masks_t)
+    donor_top1 = donor_masked.argmax(dim=-1)
+    recip_top1 = recip_masked.argmax(dim=-1)
+    recip_native_acc = float((recip_top1 == best_moves).double().mean().item())
+    recip_native_raw_acc = float((recip_logits.argmax(dim=-1) == best_moves).double().mean().item())
+
+    native_baselines: dict[str, Any] = {
+        "donor_top1_acc": float((donor_top1 == best_moves).double().mean().item()),
+        "recipient_top1_acc": recip_native_acc,
+        "donor_recipient_top1_agreement": float((donor_top1 == recip_top1).double().mean().item()),
+        "kl_donor_to_recipient": _mean_policy_kl(donor_logits, recip_logits, masks_t),
+    }
+
+    mapped_A = np.asarray(platos_key.transform(d_states_np), dtype=np.float32)
+    all_true_mask = np.ones((batch_n, num_squares), dtype=bool)
+
+    run_cf = batch_n >= 2
+    shift = int(counterfactual_shift) % batch_n if run_cf else 0
+    if run_cf and shift == 0:
+        shift = 1
+
+    counterfactual_section: dict[str, Any]
+    if run_cf:
+        mapped_B = np.roll(mapped_A, shift=shift, axis=0)
+        recip_B = np.roll(r_states_np, shift=shift, axis=0)
+        scores_B = np.roll(scores_np, shift=shift, axis=0)
+        best_moves_B = torch.roll(best_moves, shifts=shift, dims=0)
+        masks_B = torch.roll(masks_t, shifts=shift, dims=0) if masks_t is not None else None
+        donor_logits_B = torch.roll(donor_logits, shifts=shift, dims=0)
+        recip_logits_B = torch.roll(recip_logits, shifts=shift, dims=0)
+        donor_wdl_B = torch.roll(donor_wdl, shifts=shift, dims=0) if donor_wdl is not None else None
+        recip_wdl_B = torch.roll(recip_wdl, shifts=shift, dims=0) if recip_wdl is not None else None
+
+        _, top_k_mask_B = select_topk_squares(scores_B, k=k_squares, largest=True)
+
+        def _run_cf_condition(
+            source_states_B: np.ndarray,
+            sq_mask: np.ndarray,
+            *,
+            source_B_logits: torch.Tensor,
+            source_B_wdl: torch.Tensor | None,
+            source_label: str,
+        ) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+            blended = blend_square_states(r_states_np, source_states_B, sq_mask)
+            out = forward_from_graft(
+                recipient_model,
+                x_boards,
+                blended,
+                inject_at=inject_at,
+                total_loops=total_loops,
+                device=device,
+                batch_size=batch_size,
+                amp_dtype=amp_dtype,
+            )
+            return _eval_localized_counterfactual_metrics(
+                out,
+                source_B_logits=source_B_logits,
+                recipient_A_logits=recip_logits,
+                best_moves_B=best_moves_B,
+                legal_masks_A=masks_t,
+                legal_masks_B=masks_B,
+                source_B_wdl=source_B_wdl,
+                square_mask=sq_mask,
+                source_label=source_label,
+            )
+
+        # Self-swap ceilings (Recipient(B) -> Recipient(A))
+        self_swap_all64, _ = _run_cf_condition(
+            recip_B,
+            all_true_mask,
+            source_B_logits=recip_logits_B,
+            source_B_wdl=recip_wdl_B,
+            source_label="recipient",
+        )
+        self_swap_top_k, _ = _run_cf_condition(
+            recip_B,
+            top_k_mask_B,
+            source_B_logits=recip_logits_B,
+            source_B_wdl=recip_wdl_B,
+            source_label="recipient",
+        )
+
+        # Donor conditions: all_64, top_k_pv, multi-seed random_k, optional bottom_k
+        all_64_cf, _ = _run_cf_condition(
+            mapped_B,
+            all_true_mask,
+            source_B_logits=donor_logits_B,
+            source_B_wdl=donor_wdl_B,
+            source_label="donor",
+        )
+        top_k_cf, top_k_pb = _run_cf_condition(
+            mapped_B,
+            top_k_mask_B,
+            source_B_logits=donor_logits_B,
+            source_B_wdl=donor_wdl_B,
+            source_label="donor",
+        )
+
+        rand_seed_dicts: list[dict[str, Any]] = []
+        rand_dp_list: list[np.ndarray] = []
+        rand_kl_list: list[np.ndarray] = []
+        for s_val in random_seeds:
+            r_mask = sample_random_square_masks(
+                batch_n, k=k_squares, num_squares=num_squares, seed=int(s_val)
+            )
+            r_metrics, r_pb = _run_cf_condition(
+                mapped_B,
+                r_mask,
+                source_B_logits=donor_logits_B,
+                source_B_wdl=donor_wdl_B,
+                source_label="donor",
+            )
+            r_metrics["seed"] = int(s_val)
+            rand_seed_dicts.append(r_metrics)
+            rand_dp_list.append(r_pb["delta_prob"])
+            rand_kl_list.append(r_pb["kl_reduction"])
+
+        rand_mean, rand_std = _aggregate_seed_metric_dicts(rand_seed_dicts)
+        rand_dp_board_mean = np.mean(np.stack(rand_dp_list, axis=0), axis=0)
+        rand_kl_board_mean = np.mean(np.stack(rand_kl_list, axis=0), axis=0)
+
+        mwu_dp_u, mwu_dp_p = mann_whitney_u(
+            top_k_pb["delta_prob"], rand_dp_board_mean, alternative="greater"
+        )
+        mwu_kl_u, mwu_kl_p = mann_whitney_u(
+            top_k_pb["kl_reduction"], rand_kl_board_mean, alternative="greater"
+        )
+
+        stat_tests: dict[str, Any] = {
+            "top_k_vs_random_k_delta_prob_mwu": {
+                "u_stat": mwu_dp_u,
+                "p_value": mwu_dp_p,
+                "alternative": "greater",
+            },
+            "top_k_vs_random_k_kl_reduction_mwu": {
+                "u_stat": mwu_kl_u,
+                "p_value": mwu_kl_p,
+                "alternative": "greater",
+            },
+            "top_k_vs_random_k_paired_win_rate_delta_prob": float(
+                np.mean(top_k_pb["delta_prob"] > rand_dp_board_mean)
+            ),
+            "top_k_vs_random_k_paired_win_rate_kl_reduction": float(
+                np.mean(top_k_pb["kl_reduction"] > rand_kl_board_mean)
+            ),
+        }
+
+        bottom_k_cf: dict[str, Any] | None = None
+        if include_bottom_k:
+            _, bottom_k_mask_B = select_topk_squares(scores_B, k=k_squares, largest=False)
+            bottom_k_cf, bottom_k_pb = _run_cf_condition(
+                mapped_B,
+                bottom_k_mask_B,
+                source_B_logits=donor_logits_B,
+                source_B_wdl=donor_wdl_B,
+                source_label="donor",
+            )
+            bot_dp_u, bot_dp_p = mann_whitney_u(
+                top_k_pb["delta_prob"], bottom_k_pb["delta_prob"], alternative="greater"
+            )
+            bot_kl_u, bot_kl_p = mann_whitney_u(
+                top_k_pb["kl_reduction"], bottom_k_pb["kl_reduction"], alternative="greater"
+            )
+            stat_tests["top_k_vs_bottom_k_delta_prob_mwu"] = {
+                "u_stat": bot_dp_u,
+                "p_value": bot_dp_p,
+                "alternative": "greater",
+            }
+            stat_tests["top_k_vs_bottom_k_kl_reduction_mwu"] = {
+                "u_stat": bot_kl_u,
+                "p_value": bot_kl_p,
+                "alternative": "greater",
+            }
+
+        localization_summary = {
+            "k_squares": int(k_squares),
+            "fraction_of_board": float(k_squares / num_squares),
+            "top_k_vs_random_k_ratio": {
+                "legal_on_B_matches_donor_B": _safe_ratio(
+                    top_k_cf["legal_on_B_matches_donor_B"],
+                    rand_mean["legal_on_B_matches_donor_B"],
+                ),
+                "legal_on_A_flipped_from_recipient_A": _safe_ratio(
+                    top_k_cf["legal_on_A_flipped_from_recipient_A"],
+                    rand_mean["legal_on_A_flipped_from_recipient_A"],
+                ),
+                "delta_prob_donor_B_top1_on_B": _safe_ratio(
+                    top_k_cf["delta_prob_donor_B_top1_on_B"],
+                    rand_mean["delta_prob_donor_B_top1_on_B"],
+                ),
+                "kl_reduction_vs_recipient_A": _safe_ratio(
+                    top_k_cf["kl_reduction_vs_recipient_A"],
+                    rand_mean["kl_reduction_vs_recipient_A"],
+                ),
+                "raw_prob_donor_B_top1": _safe_ratio(
+                    top_k_cf["raw_prob_donor_B_top1"],
+                    rand_mean["raw_prob_donor_B_top1"],
+                ),
+            },
+            "top_k_pct_of_all64": {
+                "legal_on_B_matches_donor_B": _safe_pct(
+                    top_k_cf["legal_on_B_matches_donor_B"],
+                    all_64_cf["legal_on_B_matches_donor_B"],
+                ),
+                "legal_on_A_flipped_from_recipient_A": _safe_pct(
+                    top_k_cf["legal_on_A_flipped_from_recipient_A"],
+                    all_64_cf["legal_on_A_flipped_from_recipient_A"],
+                ),
+                "delta_prob_donor_B_top1_on_B": _safe_pct(
+                    top_k_cf["delta_prob_donor_B_top1_on_B"],
+                    all_64_cf["delta_prob_donor_B_top1_on_B"],
+                ),
+                "kl_reduction_vs_recipient_A": _safe_pct(
+                    top_k_cf["kl_reduction_vs_recipient_A"],
+                    all_64_cf["kl_reduction_vs_recipient_A"],
+                ),
+                "raw_prob_donor_B_top1": _safe_pct(
+                    top_k_cf["raw_prob_donor_B_top1"],
+                    all_64_cf["raw_prob_donor_B_top1"],
+                ),
+            },
+            "top_k_pct_of_self_swap_top_k": {
+                "legal_on_B_matches_source_B": _safe_pct(
+                    top_k_cf["legal_on_B_matches_donor_B"],
+                    self_swap_top_k["legal_on_B_matches_recipient_B"],
+                ),
+                "delta_prob_source_B_top1_on_B": _safe_pct(
+                    top_k_cf["delta_prob_donor_B_top1_on_B"],
+                    self_swap_top_k["delta_prob_recipient_B_top1_on_B"],
+                ),
+                "kl_reduction_vs_recipient_A": _safe_pct(
+                    top_k_cf["kl_reduction_vs_recipient_A"],
+                    self_swap_top_k["kl_reduction_vs_recipient_A"],
+                ),
+            },
+            "statistical_tests": stat_tests,
+        }
+
+        counterfactual_section = {
+            "top_k_pv": top_k_cf,
+            "random_k": {
+                "seeds": [int(s) for s in random_seeds],
+                "mean": rand_mean,
+                "std": rand_std,
+                "per_seed": rand_seed_dicts,
+            },
+            "all_64": all_64_cf,
+            "self_swap_top_k": self_swap_top_k,
+            "self_swap_all_64": self_swap_all64,
+            "localization_summary": localization_summary,
+        }
+        if bottom_k_cf is not None:
+            counterfactual_section["bottom_k"] = bottom_k_cf
+    else:
+        counterfactual_section = {"skipped": True, "reason": "need_at_least_2_boards"}
+
+    same_board_section: dict[str, Any] | None = None
+    if include_same_board:
+        _, top_k_mask_A = select_topk_squares(scores_np, k=k_squares, largest=True)
+
+        def _run_sb_condition(sq_mask: np.ndarray) -> dict[str, Any]:
+            blended = blend_square_states(r_states_np, mapped_A, sq_mask)
+            out = forward_from_graft(
+                recipient_model,
+                x_boards,
+                blended,
+                inject_at=inject_at,
+                total_loops=total_loops,
+                device=device,
+                batch_size=batch_size,
+                amp_dtype=amp_dtype,
+            )
+            fb = _eval_full_board_metrics(
+                out,
+                best_moves=best_moves,
+                donor_logits=donor_logits,
+                recipient_logits=recip_logits,
+                donor_wdl=donor_wdl,
+                recipient_wdl=recip_wdl,
+                legal_masks=masks_t,
+                wdl_classes=wdl_classes,
+                recipient_native_top1_acc=recip_native_acc,
+                recipient_native_unconstrained_acc=recip_native_raw_acc,
+            )
+            cov = _compute_move_square_coverage(sq_mask, donor_top1)
+            fb["donor_top1_from_sq_in_mask_rate"] = cov["from_sq_in_mask_rate"]
+            fb["donor_top1_to_sq_in_mask_rate"] = cov["to_sq_in_mask_rate"]
+            return fb
+
+        sb_all64 = _run_sb_condition(all_true_mask)
+        sb_top_k = _run_sb_condition(top_k_mask_A)
+        sb_rand_dicts: list[dict[str, Any]] = []
+        for s_val in sb_seeds:
+            r_mask_A = sample_random_square_masks(
+                batch_n, k=k_squares, num_squares=num_squares, seed=int(s_val)
+            )
+            sb_r = _run_sb_condition(r_mask_A)
+            sb_r["seed"] = int(s_val)
+            sb_rand_dicts.append(sb_r)
+        sb_rand_mean, sb_rand_std = _aggregate_seed_metric_dicts(sb_rand_dicts)
+
+        same_board_section = {
+            "top_k_pv": sb_top_k,
+            "random_k": {
+                "seeds": [int(s) for s in sb_seeds],
+                "mean": sb_rand_mean,
+                "std": sb_rand_std,
+                "per_seed": sb_rand_dicts,
+            },
+            "all_64": sb_all64,
+        }
+        if include_bottom_k:
+            _, bottom_k_mask_A = select_topk_squares(scores_np, k=k_squares, largest=False)
+            same_board_section["bottom_k"] = _run_sb_condition(bottom_k_mask_A)
+
+    looped = is_looped_model(recipient_model)
+    resolved_loops = (
+        (int(recipient_model.config.default_loops) if total_loops is None else int(total_loops))
+        if looped
+        else len(recipient_model.blocks)
+    )
+
+    result: dict[str, Any] = {
+        "num_test_boards": int(batch_n),
+        "k_squares": int(k_squares),
+        "inject_at": format_tap_key(inject_at, looped=looped),
+        "inject_index": parse_tap_index(inject_at),
+        "recipient_is_looped": looped,
+        "total_loops": resolved_loops,
+        "d_donor": platos_key.d_donor,
+        "d_recipient": platos_key.d_recipient,
+        "is_cross_scale": platos_key.d_donor != platos_key.d_recipient,
+        "transform": platos_key.to_dict(),
+        "native_baselines": native_baselines,
+        "counterfactual": counterfactual_section,
+    }
+    if same_board_section is not None:
+        result["same_board"] = same_board_section
     return result
