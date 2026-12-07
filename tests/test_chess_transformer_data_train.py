@@ -1508,3 +1508,267 @@ class TestStageAFixesRegressions:
         assert rep["best_val_loss"] is not None
         assert rep["exported_safetensors"] == str(st_out)
         assert rep["exported_ref_logits"] == str(ref_out)
+
+
+class TestRandomizedHorizonAndPuzzleExclusion:
+    def test_sample_training_horizon_modes(self) -> None:
+        from chessfm.chess_transformer.train import sample_training_horizon
+
+        model_cfg = get_config("loop_tiny_test")
+        # fixed
+        cfg_fixed = TrainConfig(
+            model_preset="loop_tiny_test",
+            looped_mode=True,
+            num_loops=4,
+            horizon_sampling="fixed",
+        )
+        assert sample_training_horizon(cfg_fixed, model_cfg) == 4
+
+        # uniform over choices
+        cfg_unif = TrainConfig(
+            model_preset="loop_tiny_test",
+            looped_mode=True,
+            horizon_sampling="uniform",
+            horizon_choices=(2, 4, 6),
+        )
+        g1 = torch.Generator().manual_seed(99)
+        g2 = torch.Generator().manual_seed(99)
+        draws1 = [sample_training_horizon(cfg_unif, model_cfg, g1) for _ in range(30)]
+        draws2 = [sample_training_horizon(cfg_unif, model_cfg, g2) for _ in range(30)]
+        assert draws1 == draws2
+        assert set(draws1).issubset({2, 4, 6})
+        assert len(set(draws1)) > 1
+
+        # pln continuous bounds
+        cfg_pln = TrainConfig(
+            model_preset="loop_tiny_test",
+            looped_mode=True,
+            horizon_sampling="pln",
+            min_train_loops=2,
+            max_train_loops=8,
+            pln_mean_loops=5.0,
+            pln_sigma=0.45,
+        )
+        g3 = torch.Generator().manual_seed(123)
+        pln_draws = [sample_training_horizon(cfg_pln, model_cfg, g3) for _ in range(40)]
+        assert all(2 <= r <= 8 for r in pln_draws)
+
+        # discrete_pln snapping
+        cfg_dpln = TrainConfig(
+            model_preset="loop_tiny_test",
+            looped_mode=True,
+            horizon_sampling="discrete_pln",
+            min_train_loops=2,
+            max_train_loops=8,
+            pln_mean_loops=6.0,
+            pln_sigma=0.45,
+            horizon_choices=(2, 4, 6, 8),
+        )
+        g4 = torch.Generator().manual_seed(77)
+        dpln_draws = [sample_training_horizon(cfg_dpln, model_cfg, g4) for _ in range(50)]
+        assert set(dpln_draws).issubset({2, 4, 6, 8})
+        assert len(set(dpln_draws)) >= 2
+
+        with pytest.raises(ValueError, match="resume_from or init_from"):
+            TrainConfig(resume_from="a.pt", init_from="b.safetensors")
+
+    def test_fast_loader_excludes_puzzle_positions(self, tmp_path: Path) -> None:
+        from chessfm.chess_transformer.data import (
+            FastShardBatchLoader,
+            load_puzzle_exclude_keys_csv,
+        )
+
+        # Build a shard containing START_FEN + 3 other positions
+        shard_path = tmp_path / "shard_000.bin"
+        recs = _make_sample_records(8)
+        write_shard_atomic(recs, shard_path)
+
+        # Create a mini puzzle CSV containing START_FEN (so 2 of 8 records match!)
+        puz_csv = tmp_path / "mini_puzzles.csv"
+        puz_csv.write_text(
+            f"PuzzleId,FEN,Moves,Rating\np0001,{START_FEN},e2e4 e7e5,1500\n",
+            encoding="utf-8",
+        )
+        exclude_keys = load_puzzle_exclude_keys_csv(puz_csv)
+        assert len(exclude_keys) >= 2
+
+        loader = FastShardBatchLoader(
+            [shard_path],
+            batch_size=3,
+            seed=42,
+            shuffle=False,
+            unpack_on_device=True,
+            infinite=False,
+            exclude_board_keys=exclude_keys,
+        )
+        batches = list(loader)
+        total_yielded = sum(int(raw["board_nibbles"].shape[0]) for raw, _ in batches)
+        assert loader.excluded_records_count == 2
+        assert total_yielded == 6
+
+    def test_pln_init_from_deep_sup_and_single_pass_eval_parity(self, tmp_path: Path) -> None:
+        from chessfm.chess_transformer.looped_model import LoopChessTransformer
+        from chessfm.chess_transformer.train import export_model_safetensors
+        from scripts.eval_pln_r8_compare import run_single_pass_val_shard_sweep
+
+        data_dir = tmp_path / "shards"
+        data_dir.mkdir()
+        write_shard_atomic(_make_sample_records(8), data_dir / "shard_000.bin")
+        write_shard_atomic(_make_sample_records(8), data_dir / "shard_001.bin")
+        val_path = data_dir / "val_shard.bin"
+        write_shard_atomic(_make_sample_records(8), val_path)
+
+        puz_csv = tmp_path / "mini_puzzles.csv"
+        puz_csv.write_text(
+            f"PuzzleId,FEN,Moves,Rating\np0001,{START_FEN},e2e4 e7e5,1500\n",
+            encoding="utf-8",
+        )
+
+        # Save initial loop_tiny_test weights
+        base_cfg = get_config("loop_tiny_test")
+        base_model = LoopChessTransformer(base_cfg)
+        init_st = tmp_path / "init_loop.safetensors"
+        export_model_safetensors(base_model, init_st)
+
+        out_dir = tmp_path / "pln_out"
+        pln_st = out_dir / "pln_final.safetensors"
+        report_out = out_dir / "train_report.json"
+
+        res = train_main(
+            [
+                "--data-dir",
+                str(data_dir),
+                "--shard-start",
+                "1",
+                "--exclude-puzzles-csv",
+                str(puz_csv),
+                "--preset",
+                "loop_tiny_test",
+                "--looped",
+                "--loop-regime",
+                "ouro_halt",
+                "--num-loops",
+                "4",
+                "--init-from",
+                str(init_st),
+                "--horizon-sampling",
+                "discrete_pln",
+                "--horizon-choices",
+                "2,4,6",
+                "--min-train-loops",
+                "2",
+                "--max-train-loops",
+                "6",
+                "--pln-mean-loops",
+                "4.5",
+                "--deep-sup-weight",
+                "0.5",
+                "--ouro-beta",
+                "0.02",
+                "--optimizer",
+                "adamw",
+                "--lr",
+                "3e-4",
+                "--batch-size",
+                "2",
+                "--steps",
+                "6",
+                "--warmup-steps",
+                "1",
+                "--cooldown-steps",
+                "2",
+                "--val-every",
+                "3",
+                "--val-batches",
+                "1",
+                "--log-every",
+                "2",
+                "--save-every",
+                "0",
+                "--precision",
+                "fp32",
+                "--device",
+                "cpu",
+                "--output-dir",
+                str(out_dir),
+                "--export-safetensors",
+                str(pln_st),
+                "--report-out",
+                str(report_out),
+            ]
+        )
+        assert pln_st.is_file()
+        assert report_out.is_file()
+        rep = json.loads(report_out.read_text(encoding="utf-8"))
+        assert rep["horizon_sampling"] == "discrete_pln"
+        assert rep["deep_sup_weight"] == pytest.approx(0.5)
+        assert sum(rep["horizon_histogram"].values()) == 6
+        assert set(int(k) for k in rep["horizon_histogram"]).issubset({2, 4, 6})
+        assert rep["excluded_records_count"] >= 2
+        assert any("deep_sup_loss" in h for h in res["history"])
+
+        # Verify single-pass val shard sweep matches direct forward_coda parity
+        sweep = run_single_pass_val_shard_sweep(
+            base_model,
+            val_path,
+            loops=[1, 2, 4, 6],
+            device=torch.device("cpu"),
+            max_positions=8,
+            batch_size=4,
+            amp_bf16=False,
+            verify_parity=True,
+        )
+        assert sweep["single_pass_parity_max_abs_diff"] is not None
+        assert sweep["single_pass_parity_max_abs_diff"] < 1e-5
+        assert set(sweep["results_by_loop"].keys()) == {"1", "2", "4", "6"}
+        assert sweep["results_by_loop"]["6"]["mean_halt_depth"] is not None
+
+    def test_wall_clock_adaptive_cooldown_triggers_smooth_cosine_decay(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with pytest.raises(ValueError, match="cooldown_wall_minutes must be positive"):
+            TrainConfig(cooldown_wall_minutes=0.0)
+        with pytest.raises(ValueError, match="strictly less than max_wall_minutes"):
+            TrainConfig(cooldown_wall_minutes=10.0, max_wall_minutes=10.0)
+
+        shard_path = tmp_path / "train.bin"
+        write_shard_atomic(_make_sample_records(8), shard_path)
+        ds = ChessPos64Dataset(shard_path)
+
+        import chessfm.chess_transformer.train as train_mod
+
+        clock = {"t": 0.0}
+
+        def _fake_perf_counter() -> float:
+            clock["t"] += 1.0
+            return clock["t"]
+
+        monkeypatch.setattr(train_mod.time, "perf_counter", _fake_perf_counter)
+
+        cfg = TrainConfig(
+            model_preset="loop_tiny_test",
+            batch_size=2,
+            total_steps=500,
+            warmup_steps=1,
+            cooldown_steps=50,
+            precision="fp32",
+            checkpoint_dir=str(tmp_path / "wall_cd"),
+            save_every=0,
+            log_every=1,
+            looped_mode=True,
+            num_loops=2,
+            device="cpu",
+            use_muon=True,
+            warmup_probe_steps=0,
+            cooldown_wall_minutes=0.05,  # 3.0 simulated sec
+            max_wall_minutes=0.25,  # 15.0 simulated sec
+        )
+        res = run_training(cfg, ds)
+        rep = res["speed_probe_report"]
+        assert rep["wall_cooldown_triggered"] is True
+        assert rep["wall_cooldown_start_step"] is not None
+        assert rep["wall_cooldown_start_step"] >= 2
+        assert rep["effective_total_steps"] < 500
+        assert res["final_step"] <= rep["effective_total_steps"]
+        assert res["final_step"] < 500
+        assert res["history"][-1]["lr_mult"] < 1.0

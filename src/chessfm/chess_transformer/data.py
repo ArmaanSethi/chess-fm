@@ -860,6 +860,19 @@ class ChessPos64Dataset(_TorchDataset):
         return x_planes.squeeze(0), squeezed_targets
 
 
+def load_puzzle_exclude_keys_csv(csv_path: str | Path) -> set[bytes]:
+    """Load all 34-byte canonical ``ChessPos64`` board keys from a DeepMind/Lichess puzzle CSV.
+
+    Indexes every ply (both opponent setup and player moves, with both legal-EP and
+    raw pseudo-legal EP variants) so training shards can strictly exclude all puzzle
+    positions (0.00% overlap).
+    """
+    from chessfm.eval.puzzles import build_puzzle_position_keys, load_puzzles_csv
+
+    puzzles = load_puzzles_csv(csv_path)
+    return set(build_puzzle_position_keys(puzzles, player_plies_only=False).keys())
+
+
 class FastShardBatchLoader:
     """High-throughput memmap block-buffered ``ChessPos64`` batch loader.
 
@@ -867,6 +880,7 @@ class FastShardBatchLoader:
     ``randperm`` over 156M records and bottlenecks H100 at ~1,050 pos/s) with
     sequential OS-friendly memmap block reads, deterministic O(1)-size Gate K3
     cursor state (``get_state`` / ``set_state``), optional background prefetching,
+    optional 34-byte canonical board-key exclusion (e.g. DeepMind 10K puzzles),
     and optional compact raw-tensor mode (``unpack_on_device=True``).
     """
 
@@ -882,6 +896,7 @@ class FastShardBatchLoader:
         prefetch_batches: int = 0,
         pin_memory: bool = False,
         infinite: bool = True,
+        exclude_board_keys: set[bytes] | Sequence[bytes] | None = None,
     ) -> None:
         if isinstance(shard_paths, (str, Path)):
             paths = [Path(shard_paths)]
@@ -905,6 +920,23 @@ class FastShardBatchLoader:
         self.prefetch_batches = int(prefetch_batches)
         self.pin_memory = bool(pin_memory)
         self.infinite = bool(infinite)
+
+        self._exclude_key_set: set[bytes] | None = None
+        self._exclude_prefix_u64: np.ndarray | None = None
+        self.excluded_records_count: int = 0
+        if exclude_board_keys:
+            key_set = set(exclude_board_keys)
+            for k in key_set:
+                if len(k) != 34:
+                    raise ValueError(f"Expected 34-byte canonical board key, got {len(k)} bytes")
+            self._exclude_key_set = key_set
+            self._exclude_prefix_u64 = np.unique(
+                np.fromiter(
+                    (int.from_bytes(k[:8], byteorder="little", signed=False) for k in key_set),
+                    dtype=np.uint64,
+                    count=len(key_set),
+                )
+            )
 
         self._memmaps: list[np.memmap] = []
         self._blocks: list[tuple[int, int, int]] = []
@@ -943,6 +975,34 @@ class FastShardBatchLoader:
 
     def __len__(self) -> int:
         return self._total
+
+    def _filter_excluded_records(self, raw_slice: np.ndarray) -> np.ndarray:
+        """Drop any records whose canonical 34-byte board key is in ``_exclude_key_set``."""
+        if self._exclude_key_set is None or self._exclude_prefix_u64 is None or len(raw_slice) == 0:
+            return raw_slice
+        n_rec = int(raw_slice.shape[0])
+        raw_u8 = raw_slice.view(np.uint8).reshape(n_rec, CHESSPOS64_SIZE)
+        prefixes = np.ascontiguousarray(raw_u8[:, :8]).view("<u8").ravel()
+        idx = np.searchsorted(self._exclude_prefix_u64, prefixes)
+        in_bounds = idx < self._exclude_prefix_u64.size
+        cand_mask = np.zeros(n_rec, dtype=bool)
+        cand_mask[in_bounds] = self._exclude_prefix_u64[idx[in_bounds]] == prefixes[in_bounds]
+        cand_rows = np.flatnonzero(cand_mask)
+        if cand_rows.size == 0:
+            return raw_slice
+
+        keep_mask = np.ones(n_rec, dtype=bool)
+        dropped = 0
+        for r_idx in cand_rows:
+            key_bytes = bytearray(raw_u8[r_idx, :34].tobytes())
+            key_bytes[32] &= 0x1F
+            if bytes(key_bytes) in self._exclude_key_set:
+                keep_mask[r_idx] = False
+                dropped += 1
+        if dropped > 0:
+            self.excluded_records_count += dropped
+            return np.ascontiguousarray(raw_slice[keep_mask], dtype=CHESSPOS64_DTYPE)
+        return raw_slice
 
     def _snapshot_producer_state(self) -> dict[str, Any]:
         return {
@@ -996,6 +1056,8 @@ class FastShardBatchLoader:
             raw_slice = np.array(
                 self._memmaps[shard_idx][start_rec:end_rec], dtype=CHESSPOS64_DTYPE
             )
+            if self._exclude_key_set is not None:
+                raw_slice = self._filter_excluded_records(raw_slice)
             if self.shuffle and len(raw_slice) > 1:
                 rng = np.random.default_rng((self.seed, self._epoch, self._block_cursor))
                 raw_slice = raw_slice[rng.permutation(len(raw_slice))]

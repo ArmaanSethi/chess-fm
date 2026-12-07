@@ -11,18 +11,22 @@
 
 ## Overview
 
-> **Interactive Visual Blog (v1):** [**armaansethi.github.io/chess-fm/blog.html**](https://armaansethi.github.io/chess-fm/blog.html) ([GitHub Edition](docs/BLOG_POST.md)) · **Live Browser Coach:** [armaansethi.github.io/chess-fm](https://armaansethi.github.io/chess-fm/) · **Benchmarks Dashboard:** [dashboard.html](https://armaansethi.github.io/chess-fm/dashboard.html)
+> **Interactive LoopChess Browser Lab (v2):** [**ArmaanSethi.github.io/chess-fm/loopchess.html**](https://ArmaanSethi.github.io/chess-fm/loopchess.html) ([`web/loopchess.html`](web/loopchess.html)) · **Interactive Visual Blog (v1):** [ArmaanSethi.github.io/chess-fm/blog.html](https://ArmaanSethi.github.io/chess-fm/blog.html) ([GitHub Edition](docs/BLOG_POST.md)) · **Live Browser Coach:** [ArmaanSethi.github.io/chess-fm](https://ArmaanSethi.github.io/chess-fm/) · **Benchmarks Dashboard:** [dashboard.html](https://ArmaanSethi.github.io/chess-fm/dashboard.html)
 
-ChessFM spans two open-source generations, both verified end-to-end in CI (**94.8% coverage**, MIT license — full reproducible tables in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+ChessFM spans two open-source generations, both verified end-to-end in CI (**1,250+ Python tests, 94%+ coverage, 72/72 JS tests**, MIT license — full reproducible tables in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
 
-### ChessFM v2 — Chess-Native Dense & Looped Transformers (Trained, Evaluated & Mechanistically Audited)
+### ChessFM v2 — Chess-Native Dense & Looped Transformers (Trained, Search-Scaled & Mechanistically Audited)
 
-Causal text LLMs burn ~99% of their FLOPs on autoregressive English tokens rather than 2D spatial calculation (stalling v1 playing strength at `338.7` de-biased Bradley-Terry Elo). **ChessFM v2** trains chess-native 64-square Dense (`scale_50m`, `58.18M`) and Recurrent-Depth Looped (`LoopChess-50M`, `40.82M`, `-29.8%` params) Transformers from scratch on **156M `ChessPos64` Stockfish positions**, leaping **`+2,035` Elo** with **zero tree search (`nodes=1`)**:
+Causal text LLMs burn ~99% of their FLOPs on autoregressive English tokens rather than 2D spatial calculation (stalling v1 playing strength at `338.7` de-biased Bradley-Terry Elo). **ChessFM v2** trains chess-native 64-square Dense (`scale_50m`, `58.18M`), Recurrent-Depth Looped (`LoopChess-50M`, `40.82M`, `-29.8%` params), and Ultra-Compact Looped (`LoopChess-1M`, `928,291` params, `< 0.94M`) Transformers from scratch on **156M `ChessPos64` Stockfish positions**, leaping **`+2,035` Elo** zero-search and **`+2,422` Elo** to **Super-GM `2761` / `2749` BT Elo** with just 64 MCTS rollouts:
 
-- **Dense 64-Square Chess Transformer (`src/chessfm/chess_transformer/`):** Lc0-compatible `(B, 64, 112)` per-square planes, deterministic `1,968`-move UCI head, Pre-RMSNorm + QK-Norm + SwiGLU + Smolgen/GAB biases, 4 output heads (Policy, HL-Gauss WDL, MLH, Multi-Ply PV), `Muon`/`NorMuon`/fused-AdamW, and 64-byte `ChessPos64` shards (Gate D2 verified). Trained on `61.44M` positions (`30k` WSD steps) to **`55.56%` held-out Stockfish top-1** and **`2374.18` zero-search Bradley-Terry Elo (`95% CI [2270.49, 2485.41]`)**, beating Stockfish 17.1 `UCI_Elo=2400` `13.5–6.5` (`67.5%`).
-- **Looped / Recurrent-Depth `LoopChess-50M` (`looped_model.py`):** Weight-tied sandwich (`2` prelude + `6`-layer Smolgen core looped `R` times + `2` coda; **`40.82M` params**, `64 KiB` FP16 state, zero KV cache) across 4 regimes (**Ouro** learned halting, **Huginn/Dory**, static **Expert-Choice Per-Square MoR**, **UpLoop**). Trained on only `15.36M` positions to **`51.62%` held-out top-1** (`>2×` matched-data sample efficiency vs Dense!), **`2316.09` zero-search BT Elo (`95% CI [2218.08, 2426.77]`, `65.0%` vs SF `2400`)**, beating Dense on `eval_benchmark_200.jsonl` (`49.50%` vs `48.50%`), with monotonic `R=1→8` scaling (`+27.5 pp`) and stable `98.0%` unmasked legality out to **`R=64`** (`8×` train depth).
-- **Cross-Framework JAX/Flax + PyTorch + WebGPU Split-ONNX (`jax_tpu/`, `src/chessfm/engine/`):** Live JAX `0.11.1` SPMD → `.safetensors` → PyTorch `strict=True` **Gate K6 parity at `6.26e-14` / `1.66e-14` KL** (`<< 1e-5`), Batched MCTS (`BatchedMCTSEngine`), `chessfm-uci`, parameterized GCP `fastchess` certification (`scripts/gcp_fastchess_eval.sh`), and split WebGPU ONNX (`prelude`/`core_step`/`coda`: `80.20 MB` `fp16` ORT parity `5.41e-6` KL, `29.01 MB` `q4f16` INT4 browser bundle).
-- **Exact-Oracle Real-Weight Latent-Loop Interpretability (`src/chessfm/interp/loop_dynamics.py`, `jacobian_lens.py`):** On trained `LoopChess-50M` weights (`R=1..16`), unsupervised cumulative per-square state deltas spontaneously localize Stockfish PV squares at **`0.7125` macro AUROC**, with **`62.5%` tactical move reversal** after Loop 1, **`mean_r_complete = 4.14`**, **`0.39%` Sylvester period-2 oscillation**, **10× relative step contraction (`0.710 → 0.072`)**, and **`100%` top-1 flip** under early-loop causal ablation.
+- **Dense `scale_50m` (`58.18M`, `61.44M` pos) & Super-GM MCTS-16/64 (`src/chessfm/chess_transformer/`):** Lc0-compatible `(B, 64, 112)` per-square planes, deterministic `1,968`-move UCI head, Pre-RMSNorm + QK-Norm + SwiGLU + Smolgen/GAB biases, 4 output heads (Policy, FP32-guarded HL-Gauss WDL, MLH, Multi-Ply PV), `Muon`/`NorMuon`/fused-AdamW, and 64-byte `ChessPos64` shards. Reaches **`55.56%` held-out SF top-1**, **`79.85%` full / `80.42%` strictly disjoint** on DeepMind's 10,000-puzzle benchmark (Elo **`2003.95`**), and Stockfish 17.1 BT Elo scaling from **`2374.18`** (`nodes=1`) → **`2687.89`** (`MCTS-16`, `+313.7`) → **`2760.76`** `[2700.0, 2816.5]` (`MCTS-64`, `+386.6`, `92.5%` vs SF 2400, `32.5%` vs SF 3000; `0` illegal moves across `35,512` plies).
+- **Looped `LoopChess-50M` (`40.82M`, `-29.8%` params, `15.36M` pos) & Continuous PLN (`looped_model.py`):** Weight-tied sandwich (`2` prelude + `6`-layer Smolgen core looped `R` times + `2` coda = **`52` sequential inference layers at `R=8`**, `64 KiB` FP16 state, zero KV cache) across 4 regimes (**Ouro**, **Huginn/Dory**, static **Expert-Choice MoR**, **UpLoop**). Reaches **`51.62%` val top-1**, climbs **`+54.17 pp / +954.6` Elo** from `R=1→8` on DeepMind 10K puzzles (**`75.31%` full / `75.95%` strictly disjoint**, Elo `1897.31`), and scales via Stockfish 17.1 MCTS from **`2316.09`** (`nodes=1`) → **`2663.62`** (`MCTS-16`, `+347.5`) → **`2748.55`** `[2687.9, 2804.0]` (`MCTS-64`, `+432.5`, undefeated `72.5%` vs SF 2600, `30.0%` vs SF 3000 — closing the gap to Dense to just **`-12.2` Elo**!). A `2,359`-step continuous PLN (`R_train ∈ [4, 16]`) fine-tune shifts the 10K puzzle peak past `R=8` to **`R=12` (`74.69%`)** and lifts `R=32` by **`+6.88 pp / +135.8` Elo (`63.75% → 70.63%`)**.
+- **Ultra-Compact `LoopChess-1M` (`928,291` params, `25.40M` clean pos = `7.1×` less data than `d3xvn/pawn`, `0.00%` puzzle overlap):** `1+3×R+1` (`26L` @ `R=8`), `d=128`, `gab`, bilinear head, `ouro_halt`. Climbs **`47.37% → 67.48%`** (`+20.11 pp / +357.9` Elo, puzzle Elo `1732.8`) on DeepMind 10K puzzles, hits **`49.19%`** 100K `val_shard` top-1, **`0.7622`** macro PV-square AUROC, **`2182.26`** `[2133.3, 2229.2]` (`nodes=1`, 160g) → **`2481.83`** `[2414.7, 2542.5]` (`MCTS-16`, 80g, **`+299.6` Elo**) SF 17.1 BT Elo (`0` illegal moves), and exports to 4-graph WebGPU ONNX at **`2.01 MB` `fp16`** (`40/40 = 100%` real-board parity, `KL = 2.69e-6`) / **`799.5 KB` `q4f16`** (`< 1 MB`, `32/40 = 80%` parity).
+- **Cross-Framework JAX/Flax + PyTorch + 4-Graph WebGPU Split-ONNX (`jax_tpu/`, `src/chessfm/engine/`):** Live JAX `0.11.1` SPMD → `.safetensors` → PyTorch `strict=True` **Gate K6 parity at `6.26e-14` / `1.66e-14` KL** (`<< 1e-5`), Batched MCTS (`BatchedMCTSEngine`), `chessfm-uci`, parameterized GCP `fastchess` certification (`scripts/gcp_fastchess_eval.sh`), and 4-graph split WebGPU ONNX (`prelude`/`core_step`/`coda`/`halt_gate`: `80.21 MB` `fp16` / `29.01 MB` `q4f16` for 50M; `2.01 MB` `fp16` / `799.5 KB` `q4f16` for 1M) verified on `N=40` real chess boards.
+- **Exact-Oracle Looped Mechanistic Interpretability (`INTERP #5-v2` – `#10-v2`):**
+  - *Latent-Loop Circuits (`loop_dynamics.py`, `jacobian_lens.py`):* Unsupervised cumulative per-square state deltas spontaneously localize Stockfish PV squares at **`0.7125` macro AUROC (`50M`) / `0.7622` (`1M`)**, with `62.5%` loop-1 tactical reversal (`50M`), `0.39%` period-2 oscillation, and `8.624` (`50M`) / `11.60` (`1M`) Jacobian transport horizons.
+  - *`INTERP #9-v2` Chess "Plato's Key" (`platos_key.py`, zero-gradient thin-SVD Orthogonal Procrustes):* Across `60/60` `50M ↔ 50M` + `16` PLN pairs (`‖RᵀR − I‖_F <= 9.3e-14`), Forward `L4→r2` hits **`57.5%`** (`+0.5 pp` > native, `+3.0 pp` > Ridge), `L12→r2/r4` hits **`78.0%`** `CF_B` (**`80.5%` `CF_B` & `100%` native** on PLN `L12→r4`!), Reverse `r1→L4` `55.5%` & `r6/r8→L12` **`75.0%–77.0%`** `CF_B`; Cross-Scale `50M→1M` (`512→128`) hits **`93.8%` flip / `64.0%` causal transfer** (honestly without raising native 1M top-1).
+  - *`INTERP #10-v2` Zero-Gradient Surgical WSP vs. Gradient PLN (`wsp_edit.py`, `$0` CPU):* Editing just **`77,313 / 40,821,387` (`0.18939%`)** params (`0` gradients) `100%` un-saturates Ouro halting (`E[R]: 7.63 → 8.38`), cuts `NGR` below PLN (`15.64` vs `15.74`), matches PLN at `R=16` (`50.39%`), and lifts `bench200 R=12` (`+2.00 pp`), while Gradient PLN decisively wins deep extrapolation (`R=32/64`: `+4.0..+5.5 pp`) and anytime early loops (`R=1..4`: `+4.3..+16.4 pp`).
 
 ### ChessFM v1 — Grounded 4B Reasoning LLM, Zero-Slop AI Coach & Mech-Interp (Completed)
 
@@ -42,8 +46,10 @@ All training harnesses, reward math (`wdl_loss`, anti-hack `sharp_wdl`, Stockfis
 
 ## Verified Highlights (`0.00%` Board-Overlap Test Suites)
 
-- **ChessFM v2 Zero-Search Play (`scale_50m` & `LoopChess-50M`, 240 Paired Games vs Stockfish 17.1):** Dense `scale_50m` (`58.18M`, `61.44M` pos) reaches **`2374.18` BT Elo `[2270.5, 2485.4]`** (`+2,035` Elo over v1, beating SF `2400` `67.5%` with `nodes=1`); Looped `LoopChess-50M` (`40.82M`, `-29.8%` params, `15.36M` pos = `>2×` IsoData efficiency!) reaches **`2316.09` BT Elo `[2218.1, 2426.8]`** (`65.0%` vs SF `2400`), climbs `+27.5 pp` from `R=1 → R=8` (`49.50%` on `eval_benchmark_200.jsonl`, beating Dense `48.50%`), self-stabilizes halting at `E[R]=7.62`, and passes live JAX XLA → PyTorch Gate K6 at **`1.66e-14` KL** + split WebGPU ONNX (`29.01 MB` `q4f16` / `80.20 MB` `fp16` `5.41e-6` KL).
-- **ChessFM v2 Real-Weight Looped Mech-Interp (`INTERP #5-v2` – `#7c-v2`):** Unsupervised Ouro state deltas localize Stockfish PV squares at **`0.7125` macro AUROC** (`N=64`), with **`62.5%` tactical reversal** after Loop 1, `mean_r_complete = 4.14`, **`0.39%` period-2 oscillation** (`cos = +0.909`), `10×` relative step contraction (`0.710 → 0.072`), and `100%` flip rate under early-loop causal ablation.
+- **Super-GM MCTS-16/64 Scaling (320 Paired SF 17.1 Games, `0` Illegal / `35,512` Plies, [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) §9.3):** Dense `scale_50m` scales **`2374.18` → `2687.89` (`MCTS-16`) → `2760.76` `[2700.0, 2816.5]` (`MCTS-64`, `+386.6` Elo, `92.5%` vs SF 2400, `32.5%` vs SF 3000)**; Looped `LoopChess-50M` (`R=8`, `-29.8%` params, `4×` less data) scales **`2316.09` → `2663.62` → `2748.55` `[2687.9, 2804.0]` (`MCTS-64`, `+432.5` Elo, undefeated `72.5%` vs SF 2600, `30.0%` vs SF 3000 — within `-12.2` Elo of Dense)**.
+- **DeepMind 10,000-Puzzle Benchmark & 156M Overlap Audit (`307/10,000 = 3.07%` overlap → `9,693` strictly disjoint, §9.1 & §9.3):** Dense `scale_50m` solves **`79.85%` full / `80.42%` disjoint** (Elo `2003.95`); Looped `LoopChess-50M` climbs **`21.14%` (`R=1`) → `75.31%` full / `75.95%` disjoint (`R=8`, `+54.17 pp / +954.6` Elo)**; `2,359`-step continuous PLN shifts the peak past `R=8` to **`R=12` (`74.69%`)** and lifts `R=32` by **`+6.88 pp / +135.8` Elo (`63.75% → 70.63%`)**.
+- **Ultra-Compact `LoopChess-1M` (`928,291` params, `25.40M` clean pos = `7.1×` less data than `d3xvn/pawn`, `0.00%` puzzle overlap, §9.4):** Solves **`67.48%`** DeepMind 10K puzzles (`+20.11 pp` from `R=1→8`, Elo `1732.8`), hits **`49.19%`** 100K `val_shard` top-1, **`0.7622`** macro PV AUROC, **`2182.26`** (`nodes=1`, 160g) → **`2481.83`** (`MCTS-16`, 80g, `+299.6` Elo) SF 17.1 BT Elo, and **`2.01 MB` `fp16`** (`40/40 = 100%` parity) / **`799.5 KB` `q4f16`** (`32/40 = 80%`) 4-graph WebGPU ONNX.
+- **`INTERP #9-v2` Chess "Plato's Key" & `INTERP #10-v2` Zero-Grad WSP vs. PLN (§9.5–§9.6):** Zero-gradient thin-SVD Procrustes (`O(512)` + 1 scalar) transplants Dense ↔ Looped states at **`57.5%` top-1 (`L4→r2`, `+0.5 pp` > native, `+3.0 pp` > Ridge)** and **`80.5%` counterfactual `CF_B` (`L12→r4` PLN, `77.0%` reverse)** plus `93.8%` flip / `64.0%` causal transfer cross-scale (`50M→1M`). Zero-gradient `<0.2%` WSP (`77,313` params = `0.189%`, `$0` CPU) `100%` un-saturates `E[R]` (`7.63→8.38`) and cuts `NGR` below PLN (`15.64` vs `15.74`), while Gradient PLN decisively wins `R=32/64` (`+4.0..+5.5 pp`) & `R=1..4` (`+4.3..+16.4 pp`).
 - **Board Representation & *LoRA Without Regret* (`E0 → E2a vs E2b`):** Piece-by-Square coordinates + All-Linear LoRA `lr=2e-4` tripled strict move legality (`21.0% → 63.5%`); at `20K` mixed rows (`7M` tokens), All-Linear `r=64` (`E2a`: `66.2%` legal, `21.4%` 900-Puzzles, `45.2%` 1K-ChessQA, `90%` English / `0%` leak) beat 100%-parameter Full-FT (`E2b`) on all 7 suites.
 - **Reward Hacking Diagnosed & Fixed (`E3a → E3b`):** Caught naive WDL-DAPO collapsing to `60.3%` `a`-file pawn pushes (`unique_moves: 528 → 206`); quadratic `sharp_wdl` restored diversity (`443` moves, `1.5%` a-pawns), lifted strict legality **`+10.3 pp` (`76.5%`)**, MAR **`+3.0 pp`**, and **emergent CoT V2 faithfulness `+10.0 pp` (`70.7%`) with zero CoT reward**, while `--avoid-repetition` exposed a `+231` Elo stateless draw mirage and revealed `+27.3` Elo clean RLVR gain (plus wins vs. `Maia-1100`).
 - **Zero-Slop `4B` AI Chess Coach (`E5`):** Strict Verifier V2 + deterministic tactical facts + Stockfish-free Coach-GRPO took `Qwen3-4B` from `58.0% → 92.0%` All-Clean (`100%` L1/L2 spoiler-free, `0%` slop), beating both `Gemma-4-26B` Teacher (`88.7%`) and Weak `V1-GRPO` (`89.3%`); Play→Coach transfer (`Arm B`: `E3b → Coach`) reached `91.0%` All-Clean with `+4.5 pp` deeper tactical fact coverage (`81.7%`).
@@ -155,7 +161,7 @@ modal run scripts/modal_train.py --task grpo --track v1 --stage 0 --steps 500 --
 modal run scripts/modal_train.py --task distill-teacher --track teacher --limit 1000
 modal run scripts/modal_train.py --task eval --games 20 --stockfish-level 1
 modal run scripts/modal_train.py --task coach-eval
-modal run scripts/modal_train.py --task export-gguf --model /vol/checkpoints/sft_smoke/final_merged
+modal run scripts/modal_train.py --task export-gguf --model <vol>/checkpoints/sft_smoke/final_merged
 
 # Pull artifacts back locally
 modal volume get chessfm-artifacts results ./results
@@ -215,7 +221,12 @@ No fabricated Elo ratings or uncommitted GPU metrics are claimed in this reposit
 | Verification / Artifact | Command | Verified Result / Output |
 |-------------------------|---------|--------------------------|
 | Lint & formatting | `venv/bin/ruff check . && venv/bin/ruff format --check .` | Clean pass in CI |
-| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 1,196 passing tests (1 skipped), 94.8% coverage (CI gate ≥80%) |
+| Unit & integration suite | `venv/bin/python -m pytest --cov=chessfm --cov-report=term-missing` | 1,250+ passing tests, 94%+ coverage (CI gate ≥80%) |
+| Web / JS unit suite | `node --test web/tests/*.test.mjs` | 72/72 passing tests across 11 files (Coach, Dashboard, LoopChess Lab) |
+| DeepMind 10K puzzles + overlap audit | `python -m chessfm.eval.puzzles --checkpoint <ckpt> --preset loop_50m --loops 1,2,4,8,16,32 --download` | Exact-sequence puzzle accuracy, 1D MLE puzzle Elo & 34-byte shard overlap |
+| MCTS-16/64 UCI engine (`chessfm-uci`) | `chessfm-uci --checkpoint <ckpt> --preset loop_50m --loops 8 --nodes 64 --batch-size 16 --amp-dtype fp16` | Super-GM batched PUCT/Gumbel MCTS over standard UCI stdio |
+| `INTERP #9-v2` Chess "Plato's Key" | `python scripts/run_platos_key.py --donor-ckpt <dense> --recipient-ckpt <looped> --val-shard <val.bin> --bidirectional --include-ridge-control --output <out.json>` | Closed-form thin-SVD Procrustes functional graft & counterfactual swap |
+| `INTERP #10-v2` Zero-Grad WSP vs. PLN | `python scripts/run_wsp_edit.py --baseline-ckpt <base> --pln-ckpt <pln> --val-shard <val.bin> --stage all` | `<0.2%` zero-gradient weight-space surgery vs. gradient PLN on CPU (`$0`) |
 | TRL CPU smoke test | `venv/bin/python -m pytest tests/test_training_smoke.py` | 1 real SFT step + 1 real GRPO step (`sshleifer/tiny-gpt2`) |
 | 4-Tier Eval Suite | `python -m chessfm.eval.suite --demo` | Structured JSON report across Tiers 1–4 |
 | Open-weight distiller dry-run | `python -m chessfm.data_generation.distill_open_teacher --dry-run --limit 5` | Validates engine-fact schema and teacher prompts (no GPU) |
@@ -254,7 +265,7 @@ chess-fm/
 ├── setup_env.sh                  # Local venv + Stockfish setup
 ├── docs/
 │   ├── BLOG_POST.md              # Full technical write-up (RLVR, Goodhart fixes, Mech-Interp)
-│   ├── BENCHMARKS.md             # Verified local & GPU benchmarks (Phases I-IV.5)
+│   ├── BENCHMARKS.md             # Verified local, v1 & v2 (Phase 1–2) benchmarks
 │   ├── EXPERIMENT_LOG.md         # Complete run ledger, W&B links, and failure autopsies
 │   ├── ARCHITECTURE.md           # Module and dataflow architecture
 │   ├── DESIGN_DECISIONS.md       # Architecture Decision Record (ADR-001 to ADR-008)
@@ -264,6 +275,10 @@ chess-fm/
 ├── scripts/                      # Cloud & local deployment runners
 │   ├── modal_train.py            # Dual-image Modal GPU runner (RL, distillation, eval, interp, v2 pretrain)
 │   ├── kaggle_tpu_train.py       # Free Kaggle TPU v5e-8 JAX/Flax runner for Dense & LoopChess
+│   ├── eval_loop1m_suite.py      # LoopChess-1M full eval, Mech-Interp & Cross-Scale Plato's Key suite
+│   ├── eval_pln_r8_compare.py    # Continuous PLN R>8 controlled before/after evaluation harness
+│   ├── run_platos_key.py         # INTERP #9-v2 closed-form thin-SVD Procrustes transplantation runner
+│   ├── run_wsp_edit.py           # INTERP #10-v2 zero-gradient surgical WSP vs. PLN CPU runner
 │   ├── run_interp_suite.py       # Mechanistic Interpretability A100 suite runner
 │   ├── kaggle_train.py           # Resumable Kaggle 2x T4 runner
 │   └── export_gguf.py            # GGUF conversion + Ollama Modelfile generator
@@ -273,26 +288,29 @@ chess-fm/
 │   ├── load_model.py             # Quantized & PEFT model loading
 │   ├── chess_transformer/        # ChessFM v2: Dense & Looped 64-square Chess Transformers
 │   │   ├── model.py              # Dense bidirectional Smolgen/GAB + QK-Norm + SwiGLU backbone
-│   │   ├── looped_model.py       # LoopChess-50M (Ouro, Huginn/Dory, static Expert-Choice MoR, UpLoop)
+│   │   ├── looped_model.py       # LoopChess-50M & LoopChess-1M (Ouro, Huginn/Dory, MoR, UpLoop)
+│   │   ├── heads.py              # Policy, FP32-guarded HL-Gauss WDL, MLH & Multi-Ply PV heads
 │   │   ├── board_encoding.py     # Lc0-compatible (B, 64, 112) planes & canonical leakage keys
 │   │   ├── move_vocab.py         # Deterministic 1,968-move UCI action vocabulary
 │   │   ├── data.py               # 64-byte ChessPos64 shards & zero-disk R2RangeRingBuffer
 │   │   ├── muon.py               # PyTorch Muon / NorMuon hybrid optimizer
 │   │   ├── selfplay_rl.py        # Prior-Directed Exploration Self-Play RL
 │   │   └── jax_tpu/train_jax.py  # Standalone JAX/Flax + Optax Muon TPU trainer & PyTorch parity
-│   ├── engine/                   # ChessFM v2: Search, UCI & Split WebGPU ONNX
+│   ├── engine/                   # ChessFM v2: Search, UCI & 4-Graph Split WebGPU ONNX
 │   │   ├── mcts.py               # Batched Gumbel Sequential Halving & Virtual-Loss PUCT MCTS
 │   │   ├── tt.py                 # Repetition-safe Zobrist Transposition Table
 │   │   ├── syzygy.py             # Graceful-disable Syzygy tablebase prober
-│   │   ├── uci.py                # Standard UCI stdio engine (chessfm-uci)
+│   │   ├── uci.py                # Standard UCI stdio engine (chessfm-uci) with finite-output guards
 │   │   ├── match_eval.py         # fastchess command builder & pentanomial SPRT analytics
-│   │   └── export_onnx.py        # Dense & split Looped (prelude/core_step/coda) ONNX export
+│   │   └── export_onnx.py        # Dense & 4-graph Looped (prelude/core_step/coda/halt_gate) ONNX export
 │   ├── interp/                   # Mechanistic Interpretability library (v1 LLM + v2 Loop)
 │   │   ├── probes.py             # 64-square linear board probes & orthogonal random controls
 │   │   ├── lora_svd.py           # Exact QR-SVD per-layer & Attn-vs-MLP weight diffing
 │   │   ├── circuits.py           # Logit lens, <think> sabotage, BPE Piece-Tracker head circuits
-│   │   ├── loop_dynamics.py      # Cyclic fixed points, Sylvester oscillation & MoR attribution
-│   │   └── jacobian_lens.py      # Virtual-Unrolling R x R Jacobian Lens transport regimes
+│   │   ├── loop_dynamics.py      # Cyclic fixed points, Sylvester oscillation & PV-square attribution
+│   │   ├── jacobian_lens.py      # Virtual-Unrolling R x R Jacobian Lens transport regimes
+│   │   ├── platos_key.py         # INTERP #9-v2 closed-form Orthogonal Procrustes SVD transplantation
+│   │   └── wsp_edit.py           # INTERP #10-v2 zero-gradient surgical weight-space editing (WSP)
 │   ├── coach/                    # AI Chess Coach stack
 │   │   ├── classifier.py         # MultiPV Partial Strategy Trees & WDL classification
 │   │   ├── maia_sidecar.py       # Maia-2 human-Elo (600-2600) calibration & traps
@@ -318,7 +336,8 @@ chess-fm/
 │   │   └── fetch_elite_data.py
 │   ├── eval/
 │   │   ├── suite.py              # 4-Tier Evaluation Suite (Static, ChessQA, ACT-Eval, Match)
-│   │   ├── bradley_terry.py      # Paired 5-anchor Bradley-Terry Elo + bootstrap CI
+│   │   ├── puzzles.py            # DeepMind 10,000-puzzle evaluator & 34-byte shard overlap audit
+│   │   ├── bradley_terry.py      # Paired multi-anchor Bradley-Terry Elo + bootstrap CI
 │   │   ├── pass_at_k.py          # Stratified pass@1..pass@k + move entropy evaluator
 │   │   └── forgetting.py         # 100-item general-English catastrophic-forgetting probe
 │   ├── rl/
@@ -335,7 +354,7 @@ chess-fm/
 │   │   └── train_sft.py          # SFT training + adapter merging
 │   ├── benchmarks/phase0/        # Phase 0 model-selection benchmarks
 │   └── scripts/                  # Tokenizer audit & model download helpers
-├── web/                          # Zero-server GitHub Pages Coach App & Dashboard (Layer A)
+├── web/                          # Zero-server GitHub Pages Coach, Dashboard & 3-Model LoopChess Lab (web/loopchess.html)
 ├── data_generation/              # Committed sample data & manifest
 └── tests/                        # Unit, integration, interp, and TRL smoke tests
 ```
@@ -344,17 +363,16 @@ chess-fm/
 
 ## Documentation & References
 
+- [Interactive LoopChess Browser Lab (`web/loopchess.html`)](https://ArmaanSethi.github.io/chess-fm/loopchess.html) — Live Thinking Loops Slider (`R=1..64`), 3 Real-Weight Models (`50M` / `50M-PLN` / `1M`), 8×8 PV-Square Delta Heatmap & Local 4-Graph WebGPU ONNX Loader
 - [Technical Blog Post (`docs/BLOG_POST.md`)](docs/BLOG_POST.md) — Post-Training, Reward Hacking, and Mechanistic Interpretability Under Verified Oracles
-- [Verified Benchmarks (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md) — Phases I–IV.5 Local & GPU Tables
+- [Verified Benchmarks (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md) — Local, v1 & v2 (Phase 1–2 MCTS-64, 10K Puzzles, `LoopChess-1M`, *Plato's Key*, WSP vs. PLN) Tables
 - [Experiment Log (`docs/EXPERIMENT_LOG.md`)](docs/EXPERIMENT_LOG.md) — Complete Run Ledger & Failure Autopsies
 - [Design Decisions (ADR-001 to ADR-008)](docs/DESIGN_DECISIONS.md)
 - [Reproducible Setup & Training Guide](docs/TRAINING_GUIDE.md)
 - [CPU & Stockfish-16 Micro-Experiments](docs/EXPERIMENTS.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Phase 0 Baseline Report](docs/phase0/BASELINE_REPORT.md)
-- [GRPO Paper](https://arxiv.org/abs/2402.03300) — Group Relative Policy Optimization
-- [DeepSeek-R1](https://arxiv.org/abs/2501.12948) — `<think>` reasoning paradigm
-- [ChessLLM](https://arxiv.org/abs/2501.17186) — LLM chess via SFT
+- **Related Work:** [`d3xvn/pawn`](https://huggingface.co/d3xvn/pawn) (compact `0.94M` chess Transformer), Stanford Hazy Research *Plato's Key* (Procrustes representation alignment), MIT CSAIL Weight-Space Editing (WSP), `@JackYuan35` (hand-written chess networks / `WhiteBox` NNUE extraction), [GRPO](https://arxiv.org/abs/2402.03300), [DeepSeek-R1](https://arxiv.org/abs/2501.12948), [ChessLLM](https://arxiv.org/abs/2501.17186)
 
 ---
 

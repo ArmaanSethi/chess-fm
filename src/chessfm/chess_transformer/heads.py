@@ -127,16 +127,19 @@ class Lc0AttentionPolicyHead(nn.Module):
         self.register_buffer("to_idx", to_idx, persistent=False)
         self.register_buffer("promo_piece", promo_piece, persistent=False)
         self.register_buffer("is_promo", is_promo, persistent=False)
+        self.register_buffer("flat_pair_idx", from_idx * 64 + to_idx, persistent=False)
+        self.register_buffer("flat_promo_idx", to_idx * 4 + promo_piece, persistent=False)
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:
         """Map ``(B, 64, d_model)`` square embeddings to ``(B, num_moves)`` policy logits."""
+        batch_size = h.shape[0]
         q = self.q_proj(h)
         k = self.k_proj(h)
         pair_logits = torch.matmul(q, k.transpose(-2, -1)) * (self.d_policy**-0.5)
         promo_logits = self.promo_proj(h)  # (B, 64, 4)
 
-        base = pair_logits[:, self.from_idx, self.to_idx]
-        promo_bonus = promo_logits[:, self.to_idx, self.promo_piece]
+        base = pair_logits.reshape(batch_size, 4096).index_select(1, self.flat_pair_idx)
+        promo_bonus = promo_logits.reshape(batch_size, 256).index_select(1, self.flat_promo_idx)
         return base + torch.where(self.is_promo, promo_bonus, torch.zeros_like(promo_bonus))
 
 
@@ -165,12 +168,45 @@ class HLGaussWDLValueHead(nn.Module):
         self.hl_gauss_proj = nn.Linear(trunk_dim, hl_gauss_bins)
         self.wdl_proj = nn.Linear(trunk_dim, 3)
 
-    def forward(self, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return ``(hl_gauss_logits (B, bins), wdl_logits (B, 3), trunk (B, trunk_dim))``."""
+    def _forward_impl(self, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         batch_size = h.shape[0]
         z = self.compress(h).reshape(batch_size, -1)
         trunk = self.norm(self.w_down(F.silu(self.w_gate(z)) * self.w_up(z)))
         return self.hl_gauss_proj(trunk), self.wdl_proj(trunk), trunk
+
+    def forward(self, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return ``(hl_gauss_logits (B, bins), wdl_logits (B, 3), trunk (B, trunk_dim))``.
+
+        SwiGLU activations in the flattened 64-square value trunk can exceed FP16's
+        dynamic range (65,504) on sharp positions, producing ``inf``/``NaN`` after
+        ``RMSNorm``. Run the value head in FP32 whenever FP16 inputs or FP16 autocast
+        are active while keeping state_dict keys and FP32 outputs unchanged.
+        """
+        device_type = h.device.type
+        in_fp16_autocast = (
+            torch.is_autocast_enabled(device_type)
+            and torch.get_autocast_dtype(device_type) == torch.float16
+        )
+        if h.dtype == torch.float16 or in_fp16_autocast:
+            with torch.amp.autocast(device_type=device_type, enabled=False):
+                if self.compress.weight.dtype == torch.float32:
+                    return self._forward_impl(h.float())
+                h32 = h.float()
+                batch_size = h32.shape[0]
+                z = F.linear(h32, self.compress.weight.float()).reshape(batch_size, -1)
+                gate = F.silu(F.linear(z, self.w_gate.weight.float()))
+                up = F.linear(z, self.w_up.weight.float())
+                down = F.linear(gate * up, self.w_down.weight.float())
+                rms = torch.rsqrt(down.pow(2).mean(dim=-1, keepdim=True) + self.norm.eps)
+                trunk = down * rms * self.norm.weight.float()
+                hl_bias = (
+                    self.hl_gauss_proj.bias.float() if self.hl_gauss_proj.bias is not None else None
+                )
+                wdl_bias = self.wdl_proj.bias.float() if self.wdl_proj.bias is not None else None
+                hl_logits = F.linear(trunk, self.hl_gauss_proj.weight.float(), hl_bias)
+                wdl_logits = F.linear(trunk, self.wdl_proj.weight.float(), wdl_bias)
+                return hl_logits, wdl_logits, trunk
+        return self._forward_impl(h)
 
 
 class MovesLeftHead(nn.Module):
@@ -181,6 +217,10 @@ class MovesLeftHead(nn.Module):
         self.proj = nn.Linear(in_dim, 1)
 
     def forward(self, trunk: torch.Tensor) -> torch.Tensor:
+        if trunk.dtype != self.proj.weight.dtype and not torch.is_autocast_enabled(
+            trunk.device.type
+        ):
+            trunk = trunk.to(self.proj.weight.dtype)
         return self.proj(trunk)
 
 

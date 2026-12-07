@@ -33,40 +33,171 @@ export const DEFAULT_ORT_WASM_PATHS =
 export const MODEL_PRESETS = Object.freeze([
   {
     id: 'loopchess-1m-fp16',
+    modelId: 'loop_1m',
     label: 'LoopChess-1M FP16 (< 2 MB)',
     shortLabel: '1M FP16',
     params: '0.93M',
     sizeHint: '< 2 MB',
     quant: 'fp16',
-    recommended: true,
-    baseUrl: 'https://huggingface.co/ArmaanSethi/loopchess-1m-onnx/resolve/main/fp16',
+    d_model: 128,
+    n_prelude: 1,
+    n_core: 3,
+    n_coda: 1,
+    effective_layers_at_r8: 26,
+    recommended: false,
+    publicHosted: false,
+    availability: 'private_until_launch',
+    baseUrl: '',
+    exportHint:
+      'python -m chessfm.engine.export_onnx --checkpoint checkpoints/loop_1m/latest.safetensors --output-dir exports/loop_1m_onnx --preset loop_1m --looped --loop-regime ouro_halt --quant fp16 --verify-ort',
     description:
-      'Universal WebGPU + WASM default: exact FP16 parity (KL < 1e-5), < 2 MB total bundle.',
+      'Compact 1+3\u00d7R+1 (26 eff. layers @ R=8), exact FP16 parity (KL < 1e-5), < 2 MB. Hosted weights remain private until launch — load locally or supply a public URL.',
   },
   {
     id: 'loopchess-1m-q4f16',
+    modelId: 'loop_1m',
     label: 'LoopChess-1M Q4F16 (< 1 MB)',
     shortLabel: '1M Q4F16',
     params: '0.93M',
     sizeHint: '< 1 MB',
     quant: 'q4f16',
+    d_model: 128,
+    n_prelude: 1,
+    n_core: 3,
+    n_coda: 1,
+    effective_layers_at_r8: 26,
     recommended: false,
-    baseUrl: 'https://huggingface.co/ArmaanSethi/loopchess-1m-onnx/resolve/main/q4f16',
-    description: 'Ultra-compact INT4 MatMulNBits WebGPU bundle under 1 MB.',
+    publicHosted: false,
+    availability: 'private_until_launch',
+    baseUrl: '',
+    exportHint:
+      'python -m chessfm.engine.export_onnx --checkpoint checkpoints/loop_1m/latest.safetensors --output-dir exports/loop_1m_q4f16 --preset loop_1m --looped --loop-regime ouro_halt --quant q4f16 --verify-ort',
+    description:
+      'Ultra-compact INT4 MatMulNBits WebGPU target under 1 MB (26 eff. layers @ R=8). Export locally or supply a public HF/CDN URL.',
   },
   {
     id: 'loopchess-50m-q4f16',
+    modelId: 'loop_50m',
     label: 'LoopChess-50M Q4F16 (29 MB)',
     shortLabel: '50M Q4F16',
     params: '40.82M',
     sizeHint: '29.0 MB',
     quant: 'q4f16',
+    d_model: 512,
+    n_prelude: 2,
+    n_core: 6,
+    n_coda: 2,
+    effective_layers_at_r8: 52,
     recommended: false,
-    baseUrl: 'https://huggingface.co/ArmaanSethi/loopchess-50m-onnx/resolve/main/q4f16',
+    publicHosted: false,
+    availability: 'private_until_launch',
+    baseUrl: '',
+    exportHint:
+      'python -m chessfm.engine.export_onnx --checkpoint checkpoints/prod_loop_50m/loop_50m.safetensors --output-dir results/stage_d/prod_loop_50m_onnx --preset loop_50m --looped --loop-regime ouro_halt --quant q4f16 --verify-ort',
     description:
-      'Phase 1 2316 zero-search Elo LoopChess-50M quantized to 29.01 MB split WebGPU ONNX.',
+      'Phase 1 2316 zero-search BT Elo LoopChess-50M (2+6\u00d7R+2 = 52 eff. layers @ R=8), 29.01 MB split WebGPU ONNX. Load locally or supply a public URL.',
   },
 ]);
+
+/**
+ * Compute sequential effective layer depth `n_prelude + n_core * loops + n_coda`.
+ * Matches `src/chessfm/chess_transformer/config.py:estimate_flops_per_pos`.
+ *
+ * @param {{ n_prelude?: number, n_core?: number, n_coda?: number } | null | undefined} topology
+ * @param {number} [loops=8]
+ * @returns {number | null}
+ */
+export function computeEffectiveLayers(topology, loops = 8) {
+  if (!topology || typeof topology !== 'object') return null;
+  const nPre = topology.n_prelude;
+  const nCore = topology.n_core;
+  const nCoda = topology.n_coda;
+  const r = Math.floor(Number(loops));
+  if (!Number.isInteger(nPre) || !Number.isInteger(nCore) || !Number.isInteger(nCoda) || r < 1) {
+    return null;
+  }
+  return nPre + nCore * r + nCoda;
+}
+
+/**
+ * Resolve loop topology `(n_prelude, n_core, n_coda)` from a manifest/model object,
+ * falling back to matching `MODEL_PRESETS` when older manifests omit topology fields.
+ *
+ * @param {object | null | undefined} meta
+ * @param {string | null} [presetId=null]
+ * @returns {{ n_prelude: number, n_core: number, n_coda: number, effective_layers_at_r8: number } | null}
+ */
+export function resolveModelTopology(meta, presetId = null) {
+  if (
+    meta &&
+    Number.isInteger(meta.n_prelude) &&
+    Number.isInteger(meta.n_core) &&
+    Number.isInteger(meta.n_coda)
+  ) {
+    return {
+      n_prelude: meta.n_prelude,
+      n_core: meta.n_core,
+      n_coda: meta.n_coda,
+      effective_layers_at_r8: meta.n_prelude + meta.n_core * 8 + meta.n_coda,
+    };
+  }
+
+  const lookupKeys = [
+    presetId,
+    meta?.preset,
+    meta?.model_id,
+    meta?.modelId,
+  ]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => v.trim().toLowerCase());
+
+  let match = null;
+  for (const key of lookupKeys) {
+    match = MODEL_PRESETS.find(
+      (p) => p.id.toLowerCase() === key || p.modelId.toLowerCase() === key,
+    );
+    if (match) break;
+  }
+  if (!match && Number.isInteger(meta?.d_model)) {
+    match = MODEL_PRESETS.find((p) => p.d_model === meta.d_model) || null;
+  }
+  if (!match) return null;
+
+  return {
+    n_prelude: match.n_prelude,
+    n_core: match.n_core,
+    n_coda: match.n_coda,
+    effective_layers_at_r8: match.effective_layers_at_r8,
+  };
+}
+
+/**
+ * Build a crisp, actionable fallback message for remote ONNX HTTP failures (401/403/404).
+ * Guides visitors straight to Local `.onnx` Bundle or Offline Real-Weight Demos.
+ *
+ * @param {number} status
+ * @param {string} [filename='webgpu_manifest.json']
+ * @returns {string}
+ */
+export function formatRemoteLoadError(status, filename = 'webgpu_manifest.json') {
+  const code = Number(status);
+  if (code === 401 || code === 403) {
+    return (
+      `Remote ONNX bundle is private or requires authentication (HTTP ${code} for ${filename}). ` +
+      'Use "Load Local .onnx Bundle" to run exported weights from disk, or explore the verified Offline Real-Weight Demos.'
+    );
+  }
+  if (code === 404) {
+    return (
+      `Remote ONNX bundle not found at this URL (HTTP 404 for ${filename}). ` +
+      'Hosted Hugging Face weights remain private until launch — use "Load Local .onnx Bundle" or explore the built-in Offline Real-Weight Demos.'
+    );
+  }
+  return (
+    `Failed to fetch ${filename} (HTTP ${status}). ` +
+    'Verify the public URL and CORS headers, or switch to "Load Local .onnx Bundle" / Offline Real-Weight Demos.'
+  );
+}
 
 /**
  * Validate a model bundle base URL (allows http/https and safe relative paths).
@@ -519,7 +650,9 @@ export class LoopChessRunner {
       onProgress({ phase: 'manifest', file: 'webgpu_manifest.json', pct: 4 });
       const manifestResp = await this.fetchImpl(`${safeBase}/webgpu_manifest.json`);
       if (!manifestResp.ok) {
-        throw new Error(`Failed to fetch webgpu_manifest.json (HTTP ${manifestResp.status})`);
+        const err = new Error(formatRemoteLoadError(manifestResp.status, 'webgpu_manifest.json'));
+        err.httpStatus = manifestResp.status;
+        throw err;
       }
       const manifest = await manifestResp.json();
 
@@ -549,7 +682,9 @@ export class LoopChessRunner {
           const resp = await this.fetchImpl(fileUrl);
           if (!resp.ok) {
             if (key === 'halt_gate') continue; // Optional graph
-            throw new Error(`Failed to fetch ${file} (HTTP ${resp.status})`);
+            const err = new Error(formatRemoteLoadError(resp.status, file));
+            err.httpStatus = resp.status;
+            throw err;
           }
           const total = Number.parseInt(resp.headers?.get?.('content-length') || '0', 10);
           if (resp.body && typeof resp.body.getReader === 'function' && total > 0) {
@@ -673,12 +808,17 @@ export class LoopChessRunner {
    * Return metadata summary of the loaded bundle.
    */
   getInfo() {
+    const topo = resolveModelTopology(this.manifest);
     return {
       status: this.status,
       sourceLabel: this.sourceLabel,
       executionProvider: this.executionProvider,
       quant: this.manifest?.quant_applied || this.manifest?.quant || null,
       dModel: this.manifest?.d_model || null,
+      n_prelude: topo?.n_prelude ?? null,
+      n_core: topo?.n_core ?? null,
+      n_coda: topo?.n_coda ?? null,
+      effectiveLayersAtR8: topo?.effective_layers_at_r8 ?? null,
       maxLoops: this.manifest?.max_loops || 64,
       actualSizeMb: this.manifest?.actual_size_mb || null,
       coreAcceptsE: this.coreSignature?.acceptsE ?? false,

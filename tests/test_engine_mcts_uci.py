@@ -1136,6 +1136,44 @@ class TestUCIEngineAndCoachAdapter:
         assert captured_mcts[0].config.search_mode == "gumbel"
         assert captured_mcts[0].config.gumbel_m == 8
 
+    def test_uci_handle_go_sanitizes_non_finite_wdl_and_scores(self) -> None:
+        """Non-finite WDL/cp/nps from MCTS must never raise ValueError in UCIEngine._handle_go."""
+        uci = UCIEngine(config=MCTSConfig(nodes=4, batch_size=2, gumbel_noise=False))
+        uci.handle_command("position startpos")
+        fake_res = SearchResult(
+            best_move=chess.Move.from_uci("e2e4"),
+            pv=[chess.Move.from_uci("e2e4")],
+            wdl=(float("nan"), float("nan"), float("nan")),
+            score_cp=float("nan"),
+            mlh=20.0,
+            nodes=16,
+            nps=float("inf"),
+        )
+        with patch.object(uci.mcts, "search", return_value=fake_res):
+            out = uci.handle_command("go nodes 16")
+        assert len(out) == 2
+        assert "score cp 0" in out[0]
+        assert "nps 0" in out[0]
+        assert "wdl 333 334 333" in out[0]
+        assert out[1] == "bestmove e2e4"
+
+        # All-zero/negative WDL also safely falls back to neutral sum=1000
+        zero_res = SearchResult(
+            best_move=chess.Move.from_uci("d2d4"),
+            pv=[chess.Move.from_uci("d2d4")],
+            wdl=(-0.1, 0.0, -0.2),
+            score_cp=50_000.0,
+            mlh=10.0,
+            nodes=8,
+            nps=-5.0,
+        )
+        with patch.object(uci.mcts, "search", return_value=zero_res):
+            out_zero = uci.handle_command("go nodes 8")
+        assert "score cp 10000" in out_zero[0]
+        assert "nps 0" in out_zero[0]
+        assert "wdl 333 334 333" in out_zero[0]
+        assert out_zero[1] == "bestmove d2d4"
+
 
 # ---------------------------------------------------------------------------
 # 5. Fastchess Match Eval & Pentanomial SPRT (match_eval.py)

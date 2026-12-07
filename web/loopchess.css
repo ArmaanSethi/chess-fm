@@ -1,9 +1,77 @@
 /* ChessFM v2 — LoopChess WebGPU Lab (additive styles layered on ./styles.css) */
 
 .lab-main {
+  --muted: #9da7b3;
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+/* 1-Line Onboarding Strip */
+.onboarding-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.6rem 0.9rem;
+  background: linear-gradient(90deg, rgba(31, 111, 235, 0.14), rgba(63, 185, 80, 0.1));
+  border: 1px solid rgba(88, 166, 255, 0.42);
+  border-radius: var(--radius);
+}
+
+.onboarding-text {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.onboarding-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+.onboarding-kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: #c9d1d9;
+  background: rgba(13, 17, 23, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.18rem 0.45rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.btn-xs {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.73rem;
+  line-height: 1.3;
+}
+
+/* High-contrast keyboard focus rings */
+.lab-main :is(button, a, input, select, [tabindex="0"]):focus-visible {
+  outline: 2px solid #79c0ff;
+  outline-offset: 2px;
+}
+
+.chessboard .sq:focus-visible {
+  outline: 3px solid #79c0ff;
+  outline-offset: -3px;
+  z-index: 4;
 }
 
 .lab-hero-strip {
@@ -116,8 +184,8 @@
 }
 
 .seg-btn.active {
-  background: #1f6feb;
-  border-color: #388bfd;
+  background: #1a5fd0;
+  border-color: #58a6ff;
   color: #ffffff;
 }
 
@@ -161,9 +229,9 @@
   font-size: 0.74rem;
   padding: 0.14rem 0.45rem;
   border-radius: 999px;
-  background: rgba(248, 81, 73, 0.14);
-  border: 1px solid rgba(248, 81, 73, 0.42);
-  color: #ffa198;
+  background: rgba(248, 81, 73, 0.16);
+  border: 1px solid rgba(248, 81, 73, 0.48);
+  color: #ffb4ad;
 }
 
 /* Play vs LoopChess strip */
@@ -195,6 +263,28 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
+}
+
+.play-vs-offline-cue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.48rem 0.68rem;
+  margin-bottom: 0.55rem;
+  border-radius: 8px;
+  background: rgba(88, 166, 255, 0.1);
+  border: 1px solid rgba(88, 166, 255, 0.36);
+  font-size: 0.77rem;
+  color: #e6edf3;
+}
+
+.cue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
 }
 
 /* Thinking Loops Slider Card */
@@ -378,7 +468,7 @@
 }
 
 .wdl-draw {
-  background: #6e7681;
+  background: #57606a;
   color: #ffffff;
 }
 
@@ -415,6 +505,10 @@
   height: auto;
 }
 
+.chart-box .halt-bar {
+  cursor: pointer;
+}
+
 .charts-split {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
@@ -443,8 +537,8 @@
 }
 
 .drawer-tab-btn.active {
-  background: #1f6feb;
-  border-color: #388bfd;
+  background: #1a5fd0;
+  border-color: #58a6ff;
   color: #ffffff;
 }
 
@@ -454,6 +548,56 @@
 
 .drawer-panel.active {
   display: block;
+}
+
+.demo-model-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.model-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--panel-alt);
+  color: #c9d1d9;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.model-pill-btn:hover {
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.model-pill-btn.active {
+  background: #1a5fd0;
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+.model-pill-btn.is-placeholder {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.demo-model-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(88, 166, 255, 0.16);
+  border: 1px solid rgba(88, 166, 255, 0.42);
+  color: #a5d6ff;
 }
 
 .demo-grid {
@@ -546,7 +690,41 @@
   background: var(--panel-alt);
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.6rem;
+}
+
+.local-pickers-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.file-picker-label {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.export-hint-box {
+  margin-bottom: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  color: #c9d1d9;
+  overflow-x: auto;
+}
+
+.export-hint-box code {
+  display: block;
+  margin-top: 0.25rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: transparent;
+  padding: 0;
+  color: #a5d6ff;
 }
 
 .loader-status {
@@ -556,11 +734,18 @@
 }
 
 .loader-status.is-error {
-  color: var(--red);
+  color: #ff7b72;
 }
 
 .loader-status.is-ok {
-  color: var(--green);
+  color: #56d364;
+}
+
+.loader-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
 }
 
 .progress-wrap {

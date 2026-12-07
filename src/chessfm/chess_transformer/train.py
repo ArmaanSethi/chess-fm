@@ -72,6 +72,7 @@ class TrainConfig:
     loop_regime: str | None = None
     injection_type: str | None = None
     resume_from: str | None = None
+    init_from: str | None = None
     val_shards: tuple[str, ...] = ()
     val_every: int = 0
     val_batches: int = 20
@@ -82,7 +83,17 @@ class TrainConfig:
     export_ref_logits: str | None = None
     metrics_jsonl: str | None = None
     max_wall_minutes: float | None = None
+    cooldown_wall_minutes: float | None = None
     ouro_beta: float = 0.01
+    deep_sup_weight: float = 0.0
+    horizon_sampling: str = "fixed"
+    min_train_loops: int | None = None
+    max_train_loops: int | None = None
+    pln_mean_loops: float | None = None
+    pln_sigma: float = 0.45
+    horizon_choices: tuple[int, ...] = ()
+    exclude_puzzles_csv: str | None = None
+    shard_start: int = 0
     unpack_on_device: bool = True
     prefetch_batches: int = 2
 
@@ -108,6 +119,42 @@ class TrainConfig:
             raise ValueError("warmup_steps and cooldown_steps must be non-negative")
         if not (0.0 <= self.min_lr_ratio <= 1.0):
             raise ValueError("min_lr_ratio must be in [0.0, 1.0]")
+        if self.horizon_sampling not in {"fixed", "uniform", "pln", "discrete_pln"}:
+            raise ValueError(
+                "horizon_sampling must be one of 'fixed', 'uniform', 'pln', 'discrete_pln', "
+                f"got {self.horizon_sampling!r}"
+            )
+        if not (0.0 <= self.deep_sup_weight <= 1.0):
+            raise ValueError("deep_sup_weight must be in [0.0, 1.0]")
+        if self.min_train_loops is not None and self.min_train_loops < 1:
+            raise ValueError("min_train_loops must be >= 1")
+        if (
+            self.min_train_loops is not None
+            and self.max_train_loops is not None
+            and self.max_train_loops < self.min_train_loops
+        ):
+            raise ValueError("max_train_loops must be >= min_train_loops")
+        if self.pln_mean_loops is not None and self.pln_mean_loops <= 0.0:
+            raise ValueError("pln_mean_loops must be positive")
+        if self.pln_sigma < 0.0:
+            raise ValueError("pln_sigma must be non-negative")
+        if any(c < 1 for c in self.horizon_choices):
+            raise ValueError("All horizon_choices must be >= 1")
+        if self.shard_start < 0:
+            raise ValueError("shard_start must be non-negative")
+        if self.resume_from and self.init_from:
+            raise ValueError("Specify at most one of resume_from or init_from, not both")
+        if self.cooldown_wall_minutes is not None:
+            if self.cooldown_wall_minutes <= 0.0:
+                raise ValueError("cooldown_wall_minutes must be positive when specified")
+            if (
+                self.max_wall_minutes is not None
+                and self.max_wall_minutes > 0.0
+                and self.cooldown_wall_minutes >= self.max_wall_minutes
+            ):
+                raise ValueError(
+                    "cooldown_wall_minutes must be strictly less than max_wall_minutes"
+                )
 
 
 class WSDSchedule:
@@ -260,6 +307,117 @@ def load_checkpoint(
         "data_cursor": ckpt.get("data_cursor", {}),
         "metrics": ckpt.get("metrics", {}),
     }
+
+
+def load_initial_weights(
+    path: str | Path,
+    model: nn.Module,
+    *,
+    map_location: str | torch.device = "cpu",
+) -> int:
+    """Strictly load pretrained model weights from ``.safetensors`` or ``.pt`` for fine-tuning.
+
+    Unlike :func:`load_checkpoint`, this initializes model parameters only (leaving step=0,
+    optimizer state, WSD schedule, and data cursor fresh).
+    """
+    ckpt_path = Path(path)
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Initial weights file not found: {ckpt_path}")
+
+    raw_model = model._orig_mod if hasattr(model, "_orig_mod") else model
+    if ckpt_path.suffix == ".safetensors":
+        from safetensors.torch import load_file
+
+        state_dict = load_file(str(ckpt_path), device=str(map_location))
+    else:
+        payload = torch.load(ckpt_path, map_location=map_location, weights_only=False)
+        if isinstance(payload, dict) and "model_state_dict" in payload:
+            state_dict = payload["model_state_dict"]
+        elif isinstance(payload, dict):
+            state_dict = payload
+        else:
+            raise TypeError(f"Unsupported checkpoint payload type: {type(payload)!r}")
+
+    raw_model.load_state_dict(state_dict, strict=True)
+    return len(state_dict)
+
+
+def sample_training_horizon(
+    config: TrainConfig,
+    model_cfg: Any | None,
+    generator: torch.Generator | None = None,
+) -> int | None:
+    """Sample a training loop count according to ``config.horizon_sampling``.
+
+    Supports:
+    - ``"fixed"``: preserves existing behavior (``config.num_loops``, or Huginn PLN when
+      ``loop_regime == "huginn_dory"`` and ``num_loops is None``).
+    - ``"uniform"``: uniform over ``config.horizon_choices`` (if provided) or
+      ``[min_train_loops, max_train_loops]``.
+    - ``"pln"``: Poisson-LogNormal draw in ``[min_train_loops, max_train_loops]``.
+    - ``"discrete_pln"``: Poisson-LogNormal draw snapped to the nearest integer in
+      ``config.horizon_choices`` (default ``(4, 8, 12, 16)``) so ``torch.compile``
+      caches a tiny, bounded number of static graphs while keeping randomized-horizon
+      supervision across ``1..R_train``.
+    """
+    is_looped = bool(
+        config.looped_mode or (model_cfg is not None and getattr(model_cfg, "is_looped", False))
+    )
+    if not is_looped:
+        return config.num_loops
+
+    mode = config.horizon_sampling
+    if mode == "fixed":
+        if getattr(model_cfg, "loop_regime", None) == "huginn_dory" and config.num_loops is None:
+            from chessfm.chess_transformer.looped_model import sample_pln_loops
+
+            return sample_pln_loops(
+                mean_loops=float(getattr(model_cfg, "default_loops", 8)),
+                min_loops=1,
+                max_loops=int(getattr(model_cfg, "max_loops", 16)),
+                generator=generator,
+            )
+        return config.num_loops
+
+    default_loops = int(getattr(model_cfg, "default_loops", 8))
+    max_cfg_loops = int(getattr(model_cfg, "max_loops", 64))
+    min_l = int(config.min_train_loops) if config.min_train_loops is not None else 4
+    max_l = (
+        int(config.max_train_loops)
+        if config.max_train_loops is not None
+        else min(16, max_cfg_loops)
+    )
+    max_l = max(min_l, min(max_l, max_cfg_loops))
+
+    if mode == "uniform":
+        if config.horizon_choices:
+            idx = int(
+                torch.randint(0, len(config.horizon_choices), (1,), generator=generator).item()
+            )
+            return int(config.horizon_choices[idx])
+        return int(torch.randint(min_l, max_l + 1, (1,), generator=generator).item())
+
+    from chessfm.chess_transformer.looped_model import sample_pln_loops
+
+    mean_l = (
+        float(config.pln_mean_loops)
+        if config.pln_mean_loops is not None
+        else float(max(default_loops, 0.5 * (min_l + max_l)))
+    )
+    raw = sample_pln_loops(
+        mean_loops=mean_l,
+        sigma=float(config.pln_sigma),
+        min_loops=min_l,
+        max_loops=max_l,
+        generator=generator,
+    )
+    if mode == "pln":
+        return int(raw)
+
+    # discrete_pln: snap raw PLN draw to nearest allowed compiled graph horizon
+    choices = config.horizon_choices if config.horizon_choices else (4, 8, 12, 16)
+    snapped = min(choices, key=lambda c: (abs(c - raw), -c))
+    return int(snapped)
 
 
 def export_model_safetensors(model: nn.Module, output_path: str | Path) -> Path:
@@ -526,6 +684,7 @@ def train_step(
     num_loops: int | None = None,
     *,
     ouro_beta: float = 0.01,
+    deep_sup_weight: float = 0.0,
     sync_metrics: bool = True,
 ) -> dict[str, Any]:
     """Execute one forward/backward/optimizer step for Dense or Looped ChessTransformer."""
@@ -574,13 +733,24 @@ def train_step(
                 lo_loss, lo_sub = _unpack_loss_output_raw(loss_fn(loop_out, targets))
                 loop_losses.append(lo_loss)
                 sub_raw = lo_sub
-            loss, ouro_metrics = compute_ouro_loss(
+            ouro_loss, ouro_metrics = compute_ouro_loss(
                 loop_losses, outputs["halt_probs"], beta=ouro_beta
             )
             sub_raw = dict(sub_raw)
             sub_raw["ouro_expected_loss"] = ouro_metrics["expected_loss"]
             sub_raw["ouro_entropy"] = ouro_metrics["entropy"]
             sub_raw["ouro_mean_loops"] = ouro_metrics["mean_loops"]
+            if deep_sup_weight > 0.0:
+                mean_loop_loss = torch.stack(loop_losses).mean()
+                final_loop_loss = loop_losses[-1]
+                deep_sup_loss = 0.5 * mean_loop_loss + 0.5 * final_loop_loss
+                loss = (1.0 - deep_sup_weight) * ouro_loss + deep_sup_weight * deep_sup_loss
+                sub_raw["ouro_loss"] = ouro_loss.detach()
+                sub_raw["deep_sup_loss"] = deep_sup_loss.detach()
+                sub_raw["final_loop_loss"] = final_loop_loss.detach()
+                sub_raw["mean_loop_loss"] = mean_loop_loss.detach()
+            else:
+                loss = ouro_loss
         else:
             loss_out = loss_fn(outputs, targets)
             loss, sub_raw = _unpack_loss_output_raw(loss_out)
@@ -821,6 +991,8 @@ def run_training(
 
     seed_everything(config.seed)
     device = _resolve_device(config.device)
+    if device.type == "cuda" and hasattr(torch, "set_float32_matmul_precision"):
+        torch.set_float32_matmul_precision("high")
 
     model_cfg = None
     if model is None:
@@ -830,17 +1002,39 @@ def run_training(
     model = model.to(device)
 
     raw_model = model
-    is_huginn_dynamic = (
+    if config.init_from:
+        n_loaded = load_initial_weights(config.init_from, raw_model, map_location="cpu")
+        print(
+            f"[init-from] Loaded {n_loaded} tensors strictly from {config.init_from}",
+            flush=True,
+        )
+
+    is_dynamic_horizon = config.horizon_sampling != "fixed" or (
         getattr(model_cfg, "loop_regime", None) == "huginn_dory" and config.num_loops is None
     )
 
     if config.compile_model and hasattr(torch, "compile"):
-        if is_huginn_dynamic and hasattr(torch, "_dynamo"):
-            max_l = int(getattr(model_cfg, "max_loops", 16))
-            torch._dynamo.config.cache_size_limit = max(
-                int(getattr(torch._dynamo.config, "cache_size_limit", 8)), max_l + 8
+        if hasattr(raw_model, "core_blocks"):
+            # Compile each Transformer block in-place so state_dict keys stay 100%
+            # unchanged and looped models never trigger multi-minute unrolled
+            # fullgraph Inductor compilation hangs.
+            for block_list_name in ("prelude_blocks", "core_blocks", "coda_blocks"):
+                blocks = getattr(raw_model, block_list_name, None)
+                if blocks is not None:
+                    for blk in blocks:
+                        blk.compile(mode=config.compile_mode)
+            for mod_name in ("embedder", "heads"):
+                submod = getattr(raw_model, mod_name, None)
+                if submod is not None and hasattr(submod, "compile"):
+                    submod.compile(mode=config.compile_mode)
+            horizon_tag = "dynamic-horizon" if is_dynamic_horizon else "looped"
+            print(
+                f"[compile] Compiled prelude/core/coda blocks + embedder/heads in-place "
+                f"(mode={config.compile_mode}) for {horizon_tag} training",
+                flush=True,
             )
-        model = torch.compile(model, mode=config.compile_mode, fullgraph=True)
+        else:
+            model = torch.compile(model, mode=config.compile_mode, fullgraph=True)
 
     if optimizer is None:
         optimizer = _build_optimizer(model, config)
@@ -949,11 +1143,22 @@ def run_training(
     best_safetensors_path: str | None = None
     latest_safetensors_path: str | None = None
     stopped_early_wall_budget = False
+    wall_cooldown_triggered = False
+    wall_cooldown_start_step: int | None = None
+    effective_total_steps = int(config.total_steps)
     max_wall_sec = (
         float(config.max_wall_minutes) * 60.0
         if config.max_wall_minutes is not None and config.max_wall_minutes > 0.0
         else None
     )
+    cooldown_wall_sec = (
+        float(config.cooldown_wall_minutes) * 60.0
+        if config.cooldown_wall_minutes is not None and config.cooldown_wall_minutes > 0.0
+        else None
+    )
+
+    horizon_gen = torch.Generator(device="cpu").manual_seed(config.seed + 7919)
+    horizon_histogram: dict[int, int] = {}
 
     steps_executed = 0
     try:
@@ -968,19 +1173,13 @@ def run_training(
                 data_iter = iter(loader_obj)
                 batch = next(data_iter)
 
-            step_num_loops = config.num_loops
-            if is_huginn_dynamic:
-                from chessfm.chess_transformer.looped_model import sample_pln_loops
-
-                step_num_loops = sample_pln_loops(
-                    mean_loops=float(model_cfg.default_loops),
-                    min_loops=1,
-                    max_loops=int(model_cfg.max_loops),
-                )
+            step_num_loops = sample_training_horizon(config, model_cfg, generator=horizon_gen)
+            if step_num_loops is not None:
+                horizon_histogram[step_num_loops] = horizon_histogram.get(step_num_loops, 0) + 1
 
             should_log = (
                 (config.log_every > 0 and step % config.log_every == 0)
-                or step == config.total_steps
+                or step == effective_total_steps
                 or (config.save_every > 0 and step % config.save_every == 0)
             )
             # On CPU syncing is free, so record every step to preserve full history;
@@ -997,6 +1196,7 @@ def run_training(
                 grad_clip_norm=config.grad_clip_norm,
                 num_loops=step_num_loops,
                 ouro_beta=config.ouro_beta,
+                deep_sup_weight=config.deep_sup_weight,
                 sync_metrics=sync_this_step,
             )
             steps_executed += 1
@@ -1005,6 +1205,8 @@ def run_training(
                 step_metrics: dict[str, float] = dict(step_out)
                 step_metrics["step"] = float(step)
                 step_metrics["lr_mult"] = float(mult)
+                if step_num_loops is not None:
+                    step_metrics["step_num_loops"] = float(step_num_loops)
                 history.append(step_metrics)
                 last_synced_metrics = step_metrics
 
@@ -1018,8 +1220,14 @@ def run_training(
                 if should_log:
                     elapsed_so_far = max(1e-6, time.perf_counter() - t_run_start)
                     pos_s = (steps_executed * config.batch_size) / elapsed_so_far
+                    loop_str = f" R={step_num_loops}" if step_num_loops is not None else ""
+                    ouro_r_str = (
+                        f" E[R]={step_metrics['ouro_mean_loops']:.2f}"
+                        if "ouro_mean_loops" in step_metrics
+                        else ""
+                    )
                     print(
-                        f"[step {step}/{config.total_steps}] "
+                        f"[step {step}/{config.total_steps}]{loop_str}{ouro_r_str} "
                         f"loss={step_metrics['loss']:.4f} "
                         f"policy={step_metrics.get('policy_loss', 0.0):.4f} "
                         f"wdl={step_metrics.get('wdl_loss', 0.0):.4f} "
@@ -1058,16 +1266,54 @@ def run_training(
                     torch.cuda.reset_peak_memory_stats(device)
                 t_probe_start = time.perf_counter()
 
+            elapsed_now = time.perf_counter() - t_run_start
+            if (
+                cooldown_wall_sec is not None
+                and not wall_cooldown_triggered
+                and step > config.warmup_steps
+                and step < schedule.decay_start
+                and elapsed_now >= cooldown_wall_sec
+            ):
+                probe_elapsed = max(1e-3, time.perf_counter() - (t_probe_start or t_run_start))
+                probe_steps = max(1, steps_executed - warmup_probe)
+                steps_per_sec_est = max(1e-3, float(probe_steps) / probe_elapsed)
+                if max_wall_sec is not None:
+                    # Leave a small buffer before max_wall_sec for final val + export
+                    safety_buf = min(30.0, 0.15 * max(0.0, max_wall_sec - cooldown_wall_sec))
+                    rem_sec = max(5.0, (max_wall_sec - safety_buf) - elapsed_now)
+                    cd_steps = max(1, int(round(rem_sec * steps_per_sec_est)))
+                else:
+                    cd_steps = max(1, config.cooldown_steps)
+                new_total = min(config.total_steps, step + cd_steps)
+                if new_total < config.total_steps:
+                    effective_total_steps = new_total
+                    schedule = WSDSchedule(
+                        total_steps=effective_total_steps,
+                        warmup_steps=0,
+                        cooldown_steps=max(1, effective_total_steps - step),
+                        min_lr_ratio=config.min_lr_ratio,
+                    )
+                    wall_cooldown_triggered = True
+                    wall_cooldown_start_step = int(step)
+                    print(
+                        f"[wall-cooldown] Elapsed {elapsed_now / 60.0:.2f}m >= "
+                        f"{config.cooldown_wall_minutes:.2f}m at step {step}/{config.total_steps}; "
+                        f"triggering smooth cosine cooldown over {effective_total_steps - step} steps "
+                        f"(est {steps_per_sec_est:.1f} steps/s -> stop at step {effective_total_steps}).",
+                        flush=True,
+                    )
+
             hit_wall_budget = (
                 max_wall_sec is not None
-                and step < config.total_steps
-                and (time.perf_counter() - t_run_start) >= max_wall_sec
+                and step < effective_total_steps
+                and elapsed_now >= max_wall_sec
             )
+            reached_effective_end = step >= effective_total_steps
 
             should_eval = (
                 val_loader is not None
                 and config.val_every > 0
-                and (step % config.val_every == 0 or step == config.total_steps or hit_wall_budget)
+                and (step % config.val_every == 0 or reached_effective_end or hit_wall_budget)
             )
             if should_eval:
                 val_metrics = evaluate_validation(
@@ -1082,7 +1328,7 @@ def run_training(
                 val_metrics["step"] = float(step)
                 val_history.append(val_metrics)
                 print(
-                    f"[val step {step}/{config.total_steps}] "
+                    f"[val step {step}/{effective_total_steps}] "
                     f"val_loss={val_metrics['val_loss']:.4f} "
                     f"val_policy={val_metrics['val_policy_loss']:.4f} "
                     f"val_top1={val_metrics['val_top1']:.4f} "
@@ -1109,7 +1355,11 @@ def run_training(
                             )
                         )
 
-            if (config.save_every > 0 and step % config.save_every == 0) or hit_wall_budget:
+            if (
+                (config.save_every > 0 and step % config.save_every == 0)
+                or hit_wall_budget
+                or (reached_effective_end and wall_cooldown_triggered)
+            ):
                 ckpt_path = Path(config.checkpoint_dir) / f"step_{step:07d}.pt"
                 cursor_state = loader_obj.get_state() if hasattr(loader_obj, "get_state") else {}
                 last_ckpt = save_checkpoint(
@@ -1127,15 +1377,21 @@ def run_training(
                     )
                 )
 
-            if hit_wall_budget:
-                stopped_early_wall_budget = True
-                elapsed_min = (time.perf_counter() - t_run_start) / 60.0
-                print(
-                    f"[wall-budget] Reached max_wall_minutes={config.max_wall_minutes:.2f} "
-                    f"(elapsed={elapsed_min:.2f}m) at step {step}/{config.total_steps}; "
-                    f"saved checkpoints and stopping cleanly.",
-                    flush=True,
-                )
+            if hit_wall_budget or reached_effective_end:
+                if hit_wall_budget or wall_cooldown_triggered:
+                    stopped_early_wall_budget = step < config.total_steps
+                    elapsed_min = (time.perf_counter() - t_run_start) / 60.0
+                    reason = (
+                        "completed wall-clock cosine cooldown"
+                        if (wall_cooldown_triggered and reached_effective_end)
+                        else f"reached max_wall_minutes={config.max_wall_minutes:.2f}"
+                    )
+                    print(
+                        f"[wall-budget] {reason} (elapsed={elapsed_min:.2f}m) "
+                        f"at step {step}/{config.total_steps}; "
+                        f"saved checkpoints and stopping cleanly.",
+                        flush=True,
+                    )
                 break
     finally:
         if owned_fast_loader and hasattr(loader_obj, "close"):
@@ -1232,8 +1488,26 @@ def run_training(
         "positions_seen": int(steps_executed * config.batch_size),
         "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
         "stopped_early_wall_budget": bool(stopped_early_wall_budget),
+        "wall_cooldown_triggered": bool(wall_cooldown_triggered),
+        "wall_cooldown_start_step": wall_cooldown_start_step,
+        "effective_total_steps": int(effective_total_steps),
         "best_safetensors": best_safetensors_path,
         "latest_safetensors": latest_safetensors_path,
+        "init_from": config.init_from,
+        "horizon_sampling": config.horizon_sampling,
+        "deep_sup_weight": float(config.deep_sup_weight),
+        "ouro_beta": float(config.ouro_beta),
+        "horizon_histogram": {str(k): int(v) for k, v in sorted(horizon_histogram.items())},
+        "mean_train_loops": (
+            round(
+                sum(k * v for k, v in horizon_histogram.items())
+                / max(1, sum(horizon_histogram.values())),
+                4,
+            )
+            if horizon_histogram
+            else None
+        ),
+        "excluded_records_count": int(getattr(loader_obj, "excluded_records_count", 0)),
     }
 
     exported_safetensors_path: str | None = None
@@ -1397,7 +1671,45 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--loop-regime", default=None)
     parser.add_argument("--injection-type", default=None)
     parser.add_argument("--num-loops", type=int, default=None)
+    parser.add_argument(
+        "--horizon-sampling",
+        choices=["fixed", "uniform", "pln", "discrete_pln"],
+        default="fixed",
+        help="Training loop-horizon sampling strategy for looped models",
+    )
+    parser.add_argument("--min-train-loops", type=int, default=None)
+    parser.add_argument("--max-train-loops", type=int, default=None)
+    parser.add_argument("--pln-mean-loops", type=float, default=None)
+    parser.add_argument("--pln-sigma", type=float, default=0.45)
+    parser.add_argument(
+        "--horizon-choices",
+        default="",
+        help="Optional comma-separated discrete loop horizons (e.g. '4,8,12,16') for discrete_pln/uniform",
+    )
+    parser.add_argument("--ouro-beta", type=float, default=0.01)
+    parser.add_argument(
+        "--deep-sup-weight",
+        type=float,
+        default=0.0,
+        help="Auxiliary weight in [0, 1] mixing 0.5*mean(L_1..R)+0.5*L_R with Ouro halting loss",
+    )
     parser.add_argument("--resume", default=None, help="Checkpoint path for Gate K3 exact resume")
+    parser.add_argument(
+        "--init-from",
+        default=None,
+        help="Initialize model weights strictly from .safetensors or .pt with fresh optimizer/schedule",
+    )
+    parser.add_argument(
+        "--exclude-puzzles-csv",
+        default=None,
+        help="Optional DeepMind/Lichess puzzles CSV whose 34-byte board keys are excluded from training",
+    )
+    parser.add_argument(
+        "--shard-start",
+        type=int,
+        default=0,
+        help="Optional starting shard index when discovering shards from --data-dir",
+    )
     parser.add_argument(
         "--report-out", default=None, help="Output path for JSON speed-probe report"
     )
@@ -1420,6 +1732,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Graceful wall-clock budget cap in minutes (runs final eval + saves checkpoints before exiting)",
     )
     parser.add_argument(
+        "--cooldown-wall-minutes",
+        type=float,
+        default=None,
+        help="Optional wall-clock threshold in minutes to smoothly trigger WSD cosine cooldown before --max-wall-minutes",
+    )
+    parser.add_argument(
         "--speed-probe",
         action="store_true",
         dest="speed_probe",
@@ -1438,7 +1756,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> dict[str, Any]:
     from chessfm.chess_transformer.config import get_config
-    from chessfm.chess_transformer.data import FastShardBatchLoader
+    from chessfm.chess_transformer.data import FastShardBatchLoader, load_puzzle_exclude_keys_csv
 
     args = parse_args(argv)
     val_shard_paths: list[str] = list(args.val_shards) if args.val_shards else []
@@ -1459,6 +1777,12 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             non_val = [p for p in all_bins if not p.name.startswith("val_")]
             if named_val and non_val:
                 val_shard_paths = [str(p) for p in named_val]
+
+    horizon_choices: tuple[int, ...] = ()
+    if args.horizon_choices:
+        horizon_choices = tuple(
+            int(tok.strip()) for tok in str(args.horizon_choices).split(",") if tok.strip()
+        )
 
     cfg = TrainConfig(
         model_preset=args.preset,
@@ -1487,6 +1811,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         loop_regime=args.loop_regime,
         injection_type=args.injection_type,
         resume_from=args.resume,
+        init_from=args.init_from,
         val_shards=tuple(val_shard_paths),
         val_every=args.val_every,
         val_batches=args.val_batches,
@@ -1497,6 +1822,17 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         export_ref_logits=args.export_ref_logits,
         metrics_jsonl=args.metrics_jsonl,
         max_wall_minutes=args.max_wall_minutes,
+        cooldown_wall_minutes=args.cooldown_wall_minutes,
+        ouro_beta=args.ouro_beta,
+        deep_sup_weight=args.deep_sup_weight,
+        horizon_sampling=args.horizon_sampling,
+        min_train_loops=args.min_train_loops,
+        max_train_loops=args.max_train_loops,
+        pln_mean_loops=args.pln_mean_loops,
+        pln_sigma=args.pln_sigma,
+        horizon_choices=horizon_choices,
+        exclude_puzzles_csv=args.exclude_puzzles_csv,
+        shard_start=args.shard_start,
     )
     shard_paths: list[str | Path] = list(args.shards) if args.shards else []
     if not shard_paths and args.data_dir:
@@ -1508,6 +1844,21 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             ]
             non_val = [p for p in candidates if not p.name.startswith("val_")]
             shard_paths = non_val if non_val else candidates
+            if cfg.shard_start > 0:
+                if cfg.shard_start >= len(shard_paths):
+                    raise ValueError(
+                        f"--shard-start={cfg.shard_start} exceeds discovered shard count ({len(shard_paths)})"
+                    )
+                shard_paths = shard_paths[cfg.shard_start :]
+
+    exclude_keys: set[bytes] | None = None
+    if cfg.exclude_puzzles_csv:
+        exclude_keys = load_puzzle_exclude_keys_csv(cfg.exclude_puzzles_csv)
+        print(
+            f"[puzzle-filter] Loaded {len(exclude_keys):,} canonical 34-byte board keys "
+            f"from {cfg.exclude_puzzles_csv}",
+            flush=True,
+        )
 
     device = _resolve_device(cfg.device)
     if shard_paths:
@@ -1520,6 +1871,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             prefetch_batches=cfg.prefetch_batches if device.type == "cuda" else 0,
             pin_memory=(device.type == "cuda"),
             infinite=True,
+            exclude_board_keys=exclude_keys,
         )
         try:
             return run_training(cfg, train_loader=loader)

@@ -33,6 +33,19 @@
   </header>
 
   <main class="app-main lab-main">
+    <!-- 1-Line Onboarding Strip -->
+    <section class="onboarding-strip" aria-label="Quick start guide">
+      <p class="onboarding-text">
+        <strong>Quick start:</strong> Drag the <strong>Thinking Loops</strong> slider (<code>R = 1..16</code>) to watch LoopChess reverse a Loop-1 blunder into the winning tactic &mdash; zero backend, $0/query.
+      </p>
+      <div class="onboarding-actions">
+        <span class="onboarding-kbd" aria-hidden="true">&larr;/&rarr; step R &middot; Space play</span>
+        <button id="onboarding-watch-btn" class="btn btn-sm btn-accent" type="button">
+          &#9654; Watch Reversal
+        </button>
+      </div>
+    </section>
+
     <!-- KPI Strip -->
     <section class="lab-hero-strip" aria-label="LoopChess active telemetry">
       <div class="lab-kpi">
@@ -89,7 +102,16 @@
               </button>
             </div>
           </div>
-          <div id="play-vs-status" class="muted-text"></div>
+          <div id="play-vs-offline-cue" class="play-vs-offline-cue" role="note">
+            <span>
+              <strong>Offline Demo Mode:</strong> Exploring 6 verified trajectories across <code>LoopChess-50M</code>, <code>LoopChess-50M-PLN</code>, and <code>LoopChess-1M</code>. Load a local <code>.onnx</code> bundle to play arbitrary positions live.
+            </span>
+            <div class="cue-actions">
+              <button id="cue-load-local-btn" class="btn btn-xs btn-green" type="button">Load Local .onnx</button>
+              <button id="cue-browse-demos-btn" class="btn btn-xs btn-ghost" type="button">Replay Demos</button>
+            </div>
+          </div>
+          <div id="play-vs-status" class="muted-text" aria-live="polite"></div>
 
           <!-- Board + Vertical White-POV Eval Bar -->
           <div class="board-stage">
@@ -98,7 +120,12 @@
               <span id="lc-eval-label" class="eval-label">50%</span>
             </div>
             <div class="board-container">
-              <div id="lc-board" class="chessboard" aria-label="LoopChess interactive chessboard"></div>
+              <div
+                id="lc-board"
+                class="chessboard"
+                role="grid"
+                aria-label="LoopChess interactive 8 by 8 chessboard — use arrow keys to move focus and Enter or Space to select pieces"
+              ></div>
               <svg id="lc-arrows" class="board-overlay-svg" viewBox="0 0 800 800" aria-hidden="true"></svg>
             </div>
           </div>
@@ -164,6 +191,7 @@
               step="1"
               value="8"
               aria-label="Thinking loops R"
+              aria-valuetext="R equals 8, 52 effective layers"
             />
             <div id="loop-ticks" class="loop-ticks">
               <span>R=1</span>
@@ -176,9 +204,9 @@
 
           <div class="slider-actions">
             <div class="btn-row" style="margin-bottom: 0">
-              <button id="loop-prev-btn" class="btn btn-sm btn-secondary" type="button">&larr; Prev</button>
-              <button id="loop-play-btn" class="btn btn-sm btn-primary" type="button">Play Loops</button>
-              <button id="loop-next-btn" class="btn btn-sm btn-secondary" type="button">Next &rarr;</button>
+              <button id="loop-prev-btn" class="btn btn-sm btn-secondary" type="button" aria-label="Decrease thinking loops by 1">&larr; Prev</button>
+              <button id="loop-play-btn" class="btn btn-sm btn-primary" type="button" aria-label="Play or pause thinking loops animation">Play Loops</button>
+              <button id="loop-next-btn" class="btn btn-sm btn-secondary" type="button" aria-label="Increase thinking loops by 1">Next &rarr;</button>
             </div>
             <label class="elo-control" for="max-loops-select" title="Maximum loops for live ONNX inference">
               <span>Live Max R</span>
@@ -190,7 +218,7 @@
             </label>
           </div>
 
-          <div id="reversal-banner" class="reversal-banner">
+          <div id="reversal-banner" class="reversal-banner" aria-live="polite">
             Inspecting LoopChess-50M latent trajectory&hellip;
           </div>
         </section>
@@ -223,63 +251,58 @@
         </section>
 
         <!-- Model Source & Real-Weight Demo Drawer -->
-        <section class="card" aria-label="Model source and curated demos">
+        <section id="model-source-card" class="card" aria-label="Model source and curated demos">
           <div class="card-head-row">
             <h2 class="card-title">Model Source &amp; Real-Weight Demos</h2>
             <span class="muted-text" style="margin: 0">Zero weights in git &middot; IndexedDB cached</span>
           </div>
 
           <div class="drawer-tabs" role="tablist" aria-label="Model source tabs">
-            <button id="drawer-tab-demos" class="drawer-tab-btn active" type="button" role="tab" aria-selected="true" data-drawer-tab="demos">
+            <button id="drawer-tab-demos" class="drawer-tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="drawer-panel-demos" data-drawer-tab="demos">
               Offline Real-Weight Demos (6)
             </button>
-            <button id="drawer-tab-url" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" data-drawer-tab="url">
-              Hugging Face / WebGPU URL
+            <button id="drawer-tab-local" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" aria-controls="drawer-panel-local" data-drawer-tab="local">
+              Load Local .onnx Folder / Files
             </button>
-            <button id="drawer-tab-local" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" data-drawer-tab="local">
-              Load Local .onnx Bundle
+            <button id="drawer-tab-url" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" aria-controls="drawer-panel-url" data-drawer-tab="url">
+              Optional Remote ONNX URL (public HF / CDN)
             </button>
           </div>
 
-          <div id="drawer-panel-demos" class="drawer-panel active" role="tabpanel">
+          <div id="drawer-panel-demos" class="drawer-panel active" role="tabpanel" aria-labelledby="drawer-tab-demos">
             <p class="muted-text">
-              Precomputed directly from trained PyTorch <code>LoopChess-50M</code> weights
-              (<code>checkpoints/prod_loop_50m/loop_50m.safetensors</code>, 2316 zero-search BT Elo)
-              across <code>R = 1..16</code> loops. Click any position to inspect its live trajectory.
+              Precomputed directly from trained PyTorch weights for <code>LoopChess-50M</code> (Base
+              <code>R=8</code>, 52 effective layers), <code>LoopChess-50M-PLN</code> (Randomized Horizon
+              <code>R&isin;[4..16]</code>), and <code>LoopChess-1M</code> (928K params, 26 effective layers
+              @ <code>R=8</code>) across <code>R = 1..16</code> loops. Switch models or click any position
+              to inspect its live trajectory.
             </p>
+            <div id="demo-model-switcher" class="demo-model-switcher" role="group" aria-label="Offline demo model filter"></div>
             <div id="demo-cards-grid" class="demo-grid"></div>
           </div>
 
-          <div id="drawer-panel-url" class="drawer-panel" role="tabpanel">
-            <p class="muted-text">
-              Load a split WebGPU/WASM ONNX bundle (<code>webgpu_manifest.json</code> +
-              <code>prelude.onnx</code>, <code>core_step.onnx</code>, <code>coda.onnx</code>, optional
-              <code>halt_gate.onnx</code>). Uses single-threaded WASM fallback on GitHub Pages.
-            </p>
-            <div id="preset-cards-grid" class="preset-grid"></div>
-            <div class="import-row">
-              <input
-                id="hf-url-input"
-                class="input input-mono"
-                type="url"
-                placeholder="https://huggingface.co/.../resolve/main/fp16"
-                aria-label="ONNX bundle base URL"
-              />
-              <button id="hf-load-btn" class="btn btn-primary" type="button">Load WebGPU / WASM</button>
-              <button id="clear-cache-btn" class="btn btn-sm btn-ghost" type="button">Clear Cache</button>
-            </div>
-          </div>
-
-          <div id="drawer-panel-local" class="drawer-panel" role="tabpanel">
+          <div id="drawer-panel-local" class="drawer-panel" role="tabpanel" aria-labelledby="drawer-tab-local">
             <div class="dropzone-box">
               <p class="muted-text" style="margin: 0">
-                Select all files from a local exported ONNX directory (e.g.
-                <code>results/stage_d/prod_loop_50m_onnx/</code>):
+                Select an exported ONNX folder or choose all files from a local directory (e.g.
+                <code>results/stage_d/prod_loop_50m_onnx/</code> or <code>exports/loop_1m_onnx/</code>):
                 <code>webgpu_manifest.json</code>, <code>prelude.onnx</code>,
                 <code>core_step.onnx</code>, <code>coda.onnx</code>, and optional
                 <code>halt_gate.onnx</code>. Runs 100% locally in your browser.
               </p>
-              <div class="btn-row" style="margin-bottom: 0">
+              <div class="local-pickers-row">
+                <label class="btn btn-sm btn-secondary file-picker-label" for="local-folder-input">
+                  Select Folder&hellip;
+                  <input
+                    id="local-folder-input"
+                    class="sr-only"
+                    type="file"
+                    webkitdirectory
+                    directory
+                    multiple
+                    aria-label="Select local ONNX bundle folder"
+                  />
+                </label>
                 <input
                   id="local-files-input"
                   class="input"
@@ -293,13 +316,40 @@
             </div>
           </div>
 
+          <div id="drawer-panel-url" class="drawer-panel" role="tabpanel" aria-labelledby="drawer-tab-url">
+            <p class="muted-text">
+              Optional remote loader for any <strong>public</strong> Hugging Face or CDN split ONNX bundle
+              (<code>webgpu_manifest.json</code> + <code>prelude.onnx</code>, <code>core_step.onnx</code>,
+              <code>coda.onnx</code>, optional <code>halt_gate.onnx</code>). Hosted ChessFM v2 weights remain
+              private until launch &mdash; use <strong>Load Local .onnx Folder / Files</strong> or
+              <strong>Offline Real-Weight Demos</strong> anytime.
+            </p>
+            <div id="preset-cards-grid" class="preset-grid"></div>
+            <div id="preset-export-hint" class="export-hint-box"></div>
+            <div class="import-row">
+              <input
+                id="hf-url-input"
+                class="input input-mono"
+                type="url"
+                placeholder="https://huggingface.co/&lt;owner&gt;/&lt;public-onnx-repo&gt;/resolve/main/fp16"
+                aria-label="Optional public ONNX bundle base URL"
+              />
+              <button id="hf-load-btn" class="btn btn-primary" type="button">Load Remote URL</button>
+              <button id="clear-cache-btn" class="btn btn-sm btn-ghost" type="button">Clear Cache</button>
+            </div>
+          </div>
+
           <div id="loader-progress-wrap" class="progress-wrap hidden">
             <div class="progress-bar">
               <div id="loader-progress-fill" class="progress-fill" style="width: 0%"></div>
             </div>
             <span id="loader-progress-text" class="muted-text">Initializing&hellip;</span>
           </div>
-          <div id="loader-status" class="loader-status" role="status"></div>
+          <div id="loader-status" class="loader-status" role="status" aria-live="polite"></div>
+          <div id="loader-fallback-actions" class="loader-fallback-actions hidden">
+            <button id="fallback-open-local-btn" class="btn btn-xs btn-green" type="button">Switch to Local .onnx Bundle</button>
+            <button id="fallback-open-demos-btn" class="btn btn-xs btn-secondary" type="button">Return to Offline Demos</button>
+          </div>
         </section>
       </div>
     </div>

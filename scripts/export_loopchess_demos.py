@@ -44,7 +44,7 @@ CURATED_POSITIONS: tuple[dict[str, str], ...] = (
         "fen": "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 1 16",
         "description": (
             "White to move: Paul Morphy's classic queen sacrifice Qb8+!! forcing Nxb8 Rd8#. "
-            "Watch LoopChess-50M shift from quiet queen moves at R=1..5 to Qb8+ at deeper loops."
+            "Compare quiet early-loop moves against deeper latent loops discovering Qb8+."
         ),
     },
     {
@@ -180,6 +180,7 @@ def _compute_position_trajectory(
     *,
     num_loops: int = 16,
     top_k: int = 5,
+    square_digits: int = 1,
 ) -> dict[str, Any]:
     """Run real PyTorch `forward_trajectory` on one curated position."""
     fen = spec["fen"]
@@ -232,10 +233,12 @@ def _compute_position_trajectory(
         mlh_plies = round(max(0.0, math.expm1(mlh_raw)), 2)
 
         sq_delta_board = _unflip_squares_to_board(
-            per_sq_deltas[r_idx].tolist(), is_black=is_black, digits=2
+            per_sq_deltas[r_idx].tolist(), is_black=is_black, digits=square_digits
         )
         for sq_b in range(64):
-            running_cum_board[sq_b] = round(running_cum_board[sq_b] + sq_delta_board[sq_b], 2)
+            running_cum_board[sq_b] = round(
+                running_cum_board[sq_b] + sq_delta_board[sq_b], square_digits
+            )
 
         loops.append(
             {
@@ -302,17 +305,28 @@ def _load_optional_json(path: Path | None) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _default_model_name(preset: str) -> str:
+    if preset == "loop_1m":
+        return "LoopChess-1M"
+    if preset == "loop_50m":
+        return "LoopChess-50M"
+    return preset
+
+
 def export_demos(
     checkpoint_path: Path,
     *,
     preset: str = "loop_50m",
+    model_name: str | None = None,
     num_loops: int = 16,
     top_k: int = 5,
+    square_digits: int = 1,
     report_path: Path | None = None,
     bt_summary_path: Path | None = None,
     interp_summary_path: Path | None = None,
+    extra_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Load real PyTorch weights and build the full `loopchess_demos.json` payload."""
+    """Load real PyTorch weights and build a single-model `loopchess_demos.json` payload."""
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
@@ -327,9 +341,8 @@ def export_demos(
     bt_summary = _load_optional_json(bt_summary_path)
     interp_summary = _load_optional_json(interp_summary_path)
 
-    bt_loop_r8 = (bt_summary or {}).get("four_anchor_80g", {}).get("loop_chess_50m_r8")
     model_meta: dict[str, Any] = {
-        "name": "LoopChess-50M",
+        "name": model_name or _default_model_name(preset),
         "preset": preset,
         "checkpoint": str(checkpoint_path),
         "loop_regime": cfg.loop_regime,
@@ -346,12 +359,27 @@ def export_demos(
     if report:
         model_meta["val_top1_pct"] = round(float(report.get("final_val_top1", 0.0)) * 100.0, 2)
         model_meta["positions_seen"] = int(report.get("positions_seen", 0))
-    if bt_loop_r8:
-        model_meta["zero_search_bt_elo"] = round(float(bt_loop_r8["elo"]), 2)
+
+    bt_entry: dict[str, Any] | None = None
+    if bt_summary:
+        if preset == "loop_50m" and "four_anchor_80g" in bt_summary:
+            bt_entry = bt_summary.get("four_anchor_80g", {}).get("loop_chess_50m_r8")
+        elif "nodes1_r8_bt" in bt_summary:
+            bt_entry = bt_summary.get("nodes1_r8_bt")
+    if bt_entry and bt_entry.get("elo") is not None:
+        model_meta["zero_search_bt_elo"] = round(float(bt_entry["elo"]), 2)
         model_meta["zero_search_bt_ci"] = [
-            round(float(bt_loop_r8["ci_low"]), 2),
-            round(float(bt_loop_r8["ci_high"]), 2),
+            round(float(bt_entry["ci_low"]), 2),
+            round(float(bt_entry["ci_high"]), 2),
         ]
+    if bt_summary and bt_summary.get("mcts16_r8_bt"):
+        m16 = bt_summary["mcts16_r8_bt"]
+        model_meta["mcts16_bt_elo"] = round(float(m16["elo"]), 2)
+        model_meta["mcts16_bt_ci"] = [
+            round(float(m16["ci_low"]), 2),
+            round(float(m16["ci_high"]), 2),
+        ]
+
     if interp_summary and interp_summary.get("interp_summary"):
         isum = interp_summary["interp_summary"]
         if isum.get("primary_alignment_pooled_auroc") is not None:
@@ -361,8 +389,17 @@ def export_demos(
         if isum.get("mean_r_complete") is not None:
             model_meta["mean_r_complete"] = round(float(isum["mean_r_complete"]), 4)
 
+    if extra_meta:
+        model_meta.update(extra_meta)
+
     positions = [
-        _compute_position_trajectory(model, spec, num_loops=num_loops, top_k=top_k)
+        _compute_position_trajectory(
+            model,
+            spec,
+            num_loops=num_loops,
+            top_k=top_k,
+            square_digits=square_digits,
+        )
         for spec in CURATED_POSITIONS
     ]
 
@@ -376,21 +413,175 @@ def export_demos(
     }
 
 
+def _re_round_positions(
+    positions: list[dict[str, Any]], square_digits: int
+) -> list[dict[str, Any]]:
+    """Normalize curated descriptions and square delta precision on precomputed trajectories."""
+    desc_by_id = {spec["id"]: spec["description"] for spec in CURATED_POSITIONS}
+    out: list[dict[str, Any]] = []
+    for pos in positions:
+        pos_copy = dict(pos)
+        if pos_copy.get("id") in desc_by_id:
+            pos_copy["description"] = desc_by_id[pos_copy["id"]]
+        loops_out = []
+        for lp in pos_copy["loops"]:
+            lp_copy = dict(lp)
+            lp_copy["squareDeltas"] = _round_list(lp["squareDeltas"], square_digits)
+            lp_copy["cumSquareDeltas"] = _round_list(lp["cumSquareDeltas"], square_digits)
+            loops_out.append(lp_copy)
+        pos_copy["loops"] = loops_out
+        out.append(pos_copy)
+    return out
+
+
+def export_multi_model_demos(
+    *,
+    base_50m_ckpt: Path = Path("checkpoints/prod_loop_50m/loop_50m.safetensors"),
+    pln_50m_ckpt: Path = Path("checkpoints/prod_loop_50m_pln/loop_50m_pln.safetensors"),
+    loop_1m_ckpt: Path = Path("checkpoints/prod_loop_1m/loop_1m.safetensors"),
+    base_50m_report: Path | None = Path("checkpoints/prod_loop_50m/report.json"),
+    base_50m_bt: Path | None = Path("results/stage_d/benchmarks/stage_d_bt_summary.json"),
+    base_50m_interp: Path | None = Path(
+        "results/stage_d/interp/prod_loop_50m/stage_d_summary.json"
+    ),
+    pln_50m_prebuilt: Path | None = Path(
+        "results/phase2_pln_r8/demos/loopchess_50m_pln_demos.json"
+    ),
+    loop_1m_eval: Path | None = Path("results/phase2_loop1m/eval/loop1m_eval_summary.json"),
+    loop_1m_bt: Path | None = Path("results/phase2_loop1m/sf_cpu/loop1m_sf_bt_summary.json"),
+    num_loops: int = 16,
+    top_k: int = 5,
+    square_digits: int = 1,
+) -> dict[str, Any]:
+    """Assemble backward-compatible multi-model real-weight demos (50M, 50M-PLN, 1M)."""
+    # 1. Primary model: LoopChess-50M (Base R_train=8)
+    base_payload = export_demos(
+        checkpoint_path=base_50m_ckpt,
+        preset="loop_50m",
+        model_name="LoopChess-50M",
+        num_loops=num_loops,
+        top_k=top_k,
+        square_digits=square_digits,
+        report_path=base_50m_report,
+        bt_summary_path=base_50m_bt,
+        interp_summary_path=base_50m_interp,
+        extra_meta={"horizon_sampling": "fixed", "mean_train_loops": 8.0},
+    )
+
+    # 2. LoopChess-50M-PLN (Randomized Horizon R in [4..16])
+    pln_prebuilt = _load_optional_json(pln_50m_prebuilt)
+    if (
+        pln_prebuilt is not None
+        and int(pln_prebuilt.get("num_loops", -1)) == num_loops
+        and isinstance(pln_prebuilt.get("positions"), list)
+        and len(pln_prebuilt["positions"]) == len(CURATED_POSITIONS)
+    ):
+        pln_model_meta = dict(pln_prebuilt["model"])
+        pln_model_meta["name"] = "LoopChess-50M-PLN"
+        pln_model_meta["preset"] = "loop_50m"
+        pln_model_meta["checkpoint"] = str(pln_50m_ckpt)
+        pln_model_meta["vocab_sha256"] = vocab_sha256()
+        pln_positions = _re_round_positions(pln_prebuilt["positions"], square_digits)
+    else:
+        pln_payload = export_demos(
+            checkpoint_path=pln_50m_ckpt,
+            preset="loop_50m",
+            model_name="LoopChess-50M-PLN",
+            num_loops=num_loops,
+            top_k=top_k,
+            square_digits=square_digits,
+            extra_meta={
+                "horizon_sampling": "pln",
+                "recommended_tactical_loops": 12,
+                "deepmind_10k_r12_pct": 74.69,
+            },
+        )
+        pln_model_meta = pln_payload["model"]
+        pln_positions = pln_payload["positions"]
+
+    # 3. LoopChess-1M (928,291 params, 25.40M clean positions, 0% puzzle overlap)
+    eval_1m = _load_optional_json(loop_1m_eval)
+    extra_1m: dict[str, Any] = {
+        "horizon_sampling": "fixed",
+        "mean_train_loops": 8.0,
+        "positions_seen": 25395200,
+    }
+    if eval_1m:
+        val_100k = eval_1m.get("val_100k_r8") or {}
+        if val_100k.get("top1_acc") is not None:
+            extra_1m["val_top1_pct"] = round(float(val_100k["top1_acc"]) * 100.0, 2)
+        puzzles = eval_1m.get("puzzles_accuracy_by_loop") or {}
+        if puzzles.get("8") is not None:
+            extra_1m["deepmind_10k_r8_pct"] = round(float(puzzles["8"]) * 100.0, 2)
+        interp16 = eval_1m.get("interp_r16_highlights") or {}
+        if interp16.get("pv_macro_auroc") is not None:
+            extra_1m["pv_square_macro_auroc"] = round(float(interp16["pv_macro_auroc"]), 4)
+        if interp16.get("pv_pooled_auroc") is not None:
+            extra_1m["pv_square_pooled_auroc"] = round(float(interp16["pv_pooled_auroc"]), 4)
+        if interp16.get("mean_r_complete") is not None:
+            extra_1m["mean_r_complete"] = round(float(interp16["mean_r_complete"]), 4)
+
+    loop_1m_payload = export_demos(
+        checkpoint_path=loop_1m_ckpt,
+        preset="loop_1m",
+        model_name="LoopChess-1M",
+        num_loops=num_loops,
+        top_k=top_k,
+        square_digits=square_digits,
+        bt_summary_path=loop_1m_bt,
+        extra_meta=extra_1m,
+    )
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": "real_pytorch_weights",
+        "model": base_payload["model"],
+        "num_loops": num_loops,
+        "positions": base_payload["positions"],
+        "models": {
+            "loop_50m": {
+                "model": base_payload["model"],
+                "positions": base_payload["positions"],
+            },
+            "loop_50m_pln": {
+                "model": pln_model_meta,
+                "positions": pln_positions,
+            },
+            "loop_1m": {
+                "model": loop_1m_payload["model"],
+                "positions": loop_1m_payload["positions"],
+            },
+        },
+    }
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Export genuine LoopChess-50M R=1..16 trajectories to web/data/loopchess_demos.json."
+        description="Export genuine LoopChess R=1..16 trajectories to web/data/loopchess_demos.json."
+    )
+    parser.add_argument(
+        "--multi-model",
+        action="store_true",
+        help="Export all three real-weight models (LoopChess-50M, LoopChess-50M-PLN, LoopChess-1M).",
     )
     parser.add_argument(
         "--checkpoint",
         type=Path,
         default=Path("checkpoints/prod_loop_50m/loop_50m.safetensors"),
-        help="Path to trained LoopChess .safetensors checkpoint.",
+        help="Path to trained LoopChess .safetensors checkpoint (single-model mode).",
     )
     parser.add_argument(
         "--preset",
         type=str,
         default="loop_50m",
         help="Model config preset name (default: loop_50m).",
+    )
+    parser.add_argument(
+        "--model-name",
+        type=str,
+        default=None,
+        help="Optional display name override for single-model export.",
     )
     parser.add_argument(
         "--num-loops",
@@ -405,6 +596,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Number of top legal moves to export per loop (default: 5).",
     )
     parser.add_argument(
+        "--square-digits",
+        type=int,
+        default=1,
+        help="Decimal precision for 64-square delta heatmaps (default: 1).",
+    )
+    parser.add_argument(
         "--report",
         type=Path,
         default=Path("checkpoints/prod_loop_50m/report.json"),
@@ -414,13 +611,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--bt-summary",
         type=Path,
         default=Path("results/stage_d/benchmarks/stage_d_bt_summary.json"),
-        help="Optional Stage D Bradley-Terry Elo summary JSON.",
+        help="Optional Bradley-Terry Elo summary JSON.",
     )
     parser.add_argument(
         "--interp-summary",
         type=Path,
         default=Path("results/stage_d/interp/prod_loop_50m/stage_d_summary.json"),
-        help="Optional Stage D mechanistic interpretability summary JSON.",
+        help="Optional mechanistic interpretability summary JSON.",
+    )
+    parser.add_argument(
+        "--loop1m-bt-summary",
+        type=Path,
+        default=Path("results/phase2_loop1m/sf_cpu/loop1m_sf_bt_summary.json"),
+        help="LoopChess-1M Stockfish Bradley-Terry Elo summary JSON (multi-model mode).",
     )
     parser.add_argument(
         "--output",
@@ -431,26 +634,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    payload = export_demos(
-        checkpoint_path=args.checkpoint,
-        preset=args.preset,
-        num_loops=args.num_loops,
-        top_k=args.top_k,
-        report_path=args.report,
-        bt_summary_path=args.bt_summary,
-        interp_summary_path=args.interp_summary,
-    )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(payload, separators=(",", ":"))
-    args.output.write_text(serialized + "\n", encoding="utf-8")
-    size_kb = len(serialized.encode("utf-8")) / 1024.0
-    print(
-        f"Exported {len(payload['positions'])} real-weight positions "
-        f"(R=1..{payload['num_loops']}) to {args.output} ({size_kb:.1f} KB)"
-    )
-    for pos in payload["positions"]:
+def _print_positions_summary(label: str, positions: list[dict[str, Any]]) -> None:
+    print(f"Model: {label} ({len(positions)} positions)")
+    for pos in positions:
         r1 = pos["loops"][0]["topMoves"][0]["san"]
         r8 = pos["loops"][min(7, len(pos["loops"]) - 1)]["topMoves"][0]["san"]
         r_end = pos["loops"][-1]["topMoves"][0]["san"]
@@ -459,6 +645,47 @@ def main(argv: list[str] | None = None) -> int:
             f"R1={r1:6s} R8={r8:6s} R{pos['numLoops']}={r_end:6s} "
             f"reversals={len(pos['reversals'])}"
         )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    torch.set_num_threads(1)
+    if args.multi_model:
+        payload = export_multi_model_demos(
+            num_loops=args.num_loops,
+            top_k=args.top_k,
+            square_digits=args.square_digits,
+            loop_1m_bt=args.loop1m_bt_summary,
+        )
+    else:
+        payload = export_demos(
+            checkpoint_path=args.checkpoint,
+            preset=args.preset,
+            model_name=args.model_name,
+            num_loops=args.num_loops,
+            top_k=args.top_k,
+            square_digits=args.square_digits,
+            report_path=args.report,
+            bt_summary_path=args.bt_summary,
+            interp_summary_path=args.interp_summary,
+        )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, separators=(",", ":"))
+    args.output.write_text(serialized + "\n", encoding="utf-8")
+    size_kb = len(serialized.encode("utf-8")) / 1024.0
+    if "models" in payload:
+        print(
+            f"Exported {len(payload['models'])} real-weight models "
+            f"(R=1..{payload['num_loops']}) to {args.output} ({size_kb:.1f} KB)"
+        )
+        for key, entry in payload["models"].items():
+            _print_positions_summary(f"{key} ({entry['model']['name']})", entry["positions"])
+    else:
+        print(
+            f"Exported {len(payload['positions'])} real-weight positions "
+            f"(R=1..{payload['num_loops']}) to {args.output} ({size_kb:.1f} KB)"
+        )
+        _print_positions_summary(payload["model"]["name"], payload["positions"])
     return 0
 
 

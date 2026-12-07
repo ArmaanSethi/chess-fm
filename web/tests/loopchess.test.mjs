@@ -25,8 +25,11 @@ import {
 import {
   LoopChessRunner,
   MODEL_PRESETS,
+  computeEffectiveLayers,
+  formatRemoteLoadError,
   isSafeManifestFilename,
   resolveCoreStepSignature,
+  resolveModelTopology,
   sanitizeRunnerUrl,
   summarizeReversals,
 } from '../js/loopchess_runner.js';
@@ -36,6 +39,8 @@ import {
   normalizeSquareHeatmap,
   heatColorForNormalized,
   detectMoveReversals,
+  formatSquareAriaLabel,
+  extractDemoModelCatalog,
   renderTopMovesHtml,
   renderWdlBarHtml,
   buildHaltingSvg,
@@ -47,8 +52,11 @@ const demosData = JSON.parse(
   fs.readFileSync(new URL('../data/loopchess_demos.json', import.meta.url), 'utf8'),
 );
 const loopchessHtml = fs.readFileSync(new URL('../loopchess.html', import.meta.url), 'utf8');
+const loopchessCss = fs.readFileSync(new URL('../loopchess.css', import.meta.url), 'utf8');
+const loopchessAppJs = fs.readFileSync(new URL('../js/loopchess_app.js', import.meta.url), 'utf8');
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const dashboardHtml = fs.readFileSync(new URL('../dashboard.html', import.meta.url), 'utf8');
+const blogHtml = fs.readFileSync(new URL('../blog.html', import.meta.url), 'utf8');
 
 function sha256Float32LE(arr) {
   const bytes = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
@@ -481,7 +489,7 @@ test('LoopChessRunner runs huginn_dory (with e) without halt_gate.onnx via URL l
   assert.ok(Math.abs(sumProxy - 1.0) < 1e-9);
 });
 
-test('resolveCoreStepSignature and MODEL_PRESETS cover ouro_halt, huginn_dory, and all 3 presets', () => {
+test('resolveCoreStepSignature, topology metadata (52L/26L), and privacy-safe MODEL_PRESETS', () => {
   const ouroSig = resolveCoreStepSignature(makeMockManifest({ includeE: false }));
   assert.equal(ouroSig.acceptsE, false);
   assert.equal(ouroSig.hInputName, 'h_prev');
@@ -491,9 +499,67 @@ test('resolveCoreStepSignature and MODEL_PRESETS cover ouro_halt, huginn_dory, a
   assert.equal(hugSig.eInputName, 'e');
 
   assert.equal(MODEL_PRESETS.length, 3);
-  assert.ok(MODEL_PRESETS.some((p) => p.id === 'loopchess-1m-fp16'));
-  assert.ok(MODEL_PRESETS.some((p) => p.id === 'loopchess-1m-q4f16'));
-  assert.ok(MODEL_PRESETS.some((p) => p.id === 'loopchess-50m-q4f16'));
+  const p1mFp16 = MODEL_PRESETS.find((p) => p.id === 'loopchess-1m-fp16');
+  const p1mQ4 = MODEL_PRESETS.find((p) => p.id === 'loopchess-1m-q4f16');
+  const p50mQ4 = MODEL_PRESETS.find((p) => p.id === 'loopchess-50m-q4f16');
+  assert.ok(p1mFp16 && p1mQ4 && p50mQ4);
+
+  // Privacy-safe defaults: no private HF slugs or broken unhosted default URLs
+  for (const preset of MODEL_PRESETS) {
+    assert.equal(preset.publicHosted, false);
+    assert.equal(preset.baseUrl, '', `Unhosted preset ${preset.id} must not pre-fill a broken URL`);
+    assert.ok(!JSON.stringify(preset).includes('winsonly'), 'Never leak private HF org slugs');
+    assert.ok(!String(preset.exportHint || '').includes('--export-halt-gate'), 'No invalid CLI flags');
+  }
+
+  // Exact sequential effective layer topology: 2 + 6*8 + 2 = 52 (50M), 1 + 3*8 + 1 = 26 (1M)
+  assert.equal(p50mQ4.n_prelude, 2);
+  assert.equal(p50mQ4.n_core, 6);
+  assert.equal(p50mQ4.n_coda, 2);
+  assert.equal(p50mQ4.effective_layers_at_r8, 52);
+  assert.equal(computeEffectiveLayers(p50mQ4, 8), 52);
+
+  assert.equal(p1mFp16.n_prelude, 1);
+  assert.equal(p1mFp16.n_core, 3);
+  assert.equal(p1mFp16.n_coda, 1);
+  assert.equal(p1mFp16.effective_layers_at_r8, 26);
+  assert.equal(computeEffectiveLayers(p1mFp16, 8), 26);
+  assert.equal(p1mQ4.effective_layers_at_r8, 26);
+
+  // Fallback topology resolution when older manifests omit n_prelude/n_core/n_coda
+  const inferred1m = resolveModelTopology({ d_model: 128 });
+  assert.equal(inferred1m.effective_layers_at_r8, 26);
+  const inferred50m = resolveModelTopology({ preset: 'loop_50m' });
+  assert.equal(inferred50m.effective_layers_at_r8, 52);
+});
+
+test('LoopChessRunner.loadFromUrl produces crisp user-friendly 401/404 fallback messages', async () => {
+  const msg401 = formatRemoteLoadError(401, 'webgpu_manifest.json');
+  assert.ok(msg401.includes('HTTP 401'));
+  assert.ok(msg401.includes('Load Local .onnx Bundle'));
+  assert.ok(msg401.includes('Offline Real-Weight Demos'));
+
+  const msg404 = formatRemoteLoadError(404, 'webgpu_manifest.json');
+  assert.ok(msg404.includes('HTTP 404'));
+  assert.ok(msg404.includes('Load Local .onnx Bundle'));
+  assert.ok(msg404.includes('Offline Real-Weight Demos'));
+
+  for (const status of [401, 404]) {
+    const runner = new LoopChessRunner({
+      fetchImpl: async () => ({ ok: false, status }),
+      useCache: false,
+    });
+    await assert.rejects(
+      () => runner.loadFromUrl('https://example.org/private-or-missing'),
+      (err) => {
+        assert.equal(err.httpStatus, status);
+        assert.ok(err.message.includes(`HTTP ${status}`));
+        assert.ok(err.message.includes('Load Local .onnx Bundle'));
+        assert.ok(err.message.includes('Offline Real-Weight Demos'));
+        return true;
+      },
+    );
+  }
 });
 
 test('LoopChessRunner.loadFromUrl rejects malformed manifest filenames (path traversal, slashes, schemes)', async () => {
@@ -604,7 +670,7 @@ test('LoopChessRunner.runTrajectory invokes .dispose() exactly once on all inter
 // 5. Real-Weight Demo JSON Validation (web/data/loopchess_demos.json)
 // ---------------------------------------------------------------------------
 
-test('loopchess_demos.json passes schema validation with 6 genuine LoopChess-50M positions and legal moves', () => {
+test('loopchess_demos.json passes schema validation with 3 genuine real-weight models (50M, 50M-PLN, 1M) and legal moves', () => {
   const res = validateDemosPayload(demosData);
   assert.equal(res.ok, true, `Validation errors: ${res.errors.join(', ')}`);
   assert.equal(demosData.schema_version, '1.0');
@@ -612,44 +678,88 @@ test('loopchess_demos.json passes schema validation with 6 genuine LoopChess-50M
   assert.equal(demosData.model.vocab_sha256, EXPECTED_VOCAB_SHA256);
   assert.equal(demosData.positions.length, 6);
 
-  const hasBlackPosition = demosData.positions.some((p) => p.sideToMove === 'b');
-  const hasReversal = demosData.positions.some((p) => p.argmaxChanged === true && p.reversals.length > 0);
-  assert.equal(hasBlackPosition, true, 'Must include at least one Black-to-move position');
-  assert.equal(hasReversal, true, 'Must include at least one genuine multi-loop move reversal');
+  // Privacy hygiene: zero personal paths, usernames, or private HF slugs
+  const rawSerialized = JSON.stringify(demosData);
+  assert.ok(!rawSerialized.includes('/home/'), 'Must not leak local /home/ paths');
+  assert.ok(!rawSerialized.includes('/vol/'), 'Must not leak Modal /vol/ paths');
+  assert.ok(!rawSerialized.includes('winsonly'), 'Must not leak private HF org slugs');
 
-  for (const pos of demosData.positions) {
-    const board = new Chess(pos.fen);
-    const legalUcis = new Set(
-      board.moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`),
-    );
-    assert.equal(pos.loops.length, 16);
-    assert.equal(pos.haltingSource, 'ouro_halt_gate');
-    assert.ok(pos.expectedDepth >= 1 && pos.expectedDepth <= 16);
+  // Top-level multi-model map must include all 3 trained LoopChess checkpoints
+  assert.ok(demosData.models && typeof demosData.models === 'object');
+  const expectedModelKeys = ['loop_50m', 'loop_50m_pln', 'loop_1m'];
+  assert.deepEqual(Object.keys(demosData.models), expectedModelKeys);
+  assert.equal(demosData.models.loop_50m.model.param_count, 40821387);
+  assert.equal(demosData.models.loop_50m_pln.model.param_count, 40821387);
+  assert.equal(demosData.models.loop_1m.model.param_count, 928291);
+  assert.ok(Number.isFinite(demosData.models.loop_1m.model.zero_search_bt_elo));
+  assert.ok(Number.isFinite(demosData.models.loop_1m.model.mcts16_bt_elo));
 
-    const haltSum = pos.loops.reduce((acc, lp) => acc + lp.haltProb, 0);
-    assert.ok(Math.abs(haltSum - 1.0) < 1e-3, `Halt sum ${haltSum} != 1.0 on ${pos.id}`);
+  const verifyPositionsSet = (positions, label) => {
+    assert.equal(positions.length, 6, `${label} must have 6 curated positions`);
+    const hasBlackPosition = positions.some((p) => p.sideToMove === 'b');
+    const hasReversal = positions.some((p) => p.argmaxChanged === true && p.reversals.length > 0);
+    assert.equal(hasBlackPosition, true, `${label} must include a Black-to-move position`);
+    assert.equal(hasReversal, true, `${label} must include at least one genuine move reversal`);
 
-    // Cross-verify JS computeOuroHalting matches PyTorch LearnedHaltingGate on real weights
-    const jsHalt = computeOuroHalting(pos.loops.map((lp) => lp.haltHazard));
-    assert.ok(Math.abs(jsHalt.expectedDepth - pos.expectedDepth) < 1e-3);
-    for (let i = 0; i < pos.loops.length; i += 1) {
-      assert.ok(Math.abs(jsHalt.haltProbs[i] - pos.loops[i].haltProb) < 1e-4);
-    }
+    for (const pos of positions) {
+      const board = new Chess(pos.fen);
+      const legalUcis = new Set(
+        board.moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`),
+      );
+      assert.equal(pos.loops.length, 16);
+      assert.equal(pos.haltingSource, 'ouro_halt_gate');
+      assert.ok(pos.expectedDepth >= 1 && pos.expectedDepth <= 16);
 
-    for (const lp of pos.loops) {
-      assert.ok(lp.topMoves.length >= 1 && lp.topMoves.length <= 5);
-      for (const mv of lp.topMoves) {
-        assert.ok(legalUcis.has(mv.uci), `Illegal move ${mv.uci} in demo ${pos.id} loop ${lp.r}`);
-        assert.ok(mv.prob >= 0 && mv.prob <= 1);
+      const haltSum = pos.loops.reduce((acc, lp) => acc + lp.haltProb, 0);
+      assert.ok(Math.abs(haltSum - 1.0) < 1e-3, `Halt sum ${haltSum} != 1.0 on ${label}/${pos.id}`);
+
+      // Cross-verify JS computeOuroHalting matches PyTorch LearnedHaltingGate on real weights
+      const jsHalt = computeOuroHalting(pos.loops.map((lp) => lp.haltHazard));
+      assert.ok(Math.abs(jsHalt.expectedDepth - pos.expectedDepth) < 1e-3);
+      for (let i = 0; i < pos.loops.length; i += 1) {
+        assert.ok(Math.abs(jsHalt.haltProbs[i] - pos.loops[i].haltProb) < 1e-4);
       }
-      assert.equal(lp.squareDeltas.length, 64);
-      assert.equal(lp.cumSquareDeltas.length, 64);
-      for (let sq = 0; sq < 64; sq += 1) {
-        assert.ok(Number.isFinite(lp.squareDeltas[sq]) && lp.squareDeltas[sq] >= 0);
-        assert.ok(Number.isFinite(lp.cumSquareDeltas[sq]) && lp.cumSquareDeltas[sq] >= 0);
+
+      for (const lp of pos.loops) {
+        assert.ok(lp.topMoves.length >= 1 && lp.topMoves.length <= 5);
+        for (const mv of lp.topMoves) {
+          assert.ok(legalUcis.has(mv.uci), `Illegal move ${mv.uci} in ${label}/${pos.id} loop ${lp.r}`);
+          assert.ok(mv.prob >= 0 && mv.prob <= 1);
+        }
+        assert.equal(lp.squareDeltas.length, 64);
+        assert.equal(lp.cumSquareDeltas.length, 64);
+        for (let sq = 0; sq < 64; sq += 1) {
+          assert.ok(Number.isFinite(lp.squareDeltas[sq]) && lp.squareDeltas[sq] >= 0);
+          assert.ok(Number.isFinite(lp.cumSquareDeltas[sq]) && lp.cumSquareDeltas[sq] >= 0);
+        }
       }
     }
+  };
+
+  // Backward-compatible top-level positions + every entry in models map
+  verifyPositionsSet(demosData.positions, 'top-level');
+  for (const key of expectedModelKeys) {
+    assert.equal(demosData.models[key].model.vocab_sha256, EXPECTED_VOCAB_SHA256);
+    verifyPositionsSet(demosData.models[key].positions, key);
   }
+
+  // Distinct real weights produce genuinely distinct trajectories across models
+  assert.notEqual(
+    demosData.models.loop_50m.positions[0].expectedDepth,
+    demosData.models.loop_50m_pln.positions[0].expectedDepth,
+  );
+  assert.notEqual(
+    demosData.models.loop_50m.positions[0].expectedDepth,
+    demosData.models.loop_1m.positions[0].expectedDepth,
+  );
+
+  // validateDemosPayload rejects malformed models entries
+  const badModels = validateDemosPayload({
+    ...demosData,
+    models: { broken: { model: null, positions: [] } },
+  });
+  assert.equal(badModels.ok, false);
+  assert.ok(badModels.errors.some((e) => e.includes('Model broken')));
 });
 
 // ---------------------------------------------------------------------------
@@ -690,9 +800,72 @@ test('inline SVG builders and HTML renderers produce NaN-free, XSS-safe output',
 
   const revs = detectMoveReversals(pos.loops);
   assert.equal(revs.argmaxChanged, pos.argmaxChanged);
+
+  // Clean Unicode math subscripts (zero raw _r / _{r-1} / _2 in SVG or JS UI strings)
+  assert.ok(deltaSvg.includes('\u2016h\u1d63 \u2212 h\u1d63\u208b\u2081\u2016\u2082 Contraction'));
+  assert.ok(!deltaSvg.includes('h_r'));
+  assert.ok(!deltaSvg.includes('h_{r-1}'));
+  assert.ok(!deltaSvg.includes('_2'));
+  assert.ok(haltSvg.includes('class="halt-bar"'));
+  assert.ok(haltSvg.includes('data-loop-r="8"'));
+  assert.ok(!loopchessAppJs.includes("Proxy from ||h_r"));
 });
 
-test('loopchess.html has zero CDN tags, single h1, and index.html + dashboard.html link to it', () => {
+test('extractDemoModelCatalog supports multi-model (50M + 50M-PLN + 1M) and legacy single-model v1.0 schemas', () => {
+  // Real loopchess_demos.json (3-model Schema B + backward-compat top-level positions)
+  const catAll = extractDemoModelCatalog(demosData);
+  assert.equal(catAll.models.length, 3);
+  assert.equal(catAll.defaultModelId, 'loop_50m');
+  assert.deepEqual(
+    catAll.models.map((m) => m.id),
+    ['loop_50m', 'loop_50m_pln', 'loop_1m'],
+  );
+  assert.equal(catAll.models[0].positions.length, 6);
+  assert.equal(catAll.models[1].positions.length, 6);
+  assert.equal(catAll.models[2].positions.length, 6);
+  assert.ok(catAll.models[0].shortBadge.includes('52L @ R=8'));
+  assert.ok(catAll.models[1].shortBadge.includes('52L @ R=8'));
+  assert.ok(catAll.models[2].shortBadge.includes('26L @ R=8'));
+
+  // Legacy single-model v1.0 Schema A backward compatibility
+  const catLegacy = extractDemoModelCatalog({
+    schema_version: '1.0',
+    model: demosData.model,
+    positions: demosData.positions,
+  });
+  assert.equal(catLegacy.models.length, 1);
+  assert.equal(catLegacy.defaultModelId, 'loop_50m');
+  assert.equal(catLegacy.models[0].positions.length, 6);
+  assert.ok(catLegacy.models[0].shortBadge.includes('52L @ R=8'));
+
+  // Per-position model_id tagging inside Schema A
+  const dualTagged = extractDemoModelCatalog({
+    schema_version: '1.0',
+    model: demosData.model,
+    positions: [
+      { ...demosData.positions[0], model_id: 'loop_50m' },
+      { ...demosData.positions[1], model_id: 'loop_1m', model_name: 'LoopChess-1M' },
+    ],
+  });
+  assert.equal(dualTagged.models.length, 2);
+  assert.equal(dualTagged.models[1].id, 'loop_1m');
+  assert.ok(dualTagged.models[1].shortBadge.includes('26L @ R=8'));
+});
+
+test('formatSquareAriaLabel and loopchess.html/css provide full ARIA, keyboard nav, onboarding, and cross-links', () => {
+  assert.equal(
+    formatSquareAriaLabel('b3', { color: 'w', type: 'q' }, { isSelected: true }),
+    'b3, White Queen, selected',
+  );
+  assert.equal(
+    formatSquareAriaLabel('b8', null, { isLegalTarget: true, heatNorm: 0.92 }),
+    'b8, empty square, legal move target, high tactical focus',
+  );
+  assert.equal(
+    formatSquareAriaLabel('e6', { color: 'b', type: 'q' }, { isLegalCapture: true }),
+    'e6, Black Queen, legal capture',
+  );
+
   // Zero external CDN script or stylesheet tags in loopchess.html
   assert.ok(!loopchessHtml.includes('cdn.jsdelivr.net'));
   assert.ok(!loopchessHtml.includes('unpkg.com'));
@@ -705,9 +878,34 @@ test('loopchess.html has zero CDN tags, single h1, and index.html + dashboard.ht
   assert.ok(loopchessHtml.includes('./loopchess.css'));
   assert.ok(loopchessHtml.includes('./js/loopchess_app.js'));
 
-  // Navigation & footer links in index.html and dashboard.html
+  // Onboarding strip, upfront offline Play-vs cue, privacy-safe remote tab, folder picker, ARIA grid
+  assert.ok(loopchessHtml.includes('class="onboarding-strip"'));
+  assert.ok(loopchessHtml.includes('id="onboarding-watch-btn"'));
+  assert.ok(loopchessHtml.includes('id="play-vs-offline-cue"'));
+  assert.ok(loopchessHtml.includes('Optional Remote ONNX URL (public HF / CDN)'));
+  assert.ok(loopchessHtml.includes('id="local-folder-input"'));
+  assert.ok(loopchessHtml.includes('role="grid"'));
+  assert.ok(loopchessHtml.includes('52 effective layers'));
+
+  // Every $('id') referenced in loopchess_app.js must exist in loopchess.html
+  const idMatches = [...loopchessAppJs.matchAll(/\$\(['"]([a-z0-9-]+)['"]\)/g)].map((m) => m[1]);
+  assert.ok(idMatches.length >= 25);
+  for (const id of new Set(idMatches)) {
+    assert.ok(
+      loopchessHtml.includes(`id="${id}"`),
+      `Missing DOM element id="${id}" referenced in loopchess_app.js`,
+    );
+  }
+
+  // WCAG AA WDL draw bar & focus-visible styling present in loopchess.css
+  assert.ok(loopchessCss.includes('background: #57606a'));
+  assert.ok(loopchessCss.includes(':focus-visible'));
+
+  // Navigation & footer links across index.html, dashboard.html, AND blog.html
   assert.ok(indexHtml.includes('id="nav-loopchess-link"'));
   assert.ok(indexHtml.includes('href="./loopchess.html"'));
   assert.ok(dashboardHtml.includes('id="open-loopchess-link"'));
   assert.ok(dashboardHtml.includes('href="./loopchess.html"'));
+  assert.ok(blogHtml.includes('id="nav-loopchess-link"'));
+  assert.ok(blogHtml.includes('href="./loopchess.html"'));
 });

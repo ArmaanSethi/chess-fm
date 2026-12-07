@@ -12,9 +12,20 @@ import {
   LoopChessRunner,
   MODEL_PRESETS,
   clearLoopChessCache,
+  computeEffectiveLayers,
+  resolveModelTopology,
   sanitizeRunnerUrl,
   summarizeReversals,
 } from './loopchess_runner.js';
+
+const PIECE_NAMES = Object.freeze({
+  p: 'Pawn',
+  n: 'Knight',
+  b: 'Bishop',
+  r: 'Rook',
+  q: 'Queen',
+  k: 'King',
+});
 
 const UNICODE_PIECES = Object.freeze({
   wp: '\u2659',
@@ -157,6 +168,115 @@ export function detectMoveReversals(loops) {
 }
 
 /**
+ * Format a descriptive WCAG/ARIA label for an interactive 8x8 board square.
+ *
+ * @param {string} sq Algebraic square name (e.g. 'b3').
+ * @param {{ color: 'w' | 'b', type: string } | null | undefined} piece
+ * @param {{ isSelected?: boolean, isLegalTarget?: boolean, isLegalCapture?: boolean, heatNorm?: number }} [opts]
+ * @returns {string}
+ */
+export function formatSquareAriaLabel(sq, piece, opts = {}) {
+  const parts = [String(sq || '')];
+  if (piece && piece.color && piece.type) {
+    const side = piece.color === 'w' ? 'White' : 'Black';
+    const name = PIECE_NAMES[piece.type] || piece.type;
+    parts.push(`${side} ${name}`);
+  } else {
+    parts.push('empty square');
+  }
+  if (opts.isSelected) parts.push('selected');
+  if (opts.isLegalCapture) {
+    parts.push('legal capture');
+  } else if (opts.isLegalTarget) {
+    parts.push('legal move target');
+  }
+  if (Number.isFinite(opts.heatNorm) && opts.heatNorm >= 0.85) {
+    parts.push('high tactical focus');
+  }
+  return parts.join(', ');
+}
+
+/**
+ * Normalize single-model or dual-model `loopchess_demos.json` payloads into a
+ * uniform model catalog so the UI seamlessly supports both `LoopChess-50M` and
+ * future `LoopChess-1M` trajectories (either via top-level `models` map or
+ * per-position `model_id` tags).
+ *
+ * @param {object | null | undefined} demosData
+ * @returns {{ models: Array<{ id: string, name: string, shortBadge: string, modelMeta: object, positions: Array<object> }>, defaultModelId: string | null }}
+ */
+export function extractDemoModelCatalog(demosData) {
+  if (!demosData || typeof demosData !== 'object') {
+    return { models: [], defaultModelId: null };
+  }
+
+  const models = [];
+
+  // Schema B (future multi-model map): { models: { loop_50m: { model, positions }, loop_1m: { model, positions } } }
+  if (demosData.models && typeof demosData.models === 'object' && !Array.isArray(demosData.models)) {
+    for (const [key, entry] of Object.entries(demosData.models)) {
+      if (!entry || !Array.isArray(entry.positions) || entry.positions.length === 0) continue;
+      const meta = entry.model || { preset: key, name: key };
+      const topo = resolveModelTopology(meta, key);
+      const effAtR8 = topo?.effective_layers_at_r8;
+      const name = meta.name || key;
+      const shortBadge = effAtR8 ? `${name} \u00b7 ${effAtR8}L @ R=8` : name;
+      models.push({
+        id: key,
+        name,
+        shortBadge,
+        modelMeta: { ...meta, ...(topo || {}) },
+        positions: entry.positions,
+      });
+    }
+  }
+
+  // Schema A (current v1.0): { model: {...}, positions: [...] } with optional per-position model_id
+  if (models.length === 0 && Array.isArray(demosData.positions) && demosData.positions.length > 0) {
+    const baseMeta = demosData.model || {};
+    const defaultId = String(baseMeta.preset || baseMeta.model_id || 'loop_50m');
+    const grouped = new Map();
+
+    for (const pos of demosData.positions) {
+      const pid = String(pos?.model_id || pos?.modelId || defaultId);
+      if (!grouped.has(pid)) grouped.set(pid, []);
+      grouped.get(pid).push(pos);
+    }
+
+    for (const [id, positions] of grouped.entries()) {
+      const isDefault = id === defaultId;
+      const presetMatch = MODEL_PRESETS.find((p) => p.modelId === id || p.id === id);
+      const meta = isDefault
+        ? { ...baseMeta }
+        : {
+            name: positions[0]?.model_name || presetMatch?.label?.split(' ')[0] || id,
+            preset: id,
+            d_model: presetMatch?.d_model,
+            n_prelude: presetMatch?.n_prelude,
+            n_core: presetMatch?.n_core,
+            n_coda: presetMatch?.n_coda,
+          };
+      const topo = resolveModelTopology(meta, id);
+      const effAtR8 = topo?.effective_layers_at_r8;
+      const name = meta.name || id;
+      const shortBadge = effAtR8 ? `${name} \u00b7 ${effAtR8}L @ R=8` : name;
+      models.push({
+        id,
+        name,
+        shortBadge,
+        modelMeta: { ...meta, ...(topo || {}) },
+        positions,
+      });
+    }
+  }
+
+  return {
+    models,
+    defaultModelId: models[0]?.id || null,
+  };
+}
+
+/**
  * Render Top-5 legal move probability bars (XSS-safe HTML).
  *
  * @param {Array<{ uci: string, san?: string, prob: number }>} topMoves
@@ -280,8 +400,8 @@ export function buildHaltingSvg(loops, activeLoop = 1, haltingSource = 'ouro_hal
       const fill = isActive ? '#3fb950' : haltingSource === 'ouro_halt_gate' ? '#58a6ff' : '#a371f7';
       const opacity = isActive ? '1' : '0.72';
       return (
-        `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="2" fill="${fill}" fill-opacity="${opacity}">` +
-        `<title>Loop R=${rVal}: p(halt)=${(p * 100).toFixed(2)}%</title></rect>`
+        `<rect class="halt-bar" data-loop-r="${rVal}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="2" fill="${fill}" fill-opacity="${opacity}">` +
+        `<title>Loop R=${rVal}: p(halt)=${(p * 100).toFixed(2)}% (click to jump)</title></rect>`
       );
     })
     .join('');
@@ -295,7 +415,7 @@ export function buildHaltingSvg(loops, activeLoop = 1, haltingSource = 'ouro_hal
     if (r === 1 || r === n || r % tickStep === 0) {
       const tx = padL + (r - 0.5) * stepW;
       xTicks.push(
-        `<text x="${tx.toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#8b949e" font-size="9">${r}</text>`,
+        `<text x="${tx.toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="#9da7b3" font-size="9">${r}</text>`,
       );
     }
   }
@@ -310,8 +430,8 @@ export function buildHaltingSvg(loops, activeLoop = 1, haltingSource = 'ouro_hal
     `<text x="${padL}" y="13" fill="#e6edf3" font-size="10.5" font-weight="700">${escapeHtml(titleLabel)}</text>` +
     `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
     `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
-    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#8b949e" font-size="8.5">${(maxP * 100).toFixed(0)}%</text>` +
-    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#8b949e" font-size="8.5">0%</text>` +
+    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#9da7b3" font-size="8.5">${(maxP * 100).toFixed(0)}%</text>` +
+    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#9da7b3" font-size="8.5">0%</text>` +
     bars +
     `<line x1="${erX.toFixed(1)}" y1="${padT}" x2="${erX.toFixed(1)}" y2="${padT + plotH}" stroke="#d29922" stroke-width="1.5" stroke-dasharray="3,2" />` +
     `<text x="${Math.min(width - 28, Math.max(padL + 18, erX)).toFixed(1)}" y="${padT + 9}" text-anchor="middle" fill="#f2cc60" font-size="8.5" font-weight="700">E[R]</text>` +
@@ -369,16 +489,16 @@ export function buildDeltaSparklineSvg(loops, activeLoop = 1) {
 
   return (
     `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="State delta contraction sparkline">` +
-    `<text x="${padL}" y="13" fill="#e6edf3" font-size="10.5" font-weight="700">&#8214;h_r &minus; h_{r-1}&#8214;_2 Contraction</text>` +
+    `<text x="${padL}" y="13" fill="#e6edf3" font-size="10.5" font-weight="700">\u2016h\u1d63 \u2212 h\u1d63\u208b\u2081\u2016\u2082 Contraction</text>` +
     `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
     `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#30363d" stroke-width="1" />` +
-    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#8b949e" font-size="8.5">${maxD.toFixed(0)}</text>` +
-    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#8b949e" font-size="8.5">0</text>` +
+    `<text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#9da7b3" font-size="8.5">${maxD.toFixed(0)}</text>` +
+    `<text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#9da7b3" font-size="8.5">0</text>` +
     `<path d="${areaPath}" fill="#a371f7" fill-opacity="0.16" />` +
     `<polyline points="${polyline}" fill="none" stroke="#a371f7" stroke-width="2" stroke-linejoin="round" />` +
     `<circle cx="${activePt.x.toFixed(1)}" cy="${activePt.y.toFixed(1)}" r="4.2" fill="#3fb950" stroke="#0d1117" stroke-width="1.5" />` +
-    `<text x="${padL}" y="${height - 6}" fill="#8b949e" font-size="9">R=1</text>` +
-    `<text x="${width - padR}" y="${height - 6}" text-anchor="end" fill="#8b949e" font-size="9">R=${n}</text>` +
+    `<text x="${padL}" y="${height - 6}" fill="#9da7b3" font-size="9">R=1</text>` +
+    `<text x="${width - padR}" y="${height - 6}" text-anchor="end" fill="#9da7b3" font-size="9">R=${n}</text>` +
     '</svg>'
   );
 }
@@ -404,29 +524,58 @@ export function validateDemosPayload(data) {
     return { ok: false, errors };
   }
 
-  for (const pos of data.positions) {
-    if (!pos?.id || !pos?.fen || !Array.isArray(pos?.loops) || pos.loops.length === 0) {
-      errors.push(`Invalid position entry: ${String(pos?.id)}`);
-      continue;
+  const validatePositions = (positions, scopeLabel) => {
+    for (const pos of positions) {
+      if (!pos?.id || !pos?.fen || !Array.isArray(pos?.loops) || pos.loops.length === 0) {
+        errors.push(`${scopeLabel}Invalid position entry: ${String(pos?.id)}`);
+        continue;
+      }
+      let haltSum = 0;
+      for (const lp of pos.loops) {
+        if (!Array.isArray(lp.topMoves) || lp.topMoves.length === 0) {
+          errors.push(`${scopeLabel}Position ${pos.id} loop ${lp.r} missing topMoves`);
+        }
+        if (!Array.isArray(lp.squareDeltas) || lp.squareDeltas.length !== 64) {
+          errors.push(`${scopeLabel}Position ${pos.id} loop ${lp.r} squareDeltas must have length 64`);
+        }
+        if (!Array.isArray(lp.cumSquareDeltas) || lp.cumSquareDeltas.length !== 64) {
+          errors.push(`${scopeLabel}Position ${pos.id} loop ${lp.r} cumSquareDeltas must have length 64`);
+        }
+        if (!lp.wdlWhite || !Number.isFinite(Number(lp.wdlWhite.win))) {
+          errors.push(`${scopeLabel}Position ${pos.id} loop ${lp.r} missing finite wdlWhite`);
+        }
+        haltSum += Number(lp.haltProb) || 0;
+      }
+      if (pos.haltingSource === 'ouro_halt_gate' && Math.abs(haltSum - 1.0) > 1e-2) {
+        errors.push(`${scopeLabel}Position ${pos.id} haltProb sum ${haltSum} != 1.0`);
+      }
     }
-    let haltSum = 0;
-    for (const lp of pos.loops) {
-      if (!Array.isArray(lp.topMoves) || lp.topMoves.length === 0) {
-        errors.push(`Position ${pos.id} loop ${lp.r} missing topMoves`);
+  };
+
+  validatePositions(data.positions, '');
+
+  if (data.models !== undefined) {
+    if (!data.models || typeof data.models !== 'object' || Array.isArray(data.models)) {
+      errors.push('"models" must be a non-null object map when provided');
+    } else {
+      const entries = Object.entries(data.models);
+      if (entries.length === 0) {
+        errors.push('"models" map must not be empty when provided');
       }
-      if (!Array.isArray(lp.squareDeltas) || lp.squareDeltas.length !== 64) {
-        errors.push(`Position ${pos.id} loop ${lp.r} squareDeltas must have length 64`);
+      for (const [modelKey, entry] of entries) {
+        if (!entry || typeof entry !== 'object') {
+          errors.push(`Model ${modelKey} entry must be an object`);
+          continue;
+        }
+        if (!entry.model || typeof entry.model !== 'object') {
+          errors.push(`Model ${modelKey} missing "model" metadata object`);
+        }
+        if (!Array.isArray(entry.positions) || entry.positions.length === 0) {
+          errors.push(`Model ${modelKey} missing non-empty "positions" array`);
+          continue;
+        }
+        validatePositions(entry.positions, `[${modelKey}] `);
       }
-      if (!Array.isArray(lp.cumSquareDeltas) || lp.cumSquareDeltas.length !== 64) {
-        errors.push(`Position ${pos.id} loop ${lp.r} cumSquareDeltas must have length 64`);
-      }
-      if (!lp.wdlWhite || !Number.isFinite(Number(lp.wdlWhite.win))) {
-        errors.push(`Position ${pos.id} loop ${lp.r} missing finite wdlWhite`);
-      }
-      haltSum += Number(lp.haltProb) || 0;
-    }
-    if (pos.haltingSource === 'ouro_halt_gate' && Math.abs(haltSum - 1.0) > 1e-2) {
-      errors.push(`Position ${pos.id} haltProb sum ${haltSum} != 1.0`);
     }
   }
 
@@ -443,6 +592,8 @@ function bootBrowserApp() {
 
   const state = {
     demosData: null,
+    demoCatalog: { models: [], defaultModelId: null },
+    activeModelId: null,
     activeDemoId: null,
     board: new Chess(),
     flipped: false,
@@ -457,8 +608,17 @@ function bootBrowserApp() {
     isPlayingLoops: false,
     playTimer: null,
     inferenceToken: 0,
-    selectedPresetId: MODEL_PRESETS[0].id,
+    selectedPresetId: MODEL_PRESETS[2]?.id || MODEL_PRESETS[0].id,
   };
+
+  function getActiveModelEntry() {
+    const models = state.demoCatalog?.models || [];
+    return models.find((m) => m.id === state.activeModelId) || models[0] || null;
+  }
+
+  function getActiveDemoPositions() {
+    return getActiveModelEntry()?.positions || state.demosData?.positions || [];
+  }
 
   function getLegalMovesUci(chessInst) {
     return chessInst.moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`);
@@ -496,7 +656,7 @@ function bootBrowserApp() {
 
   function findDemoByFen(fen) {
     const norm = fen.trim().split(/\s+/).slice(0, 4).join(' ');
-    for (const pos of state.demosData?.positions || []) {
+    for (const pos of getActiveDemoPositions()) {
       const pNorm = pos.fen.trim().split(/\s+/).slice(0, 4).join(' ');
       if (pNorm === norm) return pos;
     }
@@ -606,27 +766,36 @@ function bootBrowserApp() {
         const cell = document.createElement('div');
         cell.className = `sq ${isLight ? 'sq-light' : 'sq-dark'}`;
         cell.dataset.square = sq;
+        cell.setAttribute('role', 'button');
+        cell.tabIndex = 0;
 
-        if (sq === state.selectedSq) cell.classList.add('selected');
+        const isSelected = sq === state.selectedSq;
+        const isLegalTarget = legalTargets.has(sq);
+        const isLegalCapture = isLegalTarget && Boolean(legalTargets.get(sq));
+
+        if (isSelected) cell.classList.add('selected');
         if (state.lastMove && (sq === state.lastMove.from || sq === state.lastMove.to)) {
           cell.classList.add('last-move');
         }
-        if (legalTargets.has(sq)) {
-          cell.classList.add(legalTargets.get(sq) ? 'legal-capture' : 'legal-target');
+        if (isLegalTarget) {
+          cell.classList.add(isLegalCapture ? 'legal-capture' : 'legal-target');
         }
 
+        let normVal = 0;
         if (heatInfo) {
-          const normVal = heatInfo.normalized[sqIdx];
+          normVal = heatInfo.normalized[sqIdx];
           const bg = heatColorForNormalized(normVal, state.heatMode);
           if (bg !== 'transparent') {
             const heatEl = document.createElement('span');
             heatEl.className = 'sq-heat-layer';
+            heatEl.setAttribute('aria-hidden', 'true');
             heatEl.style.backgroundColor = bg;
             cell.appendChild(heatEl);
           }
           if (normVal >= 0.85) {
             const badge = document.createElement('span');
             badge.className = 'sq-heat-badge';
+            badge.setAttribute('aria-hidden', 'true');
             badge.textContent = rawHeat[sqIdx].toFixed(1);
             cell.appendChild(badge);
           }
@@ -635,12 +804,14 @@ function bootBrowserApp() {
         if (c === 0) {
           const rankSpan = document.createElement('span');
           rankSpan.className = 'coord-rank';
+          rankSpan.setAttribute('aria-hidden', 'true');
           rankSpan.textContent = String(rankIdx + 1);
           cell.appendChild(rankSpan);
         }
         if (r === 7) {
           const fileSpan = document.createElement('span');
           fileSpan.className = 'coord-file';
+          fileSpan.setAttribute('aria-hidden', 'true');
           fileSpan.textContent = files[fileIdx];
           cell.appendChild(fileSpan);
         }
@@ -649,11 +820,45 @@ function bootBrowserApp() {
         if (piece) {
           const span = document.createElement('span');
           span.className = `piece piece-${piece.color}`;
+          span.setAttribute('aria-hidden', 'true');
           span.textContent = UNICODE_PIECES[`${piece.color}${piece.type}`] || '';
           cell.appendChild(span);
         }
 
+        cell.setAttribute(
+          'aria-label',
+          formatSquareAriaLabel(sq, piece, {
+            isSelected,
+            isLegalTarget,
+            isLegalCapture,
+            heatNorm: normVal,
+          }),
+        );
+        cell.setAttribute('aria-pressed', String(isSelected));
+
         cell.addEventListener('click', () => handleSquareClick(sq));
+        cell.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleSquareClick(sq);
+            return;
+          }
+          const dirMap = {
+            ArrowUp: [-1, 0],
+            ArrowDown: [1, 0],
+            ArrowLeft: [0, -1],
+            ArrowRight: [0, 1],
+          };
+          const delta = dirMap[e.key];
+          if (!delta) return;
+          e.preventDefault();
+          const nr = Math.min(7, Math.max(0, r + delta[0]));
+          const nc = Math.min(7, Math.max(0, c + delta[1]));
+          const nFileIdx = state.flipped ? 7 - nc : nc;
+          const nRankIdx = state.flipped ? nr : 7 - nr;
+          const targetSq = `${files[nFileIdx]}${nRankIdx + 1}`;
+          containerEl.querySelector(`[data-square="${targetSq}"]`)?.focus();
+        });
         containerEl.appendChild(cell);
       }
     }
@@ -712,17 +917,22 @@ function bootBrowserApp() {
     $('loop-r-display').textContent = `R = ${state.activeLoop}`;
     $('loop-eff-layers-display').textContent = `/ ${maxR}`;
 
-    // KPI strip updates
-    const mMeta = runner.isReady ? runner.manifest : state.demosData?.model;
-    const nPre = mMeta?.n_prelude;
-    const nCore = mMeta?.n_core;
-    const nCoda = mMeta?.n_coda;
+    // KPI strip updates (uses manifest/model topology with preset fallback)
+    const activeModelMeta = getActiveModelEntry()?.modelMeta || state.demosData?.model;
+    const mMeta = runner.isReady ? runner.manifest : activeModelMeta;
+    const topo = resolveModelTopology(mMeta, runner.isReady ? state.selectedPresetId : state.activeModelId);
+    const effLayers = computeEffectiveLayers(topo, state.activeLoop);
     $('kpi-loops-val').textContent = `R = ${state.activeLoop}`;
-    if (Number.isInteger(nPre) && Number.isInteger(nCore) && Number.isInteger(nCoda)) {
-      const effLayers = nPre + nCore * state.activeLoop + nCoda;
-      $('kpi-loops-sub').textContent = `${effLayers} effective layers (${nPre} + ${nCore}×${state.activeLoop} + ${nCoda})`;
+    if (topo && effLayers !== null) {
+      $('kpi-loops-sub').textContent = `${effLayers} effective layers (${topo.n_prelude} + ${topo.n_core}\u00d7${state.activeLoop} + ${topo.n_coda})`;
+      if (slider) {
+        slider.setAttribute('aria-valuetext', `R equals ${state.activeLoop}, ${effLayers} effective layers`);
+      }
     } else {
       $('kpi-loops-sub').textContent = `Recurrent step ${state.activeLoop} of ${maxR} (d=${mMeta?.d_model || '--'})`;
+      if (slider) {
+        slider.setAttribute('aria-valuetext', `R equals ${state.activeLoop} of ${maxR}`);
+      }
     }
 
     if (!traj || !traj.loops?.length) {
@@ -791,7 +1001,7 @@ function bootBrowserApp() {
     $('kpi-expected-depth-val').textContent = `${Number(traj.expectedDepth || 0).toFixed(2)}`;
     $('kpi-expected-depth-sub').textContent = isExactHalt
       ? 'Exact Ouro learned halting gate'
-      : 'Proxy from ||h_r − h_{r-1}|| (no halt_gate.onnx)';
+      : 'Proxy from \u2016h\u1d63 \u2212 h\u1d63\u208b\u2081\u2016\u2082 (no halt_gate.onnx)';
 
     $('halting-chart-wrap').innerHTML = buildHaltingSvg(
       traj.loops,
@@ -805,24 +1015,45 @@ function bootBrowserApp() {
 
   function updateRuntimeBadges() {
     const modePill = $('runtime-mode-pill');
+    const offlineCue = $('play-vs-offline-cue');
     if (runner.isReady) {
       const info = runner.getInfo();
       const epLabel = info.executionProvider === 'webgpu' ? 'Live WebGPU' : 'Live WASM';
-      modePill.textContent = `${epLabel} · ${info.quant || 'ONNX'}`;
+      modePill.textContent = `${epLabel} \u00b7 ${info.quant || 'ONNX'}`;
       modePill.className = 'pill pill-ok';
       $('kpi-model-val').textContent = info.sourceLabel || 'Loaded ONNX';
-      $('kpi-model-sub').textContent = `d=${info.dModel || '--'} · ${info.hasHaltGate ? 'Exact HaltGate' : 'Proxy Halting'}`;
+      $('kpi-model-sub').textContent = `d=${info.dModel || '--'} \u00b7 ${info.hasHaltGate ? 'Exact HaltGate' : 'Proxy Halting'}`;
       $('kpi-latency-val').textContent = `${epLabel} Ready`;
-      $('kpi-latency-sub').textContent = '100% browser-local · $0/query';
+      $('kpi-latency-sub').textContent = '100% browser-local \u00b7 $0/query';
+      offlineCue?.classList.add('hidden');
     } else {
-      const modelMeta = state.demosData?.model;
-      modePill.textContent = 'Offline Real-Weight Demo (50M)';
+      const activeEntry = getActiveModelEntry();
+      const modelMeta = activeEntry?.modelMeta || state.demosData?.model;
+      const modelName = modelMeta?.name || 'LoopChess-50M';
+      const shortTag = modelName.includes('1M')
+        ? '1M'
+        : modelName.includes('PLN')
+          ? '50M-PLN'
+          : '50M';
+      modePill.textContent = `Offline Real-Weight Demo (${shortTag})`;
       modePill.className = 'pill pill-info';
-      $('kpi-model-val').textContent = modelMeta?.name || 'LoopChess-50M';
-      const eloStr = modelMeta?.zero_search_bt_elo ? `${modelMeta.zero_search_bt_elo} BT Elo` : '40.82M params';
-      $('kpi-model-sub').textContent = `${eloStr} · Ouro Halting`;
+      $('kpi-model-val').textContent = modelName;
+      const paramStr =
+        Number.isFinite(Number(modelMeta?.param_count)) && Number(modelMeta.param_count) > 0
+          ? Number(modelMeta.param_count) < 1e6
+            ? `${(Number(modelMeta.param_count) / 1e3).toFixed(0)}K params`
+            : `${(Number(modelMeta.param_count) / 1e6).toFixed(2)}M params`
+          : '40.82M params';
+      const metricStr = modelMeta?.zero_search_bt_elo
+        ? `${modelMeta.zero_search_bt_elo} BT Elo`
+        : modelMeta?.deepmind_10k_r12_pct
+          ? `${modelMeta.deepmind_10k_r12_pct}% 10K Puzzles @ R=12`
+          : paramStr;
+      const regimeStr = modelMeta?.horizon_sampling === 'pln' ? 'PLN R\u2208[4..16]' : 'Ouro Halting';
+      $('kpi-model-sub').textContent = `${metricStr} \u00b7 ${regimeStr}`;
       $('kpi-latency-val').textContent = 'Precomputed Real Weights';
-      $('kpi-latency-sub').textContent = 'Zero download · Load ONNX below for live play';
+      $('kpi-latency-sub').textContent = 'Zero download \u00b7 Load local .onnx below for live play';
+      offlineCue?.classList.remove('hidden');
     }
   }
 
@@ -1002,7 +1233,7 @@ function bootBrowserApp() {
   }
 
   function loadDemoPosition(posId) {
-    const pos = (state.demosData?.positions || []).find((p) => p.id === posId);
+    const pos = getActiveDemoPositions().find((p) => p.id === posId);
     if (!pos) return;
     stopLoopAnimation();
     state.activeDemoId = pos.id;
@@ -1016,31 +1247,78 @@ function bootBrowserApp() {
       evaluateCurrentPosition();
     } else {
       state.trajectory = pos;
+      renderDemoModelSwitcher();
       renderDemoCards();
+      updateRuntimeBadges();
       updateDiagnosticsUI();
     }
+  }
+
+  function renderDemoModelSwitcher() {
+    const wrap = $('demo-model-switcher');
+    if (!wrap) return;
+    const models = state.demoCatalog?.models || [];
+    if (models.length === 0) {
+      wrap.innerHTML = '';
+      return;
+    }
+
+    const pills = models.map((m) => {
+      const isActive = m.id === state.activeModelId;
+      return (
+        `<button class="model-pill-btn${isActive ? ' active' : ''}" type="button" data-demo-model="${escapeHtml(m.id)}" aria-pressed="${String(isActive)}">` +
+        `${escapeHtml(m.shortBadge)}` +
+        '</button>'
+      );
+    });
+
+    const has1m = models.some((m) => m.id.toLowerCase().includes('1m'));
+    if (!has1m) {
+      pills.push(
+        '<button class="model-pill-btn is-placeholder" type="button" data-demo-model-action="open-local" title="Load an exported LoopChess-1M .onnx bundle locally">' +
+          'LoopChess-1M \u00b7 26L @ R=8 (Load local .onnx)' +
+          '</button>',
+      );
+    }
+
+    wrap.innerHTML = pills.join('');
+    wrap.querySelectorAll('[data-demo-model]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeModelId = btn.dataset.demoModel;
+        const positions = getActiveDemoPositions();
+        const matching = positions.find((p) => p.id === state.activeDemoId) || positions[0];
+        if (matching) loadDemoPosition(matching.id);
+      });
+    });
+    wrap.querySelector('[data-demo-model-action="open-local"]')?.addEventListener('click', () => {
+      openModelDrawerTab('local');
+    });
   }
 
   function renderDemoCards() {
     const grid = $('demo-cards-grid');
     if (!grid) return;
-    const positions = state.demosData?.positions || [];
+    const positions = getActiveDemoPositions();
     if (positions.length === 0) {
       grid.innerHTML = '<p class="muted-text">No offline demos loaded.</p>';
       return;
     }
+
+    const activeModel = getActiveModelEntry();
+    const defaultModelLabel = activeModel?.name || 'LoopChess-50M';
 
     grid.innerHTML = positions
       .map((pos) => {
         const activeCls = pos.id === state.activeDemoId ? 'demo-card active' : 'demo-card';
         const r1 = pos.loops?.[0]?.topMoves?.[0]?.san || '--';
         const rEnd = pos.loops?.[pos.loops.length - 1]?.topMoves?.[0]?.san || '--';
+        const modelLabel = pos.model_name || pos.model_id || defaultModelLabel;
         const revPill = pos.argmaxChanged
           ? `<span class="pill pill-warn">Reversal: ${escapeHtml(r1)} &rarr; ${escapeHtml(rEnd)}</span>`
           : `<span class="pill pill-ok">Steady: ${escapeHtml(rEnd)}</span>`;
         return (
-          `<button class="${activeCls}" type="button" data-demo-id="${escapeHtml(pos.id)}">` +
-          `<div class="demo-card-head"><span class="demo-card-title">${escapeHtml(pos.title)}</span></div>` +
+          `<button class="${activeCls}" type="button" data-demo-id="${escapeHtml(pos.id)}" aria-pressed="${String(pos.id === state.activeDemoId)}">` +
+          `<div class="demo-card-head"><span class="demo-card-title">${escapeHtml(pos.title)}</span><span class="demo-model-badge">${escapeHtml(modelLabel)}</span></div>` +
           `<p class="demo-card-desc">${escapeHtml(pos.category)} &middot; ${pos.sideToMove === 'b' ? 'Black' : 'White'} to move</p>` +
           `<div class="demo-card-meta">${revPill}<span>E[R]=${Number(pos.expectedDepth || 0).toFixed(2)}</span></div>` +
           '</button>'
@@ -1055,16 +1333,18 @@ function bootBrowserApp() {
 
   function renderPresetCards() {
     const grid = $('preset-cards-grid');
+    const hintBox = $('preset-export-hint');
     if (!grid) return;
     grid.innerHTML = MODEL_PRESETS.map((p) => {
       const activeCls = p.id === state.selectedPresetId ? 'preset-card active' : 'preset-card';
-      const badge = p.recommended
-        ? '<span class="pill pill-ok">Recommended</span>'
-        : `<span class="pill pill-muted">${escapeHtml(p.sizeHint)}</span>`;
+      const badge = p.publicHosted
+        ? `<span class="pill pill-ok">Public &middot; ${escapeHtml(p.sizeHint)}</span>`
+        : `<span class="pill pill-muted">Private until launch &middot; ${escapeHtml(p.sizeHint)}</span>`;
+      const topoLine = `${p.n_prelude}+${p.n_core}\u00d7R+${p.n_coda} (${p.effective_layers_at_r8}L @ R=8)`;
       return (
-        `<button class="${activeCls}" type="button" data-preset-id="${escapeHtml(p.id)}">` +
+        `<button class="${activeCls}" type="button" data-preset-id="${escapeHtml(p.id)}" aria-pressed="${String(p.id === state.selectedPresetId)}">` +
         `<div class="demo-card-head"><strong class="demo-card-title">${escapeHtml(p.label)}</strong>${badge}</div>` +
-        `<span class="demo-card-desc">${escapeHtml(p.description)}</span>` +
+        `<span class="demo-card-desc">${escapeHtml(topoLine)} &middot; ${escapeHtml(p.description)}</span>` +
         '</button>'
       );
     }).join('');
@@ -1073,14 +1353,18 @@ function bootBrowserApp() {
       btn.addEventListener('click', () => {
         state.selectedPresetId = btn.dataset.presetId;
         const found = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId);
-        if (found) $('hf-url-input').value = found.baseUrl;
+        if (found && found.publicHosted && found.baseUrl) {
+          $('hf-url-input').value = found.baseUrl;
+        }
         renderPresetCards();
       });
     });
 
-    const initial = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId) || MODEL_PRESETS[0];
-    if (initial && !$('hf-url-input').value) {
-      $('hf-url-input').value = initial.baseUrl;
+    const selected = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId) || MODEL_PRESETS[0];
+    if (hintBox && selected?.exportHint) {
+      hintBox.innerHTML =
+        `<span>Export <strong>${escapeHtml(selected.label)}</strong> locally (${selected.effective_layers_at_r8} eff. layers @ R=8), then load via <em>Load Local .onnx Folder / Files</em>:</span>` +
+        `<code>${escapeHtml(selected.exportHint)}</code>`;
     }
   }
 
@@ -1100,11 +1384,16 @@ function bootBrowserApp() {
     txt.textContent = `${info.phase || 'loading'}${fileLabel} — ${pct}%`;
   }
 
-  function setLoaderStatus(message, kind = '') {
+  function setLoaderStatus(message, kind = '', showFallbackActions = false) {
     const el = $('loader-status');
-    if (!el) return;
-    el.textContent = message;
-    el.className = kind === 'error' ? 'loader-status is-error' : kind === 'ok' ? 'loader-status is-ok' : 'loader-status';
+    const fallbackBar = $('loader-fallback-actions');
+    if (el) {
+      el.textContent = message;
+      el.className = kind === 'error' ? 'loader-status is-error' : kind === 'ok' ? 'loader-status is-ok' : 'loader-status';
+    }
+    if (fallbackBar) {
+      fallbackBar.classList.toggle('hidden', !showFallbackActions);
+    }
   }
 
   function switchDrawerTab(tab) {
@@ -1116,6 +1405,11 @@ function bootBrowserApp() {
     document.querySelectorAll('.drawer-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `drawer-panel-${tab}`);
     });
+  }
+
+  function openModelDrawerTab(tab) {
+    switchDrawerTab(tab);
+    $('model-source-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function wireEvents() {
@@ -1228,16 +1522,76 @@ function bootBrowserApp() {
       btn.addEventListener('click', () => switchDrawerTab(btn.dataset.drawerTab));
     });
 
+    $('onboarding-watch-btn')?.addEventListener('click', () => {
+      const positions = getActiveDemoPositions();
+      const reversalDemo = positions.find((p) => p.argmaxChanged) || positions[0];
+      if (reversalDemo && state.activeDemoId !== reversalDemo.id) {
+        loadDemoPosition(reversalDemo.id);
+      }
+      stopLoopAnimation();
+      state.activeLoop = 1;
+      toggleLoopAnimation();
+    });
+
+    $('cue-load-local-btn')?.addEventListener('click', () => openModelDrawerTab('local'));
+    $('cue-browse-demos-btn')?.addEventListener('click', () => openModelDrawerTab('demos'));
+    $('fallback-open-local-btn')?.addEventListener('click', () => openModelDrawerTab('local'));
+    $('fallback-open-demos-btn')?.addEventListener('click', () => openModelDrawerTab('demos'));
+
+    $('halting-chart-wrap')?.addEventListener('click', (e) => {
+      const bar = e.target?.closest?.('.halt-bar[data-loop-r]');
+      if (!bar) return;
+      const targetR = Number.parseInt(bar.dataset.loopR, 10);
+      if (!Number.isInteger(targetR) || targetR < 1) return;
+      stopLoopAnimation();
+      const maxR = state.trajectory?.loops?.length || 16;
+      state.activeLoop = Math.min(maxR, Math.max(1, targetR));
+      updateDiagnosticsUI();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const target = e.target;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable ||
+        target?.classList?.contains('sq')
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stopLoopAnimation();
+        state.activeLoop = Math.max(1, state.activeLoop - 1);
+        updateDiagnosticsUI();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stopLoopAnimation();
+        const maxR = state.trajectory?.loops?.length || 16;
+        state.activeLoop = Math.min(maxR, state.activeLoop + 1);
+        updateDiagnosticsUI();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        toggleLoopAnimation();
+      }
+    });
+
     $('hf-load-btn')?.addEventListener('click', async () => {
       const rawUrl = $('hf-url-input').value.trim();
       const safeUrl = sanitizeRunnerUrl(rawUrl);
       if (!safeUrl) {
-        setLoaderStatus('Please enter a valid http(s) or relative bundle URL.', 'error');
+        setLoaderStatus(
+          'Enter a public http(s) ONNX bundle URL, or switch to "Load Local .onnx Folder / Files" / Offline Demos.',
+          'error',
+          true,
+        );
         return;
       }
-      setLoaderStatus('Fetching split ONNX bundle…');
+      setLoaderStatus('Fetching split ONNX bundle…', '', false);
       try {
-        const preset = MODEL_PRESETS.find((p) => p.baseUrl === safeUrl);
+        const preset = MODEL_PRESETS.find((p) => p.baseUrl && p.baseUrl === safeUrl);
         const info = await runner.loadFromUrl(safeUrl, {
           label: preset?.label || 'Custom WebGPU ONNX',
           onProgress: setLoaderProgress,
@@ -1247,11 +1601,13 @@ function bootBrowserApp() {
         setLoaderStatus(
           `Loaded ${info.sourceLabel} via ${(info.executionProvider || 'wasm').toUpperCase()} (${info.hasHaltGate ? 'exact Ouro HaltGate' : 'convergence proxy'}).`,
           'ok',
+          false,
         );
         await evaluateCurrentPosition();
       } catch (err) {
         setLoaderProgress(null);
-        setLoaderStatus(`Load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        const msg = err instanceof Error ? err.message : String(err);
+        setLoaderStatus(msg, 'error', true);
       }
     });
 
@@ -1260,17 +1616,16 @@ function bootBrowserApp() {
       setLoaderStatus(ok ? 'Cleared LoopChess IndexedDB cache.' : 'IndexedDB cache unavailable.', ok ? 'ok' : '');
     });
 
-    $('local-load-btn')?.addEventListener('click', async () => {
-      const input = $('local-files-input');
-      const files = input?.files;
+    async function loadLocalFilesList(files) {
       if (!files || files.length === 0) {
         setLoaderStatus(
-          'Select webgpu_manifest.json + prelude.onnx + core_step.onnx + coda.onnx (and optional halt_gate.onnx) first.',
+          'Select an exported folder or webgpu_manifest.json + prelude.onnx + core_step.onnx + coda.onnx (and optional halt_gate.onnx) first.',
           'error',
+          false,
         );
         return;
       }
-      setLoaderStatus('Initializing local ONNX sessions…');
+      setLoaderStatus('Initializing local ONNX sessions…', '', false);
       try {
         const info = await runner.loadFromFiles(files, {
           onProgress: setLoaderProgress,
@@ -1280,11 +1635,26 @@ function bootBrowserApp() {
         setLoaderStatus(
           `Loaded local bundle via ${(info.executionProvider || 'wasm').toUpperCase()} (${info.coreAcceptsE ? 'huginn_dory' : 'ouro_halt'}, ${info.hasHaltGate ? 'exact HaltGate' : 'proxy halting'}).`,
           'ok',
+          false,
         );
         await evaluateCurrentPosition();
       } catch (err) {
         setLoaderProgress(null);
-        setLoaderStatus(`Local load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        setLoaderStatus(`Local load failed: ${err instanceof Error ? err.message : String(err)}`, 'error', false);
+      }
+    }
+
+    $('local-load-btn')?.addEventListener('click', async () => {
+      const fileInput = $('local-files-input');
+      const folderInput = $('local-folder-input');
+      const files = fileInput?.files?.length ? fileInput.files : folderInput?.files;
+      await loadLocalFilesList(files);
+    });
+
+    $('local-folder-input')?.addEventListener('change', async (e) => {
+      const files = e.target?.files;
+      if (files && files.length > 0) {
+        await loadLocalFilesList(files);
       }
     });
   }
@@ -1301,13 +1671,18 @@ function bootBrowserApp() {
         throw new Error(`Invalid demo payload: ${check.errors.join('; ')}`);
       }
       state.demosData = data;
+      state.demoCatalog = extractDemoModelCatalog(data);
+      state.activeModelId = state.demoCatalog.defaultModelId;
       updateRuntimeBadges();
+      renderDemoModelSwitcher();
       renderDemoCards();
-      loadDemoPosition(data.positions[0].id);
+      const firstPos = getActiveDemoPositions()[0];
+      if (firstPos) loadDemoPosition(firstPos.id);
     } catch (err) {
       setLoaderStatus(
-        `Could not load offline demos (${err instanceof Error ? err.message : String(err)}). You can still load a local or Hugging Face ONNX bundle.`,
+        `Could not load offline demos (${err instanceof Error ? err.message : String(err)}). You can still load a local .onnx folder or public remote ONNX URL.`,
         'error',
+        true,
       );
       renderBoard();
       updateDiagnosticsUI();

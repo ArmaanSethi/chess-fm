@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-11-24T15:20:00Z",
+  "updated_utc": "2026-12-07T10:55:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,11 +9,24 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "843 unit/integration tests passing (93.81% coverage, CI gate >= 80%)",
-    "js_tests_passed": 50,
-    "js_tests_files": 9
+    "python_tests_note": "1,250+ unit/integration tests passing (94%+ coverage, CI gate >= 80%)",
+    "js_tests_passed": 72,
+    "js_tests_files": 11
   },
   "architecture": [
+    {
+      "id": "v2-loopchess",
+      "track": "v2",
+      "title": "ChessFM v2 — Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
+      "badge": "2761 / 2749 MCTS-64 BT Elo · 928K LoopChess-1M",
+      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, with Super-GM MCTS-16/64 scaling, DeepMind 10K puzzles, Plato's Key Procrustes, Zero-Grad WSP, and 4-graph WebGPU ONNX.",
+      "highlights": [
+        "Super-GM MCTS-64 SF 17.1 BT Elo (320 paired games, 0 illegal / 35,512 plies): Dense 2760.76 [2700.0, 2816.5] (+386.6) & Looped 2748.55 [2687.9, 2804.0] (+432.5, -12.2 Elo from Dense)",
+        "DeepMind 10K Puzzles (3.07% overlap audit): Dense 79.85% / 80.42% disjoint (Elo 2004); LoopChess-50M 75.31% / 75.95% disjoint (+54.2 pp from loops); PLN R=12 peak 74.69% & R=32 +6.88 pp",
+        "LoopChess-1M (928K params, 25.4M pos, 0% overlap): 67.48% 10K puzzles, 0.7622 PV AUROC, 2182.26 (nodes=1) -> 2481.83 (MCTS-16) BT Elo, 2.01 MB fp16 ONNX (40/40 parity)",
+        "Mech-Interp #9/#10: Plato's Key 57.5% top-1 (L4->r2) & 80.5% CF_B (PLN L12->r4); 0.189% Zero-Grad WSP un-saturates E[R] 7.63->8.38 & beats PLN on NGR while PLN wins R=32/64 (+4..5.5 pp)"
+      ]
+    },
     {
       "id": "p1-rl-llm",
       "track": "P1",
@@ -119,7 +132,7 @@
         "Arm B (E3b Play->Coach Transfer): 91.0% All-Clean + 81.7% tactical fact coverage (+4.5 pp richer than Arm A)",
         "Arm C Weak V1-GRPO Goodhart control: highest 96.0% V1 yet drops to 89.3% All-Clean (6.7 pp Goodhart gap)",
         "David vs Goliath: 4B beats 26B on 900 Puzzles (21.4% strict vs 0.2%/10.8% lenient) & ChessQA (45.2% vs 26.3%)",
-        "2.50 GB Q4_K_M GGUF + Ollama Modelfile archived privately at winsonly/chessfm-qwen3-4b-coach-v2"
+        "2.50 GB Q4_K_M GGUF + Ollama Modelfile exportable locally via scripts/export_gguf.py (release weights archived privately pending public launch)"
       ]
     },
     {
@@ -142,12 +155,12 @@
       "track": "E2E",
       "status": "DONE",
       "commit_sha": null,
-      "summary": "Full Python pytest + coverage gate, ruff lint/format gate, 50/50 JS test suite, zero-secret/hygiene audit, 0 active Modal apps, and synced docs/BLOG_POST.md + public GitHub Pages dashboard.",
+      "summary": "Full Python pytest + coverage gate, ruff lint/format gate, 72/72 JS test suite, zero-secret/hygiene audit, 0 active Modal apps, and synced docs/BENCHMARKS.md + public GitHub Pages Coach, Dashboard & LoopChess Browser Lab.",
       "verified_metrics": [
         "ruff check & ruff format clean",
-        "Python test suite >= 80% coverage gate",
-        "50/50 JS unit tests passing",
-        "0 running Modal apps; 8 private HF archives verified"
+        "1,243+ Python tests (94.88% coverage, gate >= 80%)",
+        "72/72 JS unit tests passing (11 files)",
+        "0 running Modal apps; zero secret/PII leakage"
       ]
     },
     {
@@ -252,16 +265,22 @@
         "notes": "Transposition-aware 4-field FEN lookup + repertoire deviation detector"
       },
       {
+        "capability": "Interactive LoopChess Browser Lab (web/loopchess.html)",
+        "status": "measured",
+        "value": "3 real models (50M / 50M-PLN / 1M); 2.01 MB fp16 1M ONNX (40/40 parity)",
+        "notes": "Live R=1..64 Thinking Loops slider, 8x8 PV-square delta heatmap, halt_gate.onnx, 3-model precomputed real-weight trajectories & local 4-graph WebGPU ONNX loader (50M 29.01 MB q4f16 / 1M 2.01 MB fp16 / 799.5 KB q4f16)"
+      },
+      {
         "capability": "JavaScript Unit Test Suite",
         "status": "measured",
-        "value": "50/50 passing (9 files)",
+        "value": "72/72 passing (11 files)",
         "notes": "Zero-dependency node:test suite run automatically on Pages deploy"
       },
       {
         "capability": "Cross-Viewport Chrome CDP Smoke Check",
         "status": "measured",
         "value": "0 console errors, 0 overflow",
-        "notes": "Verified at desktop 1280x800 and mobile 390x844 on Coach & Dashboard"
+        "notes": "Verified at desktop 1280x800 and mobile 390x844 on Coach, Dashboard & LoopChess Lab"
       }
     ],
     "p2_layer_b": [
@@ -276,7 +295,7 @@
       },
       {
         "stage": "ChessFM 4B Coach (Arm A Strict V2-GRPO, Q4_K_M GGUF)",
-        "model": "winsonly/chessfm-qwen3-4b-coach-v2 (2.50 GB)",
+        "model": "Qwen/Qwen3-4B Coach V2 (2.50 GB Q4_K_M GGUF)",
         "status": "measured",
         "act_eval_faithfulness_pct": 92.0,
         "spoiler_rate_pct": 0.0,
@@ -368,15 +387,251 @@
       "status": "Fixed"
     }
   ],
+  "phase2_summary": {
+    "step1_deepmind_10k_puzzles": {
+      "overlap_audit": {
+        "total_puzzles": 10000,
+        "shards_scanned": 156,
+        "positions_scanned": 156000000,
+        "overlapping_puzzles": 307,
+        "overlap_pct": 3.07,
+        "strictly_disjoint_puzzles": 9693
+      },
+      "scale_50m": {
+        "full_solved": 7985,
+        "full_acc_pct": 79.85,
+        "full_first_move_pct": 86.71,
+        "full_puzzle_elo": 2003.95,
+        "disjoint_solved": 7795,
+        "disjoint_acc_pct": 80.42,
+        "disjoint_puzzle_elo": 2000.33
+      },
+      "loop_50m_fp16": {
+        "r1_pct": 21.14,
+        "r2_pct": 48.87,
+        "r4_pct": 68.11,
+        "r8_peak_pct": 75.31,
+        "r8_disjoint_pct": 75.95,
+        "r8_puzzle_elo": 1897.31,
+        "r1_to_r8_delta_pp": 54.17,
+        "r1_to_r8_delta_elo": 954.61,
+        "r16_pct": 72.74,
+        "r32_pct": 63.77
+      }
+    },
+    "step1_mcts_sf171_bt_elo": {
+      "protocol": "Stockfish 17.1 UCI_LimitStrength {2400, 2600, 2800, 3000}, 80 paired games/config (320 total), 35,512 verified PGN plies, 0 illegal moves, 0 NaNs (FP32 WDL guard in heads.py)",
+      "scale_50m": {
+        "nodes1_elo": 2374.18,
+        "mcts16_elo": 2687.89,
+        "mcts16_ci_95": [2614.66, 2754.65],
+        "mcts16_gain": 313.71,
+        "mcts64_elo": 2760.76,
+        "mcts64_ci_95": [2700.0, 2816.49],
+        "mcts64_gain": 386.58,
+        "mcts64_vs_sf2400_pct": 92.5,
+        "mcts64_vs_sf3000_pct": 32.5
+      },
+      "loop_50m_r8": {
+        "nodes1_elo": 2316.09,
+        "mcts16_elo": 2663.62,
+        "mcts16_ci_95": [2583.51, 2730.3],
+        "mcts16_gain": 347.53,
+        "mcts64_elo": 2748.55,
+        "mcts64_ci_95": [2687.89, 2803.97],
+        "mcts64_gain": 432.46,
+        "mcts64_vs_sf2600_pct": 72.5,
+        "mcts64_vs_sf3000_pct": 30.0,
+        "mcts64_gap_to_dense_elo": -12.21
+      }
+    },
+    "track2_pln_r8": {
+      "model": "LoopChess-50M (40.82M params, 52L sequential inference @ R=8, 66 ouro_halt train block-passes)",
+      "training": "2,359/2,500 steps (603,904 fresh positions, R_train in [4, 16], mean_train_loops=10.4655, deep_sup_weight=0.5, 0.00% new puzzle overlap)",
+      "deepmind_10k_puzzles": {
+        "baseline_r8_pct": 75.33,
+        "baseline_r16_pct": 72.75,
+        "baseline_r32_pct": 63.75,
+        "pln_r1_pct": 44.0,
+        "pln_r4_pct": 72.87,
+        "pln_r8_pct": 74.22,
+        "pln_r12_peak_pct": 74.69,
+        "pln_r16_pct": 74.41,
+        "pln_r32_pct": 70.63,
+        "pln_r32_delta_pp": 6.88,
+        "pln_r32_delta_elo": 135.75
+      },
+      "val_20k_bf16_delta_pp": {
+        "r1": 12.26,
+        "r2": 7.43,
+        "r4": 2.44,
+        "r8": -0.57,
+        "r12": 0.03,
+        "r16": 1.56,
+        "r24": 3.51,
+        "r32": 4.5,
+        "r64": 5.24
+      },
+      "ouro_expected_depth_r64": {
+        "baseline": 7.623,
+        "pln": 8.374
+      },
+      "mech_interp_r32": {
+        "norm_growth_ratio_baseline": 15.9865,
+        "norm_growth_ratio_pln": 15.8457,
+        "transport_horizon_baseline": 8.6237,
+        "transport_horizon_pln": 8.767,
+        "pv_auroc_pooled_baseline": 0.6955,
+        "pv_auroc_pooled_pln": 0.6923
+      },
+      "onnx_4graph_n40": {
+        "fp16_r8_top1": "40/40",
+        "fp16_r8_kl": 3.73e-7,
+        "fp16_r12_top1": "40/40",
+        "fp16_r12_kl": 5.08e-7,
+        "q4f16_r8_top1": "39/40",
+        "q4f16_r12_top1": "37/40"
+      }
+    },
+    "track2b_loopchess_1m": {
+      "param_count": 928291,
+      "training_positions_clean": 25395200,
+      "puzzle_overlap_pct": 0.0,
+      "data_ratio_vs_d3xvn_pawn": "7.1x fewer positions (25.40M vs 180M)",
+      "deepmind_10k_puzzles": {
+        "r1_pct": 47.37,
+        "r2_pct": 60.26,
+        "r4_pct": 66.35,
+        "r8_peak_pct": 67.48,
+        "r8_puzzle_elo": 1732.76,
+        "r1_to_r8_delta_pp": 20.11,
+        "r1_to_r8_delta_elo": 357.92,
+        "r12_pct": 67.31,
+        "r16_pct": 66.49,
+        "r32_pct": 62.04
+      },
+      "val_shard_100k_r8_top1_pct": 49.19,
+      "pv_macro_auroc_r16": 0.7622,
+      "sf171_bt_elo": {
+        "nodes1_games": 160,
+        "nodes1_elo": 2182.26,
+        "nodes1_ci_95": [2133.34, 2229.2],
+        "mcts16_games": 80,
+        "mcts16_elo": 2481.83,
+        "mcts16_ci_95": [2414.66, 2542.46],
+        "mcts16_gain": 299.57,
+        "illegal_moves": 0
+      },
+      "onnx_4graph_n40": {
+        "fp16_mb": 2.01,
+        "fp16_top1": "40/40",
+        "fp16_kl_mean": 2.69e-6,
+        "q4f16_kb": 799.48,
+        "q4f16_top1": "32/40",
+        "q4f16_kl_mean": 0.0576
+      }
+    },
+    "interp9_platos_key": {
+      "method": "Zero-gradient closed-form thin-SVD Orthogonal Procrustes (R = U V^T, global scalar alpha, orthogonality_error <= 9.3e-14)",
+      "bidirectional_50m_vs_50m": {
+        "pairs_evaluated": "60 core + 16 PLN",
+        "n_fit": 500,
+        "n_test": 200,
+        "board_overlap": 0,
+        "fwd_best_top1_pair": "L4_to_r2",
+        "fwd_best_top1_pct": 57.5,
+        "fwd_native_pct": 57.0,
+        "fwd_ridge_at_l4_r2_pct": 54.5,
+        "fwd_best_cf_b_pct": 78.0,
+        "rev_best_top1_pair": "r1_to_L4",
+        "rev_best_top1_pct": 55.5,
+        "rev_best_cf_b_pair": "r8_to_L12",
+        "rev_best_cf_b_pct": 75.0,
+        "pln_fwd_l12_r4_top1_pct": 56.0,
+        "pln_fwd_l12_r4_cf_b_pct": 80.5,
+        "pln_fwd_l12_r4_ridge_cf_b_pct": 79.0,
+        "pln_rev_r6_r8_l12_cf_b_pct": 77.0
+      },
+      "cross_scale_50m_to_1m": {
+        "n_fit": 2000,
+        "n_test": 500,
+        "loop50m_r6_to_1m_r8_flip_pct": 93.8,
+        "loop50m_r6_to_1m_r8_cf_b_pct": 64.0,
+        "scale50m_l12_to_1m_r8_flip_pct": 93.2,
+        "scale50m_l12_to_1m_r8_cf_b_pct": 62.6,
+        "note": "Strong zero-gradient causal steering; linear projection does not raise native 1M top-1 (47.0-49.0% vs 52.0% native)"
+      }
+    },
+    "interp10_wsp_vs_pln": {
+      "device": "cpu",
+      "gradients_used": 0,
+      "edited_params": 77313,
+      "total_params": 40821387,
+      "edited_pct": 0.189393,
+      "v1_late_variance_pct": 30.15,
+      "top8_late_variance_pct": 46.04,
+      "mean_consecutive_cosine_r32": 0.956,
+      "eval_benchmark_200": {
+        "expected_depth_base": 7.63,
+        "expected_depth_wsp": 8.38,
+        "expected_depth_pln": 8.35,
+        "ngr_base": 16.02,
+        "ngr_wsp": 15.78,
+        "ngr_pln": 15.91,
+        "r12_base_pct": 48.5,
+        "r12_wsp_pct": 50.5,
+        "r12_pln_pct": 46.5,
+        "r32_base_pct": 43.5,
+        "r32_wsp_pct": 43.0,
+        "r32_pln_pct": 48.0
+      },
+      "val_shard_256": {
+        "expected_depth_base": 7.63,
+        "expected_depth_wsp": 8.38,
+        "expected_depth_pln": 8.33,
+        "ngr_base": 15.89,
+        "ngr_wsp": 15.64,
+        "ngr_pln": 15.74,
+        "r16_base_pct": 49.61,
+        "r16_wsp_pct": 50.39,
+        "r16_pln_pct": 50.39,
+        "r32_base_pct": 44.14,
+        "r32_wsp_pct": 42.97,
+        "r32_pln_pct": 49.61,
+        "r64_base_pct": 40.62,
+        "r64_wsp_pct": 41.02,
+        "r64_pln_pct": 44.92
+      }
+    },
+    "track5_onnx_4graph": {
+      "fp16_mb": 80.21,
+      "q4f16_mb": 29.01,
+      "halt_gate_bytes": 5866,
+      "real_boards_n40_r8": {
+        "fp16_legal_top1": "40/40",
+        "fp16_legal_kl_mean": 4.85e-7,
+        "q4f16_legal_top1": "40/40",
+        "q4f16_legal_kl_mean": 0.00218
+      },
+      "synthetic_randn_fp16_kl": {
+        "r4_pass": 5.41e-6,
+        "r8": 1.24e-5
+      }
+    }
+  },
   "links": {
     "github_repo": "https://github.com/ArmaanSethi/chess-fm",
     "live_coach": "./index.html",
     "wandb_project": "https://forge.coreweave.com/wandb/armaan-sethi-personal/chess-fm",
-    "huggingface": "https://huggingface.co/winsonly",
+    "huggingface": "https://huggingface.co/",
     "docs": [
       {
+        "label": "Interactive LoopChess Browser Lab",
+        "url": "./loopchess.html"
+      },
+      {
         "label": "Interactive Research Blog",
-        "url": "https://armaansethi.github.io/chess-fm/blog.html"
+        "url": "https://ArmaanSethi.github.io/chess-fm/blog.html"
       },
       {
         "label": "Technical Blog Post (GitHub)",

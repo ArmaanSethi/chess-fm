@@ -108,6 +108,11 @@ VALID_TASKS = (
     "export-chessformer-onnx",
     "v2-eval-interp",
     "v2-eval-batch",
+    "pln-r8-experiment",
+    "pln-r8-train",
+    "pln-r8-eval",
+    "loop1m-h100-train",
+    "loop1m-h100-eval",
 )
 
 MODAL_FREE_TIER_MONTHLY_USD: float = 30.0
@@ -2882,6 +2887,601 @@ def run_pretrain_batch_h100(jobs_json: str) -> list[dict]:
 
 
 @app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=12 * 60,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pln_r8_train_h100(
+    init_from: str = f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+    output_subdir: str = "prod_loop_50m_pln",
+    steps: int = 2500,
+    batch_size: int = 256,
+    lr: float = 1.5e-4,
+    warmup_steps: int = 150,
+    cooldown_steps: int = 650,
+    horizon_sampling: str = "pln",
+    horizon_choices: str = "",
+    min_train_loops: int = 4,
+    max_train_loops: int = 16,
+    pln_mean_loops: float = 11.5,
+    pln_sigma: float = 0.45,
+    deep_sup_weight: float = 0.5,
+    ouro_beta: float = 0.02,
+    shard_start: int = 16,
+    max_wall_minutes: float = 7.5,
+    seed: int = 2026,
+) -> str:
+    """Run LoopChess-50M continuous PLN [4..16] fine-tune on H100 (hard 12m timeout)."""
+    import json
+
+    t_start = time.monotonic()
+    _ensure_installed()
+
+    ckpt_dir = f"{VOL_MOUNT}/checkpoints/{output_subdir}"
+    os.makedirs(ckpt_dir, exist_ok=True)
+
+    puzzles_csv = "/tmp/deepmind_puzzles.csv"
+    from chessfm.eval.puzzles import download_deepmind_puzzles
+
+    download_deepmind_puzzles(puzzles_csv)
+    print(f"[pln-r8-train] DeepMind puzzles ready at {puzzles_csv}", flush=True)
+
+    pln_safetensors = f"{ckpt_dir}/loop_50m_pln.safetensors"
+    train_report_path = f"{ckpt_dir}/train_report.json"
+    metrics_jsonl_path = f"{ckpt_dir}/metrics.jsonl"
+
+    train_cmd = [
+        "python",
+        "-m",
+        "chessfm.chess_transformer.train",
+        "--preset",
+        "loop_50m",
+        "--looped",
+        "--loop-regime",
+        "ouro_halt",
+        "--num-loops",
+        "8",
+        "--init-from",
+        init_from,
+        "--data-dir",
+        f"{VOL_MOUNT}/data/chesspos64",
+        "--shard-start",
+        str(shard_start),
+        "--exclude-puzzles-csv",
+        puzzles_csv,
+        "--output-dir",
+        ckpt_dir,
+        "--steps",
+        str(steps),
+        "--batch-size",
+        str(batch_size),
+        "--optimizer",
+        "adamw",
+        "--lr",
+        str(lr),
+        "--weight-decay",
+        "0.01",
+        "--warmup-steps",
+        str(warmup_steps),
+        "--cooldown-steps",
+        str(cooldown_steps),
+        "--precision",
+        "bf16",
+        "--compile",
+        "--compile-mode",
+        "default",
+        "--horizon-sampling",
+        horizon_sampling,
+        "--min-train-loops",
+        str(min_train_loops),
+        "--max-train-loops",
+        str(max_train_loops),
+        "--pln-mean-loops",
+        str(pln_mean_loops),
+        "--pln-sigma",
+        str(pln_sigma),
+        "--deep-sup-weight",
+        str(deep_sup_weight),
+        "--ouro-beta",
+        str(ouro_beta),
+        "--val-every",
+        "500",
+        "--val-batches",
+        "40",
+        "--log-every",
+        "50",
+        "--save-every",
+        "1000",
+        "--seed",
+        str(seed),
+        "--max-wall-minutes",
+        str(max_wall_minutes),
+        "--export-safetensors",
+        pln_safetensors,
+        "--report-out",
+        train_report_path,
+        "--metrics-jsonl",
+        metrics_jsonl_path,
+    ]
+    if horizon_choices:
+        train_cmd.extend(["--horizon-choices", horizon_choices])
+    _run(train_cmd)
+    elapsed_sec = round(time.monotonic() - t_start, 2)
+    meta = {
+        "stage": "train",
+        "elapsed_sec": elapsed_sec,
+        "est_gpu_cost_usd_at_3_95_hr": round((elapsed_sec / 3600.0) * 3.95, 4),
+        "est_allin_cost_usd_at_4_58_hr": round((elapsed_sec / 3600.0) * 4.58, 4),
+        "ckpt_dir": ckpt_dir,
+        "pln_safetensors": pln_safetensors,
+        "train_report_path": train_report_path,
+    }
+    Path(f"{ckpt_dir}/modal_train_meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+    volume.commit()
+    return json.dumps(meta, indent=2)
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=10 * 60,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pln_r8_eval_h100(
+    baseline_ckpt: str = f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+    pln_ckpt: str = f"{VOL_MOUNT}/checkpoints/prod_loop_50m_pln/loop_50m_pln.safetensors",
+    results_subdir: str = "phase2_pln_r8",
+    val_max_positions: int = 20_000,
+    puzzles_limit: int = 10_000,
+) -> str:
+    """Run controlled Before-vs-After E7 + DeepMind 10K Puzzles + Mech Interp on H100 (10m cap)."""
+    import json
+
+    t_start = time.monotonic()
+    _ensure_installed()
+
+    eval_dir = f"{VOL_MOUNT}/results/{results_subdir}"
+    os.makedirs(eval_dir, exist_ok=True)
+    puzzles_csv = "/tmp/deepmind_puzzles.csv"
+    from chessfm.eval.puzzles import download_deepmind_puzzles
+
+    download_deepmind_puzzles(puzzles_csv)
+
+    eval_cmd = [
+        "python",
+        "scripts/eval_pln_r8_compare.py",
+        "--baseline-ckpt",
+        baseline_ckpt,
+        "--pln-ckpt",
+        pln_ckpt,
+        "--preset",
+        "loop_50m",
+        "--loop-regime",
+        "ouro_halt",
+        "--val-shard",
+        f"{VOL_MOUNT}/data/chesspos64/val_shard.bin",
+        "--val-max-positions",
+        str(val_max_positions),
+        "--eval-data",
+        "data_generation/eval_benchmark_200.jsonl",
+        "--puzzles-csv",
+        puzzles_csv,
+        "--puzzles-limit",
+        str(puzzles_limit),
+        "--loops",
+        "1,2,4,8,12,16,24,32,64",
+        "--puzzle-loops-pln",
+        "1,4,8,12,16,32",
+        "--puzzle-loops-base",
+        "8,16,32",
+        "--interp-loops",
+        "32",
+        "--interp-max-per-group",
+        "32",
+        "--batch-size",
+        "256",
+        "--puzzle-batch-size",
+        "512",
+        "--output-dir",
+        eval_dir,
+        "--device",
+        "cuda",
+    ]
+    _run(eval_cmd)
+    elapsed_sec = round(time.monotonic() - t_start, 2)
+    meta = {
+        "stage": "eval",
+        "elapsed_sec": elapsed_sec,
+        "est_gpu_cost_usd_at_3_95_hr": round((elapsed_sec / 3600.0) * 3.95, 4),
+        "est_allin_cost_usd_at_4_58_hr": round((elapsed_sec / 3600.0) * 4.58, 4),
+        "eval_dir": eval_dir,
+    }
+    Path(f"{eval_dir}/modal_eval_meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+    volume.commit()
+    return json.dumps(meta, indent=2)
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=25 * 60,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_pln_r8_h100(
+    init_from: str = f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+    output_subdir: str = "prod_loop_50m_pln",
+    results_subdir: str = "phase2_pln_r8",
+    steps: int = 2500,
+    batch_size: int = 256,
+    lr: float = 1.5e-4,
+    warmup_steps: int = 150,
+    cooldown_steps: int = 650,
+    horizon_sampling: str = "pln",
+    horizon_choices: str = "",
+    min_train_loops: int = 4,
+    max_train_loops: int = 16,
+    pln_mean_loops: float = 11.5,
+    pln_sigma: float = 0.45,
+    deep_sup_weight: float = 0.5,
+    ouro_beta: float = 0.02,
+    shard_start: int = 16,
+    max_wall_minutes: float = 14.0,
+    val_max_positions: int = 20_000,
+    puzzles_limit: int = 10_000,
+    seed: int = 2026,
+) -> str:
+    """Run LoopChess-50M randomized-horizon PLN fine-tune + before/after eval in one H100 job."""
+    import json
+
+    t_total_start = time.monotonic()
+    train_meta = json.loads(
+        run_pln_r8_train_h100.local(
+            init_from=init_from,
+            output_subdir=output_subdir,
+            steps=steps,
+            batch_size=batch_size,
+            lr=lr,
+            warmup_steps=warmup_steps,
+            cooldown_steps=cooldown_steps,
+            horizon_sampling=horizon_sampling,
+            horizon_choices=horizon_choices,
+            min_train_loops=min_train_loops,
+            max_train_loops=max_train_loops,
+            pln_mean_loops=pln_mean_loops,
+            pln_sigma=pln_sigma,
+            deep_sup_weight=deep_sup_weight,
+            ouro_beta=ouro_beta,
+            shard_start=shard_start,
+            max_wall_minutes=max_wall_minutes,
+            seed=seed,
+        )
+    )
+    eval_meta = json.loads(
+        run_pln_r8_eval_h100.local(
+            baseline_ckpt=init_from,
+            pln_ckpt=train_meta["pln_safetensors"],
+            results_subdir=results_subdir,
+            val_max_positions=val_max_positions,
+            puzzles_limit=puzzles_limit,
+        )
+    )
+    total_elapsed_sec = round(time.monotonic() - t_total_start, 2)
+    meta = {
+        "train": train_meta,
+        "eval": eval_meta,
+        "total_elapsed_sec": total_elapsed_sec,
+        "est_gpu_cost_usd_at_3_95_hr": round((total_elapsed_sec / 3600.0) * 3.95, 4),
+        "est_allin_cost_usd_at_4_58_hr": round((total_elapsed_sec / 3600.0) * 4.58, 4),
+    }
+    return json.dumps(meta, indent=2)
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=18 * 60,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_loop1m_train_h100(
+    output_subdir: str = "prod_loop_1m",
+    init_from: str = "",
+    shard_start: int = 0,
+    steps: int = 38_086,
+    batch_size: int = 4096,
+    lr_muon: float = 0.02,
+    lr_adamw: float = 1.5e-3,
+    warmup_steps: int = 200,
+    cooldown_steps: int = 1200,
+    deep_sup_weight: float = 0.5,
+    ouro_beta: float = 0.05,
+    val_every: int = 1000,
+    cooldown_wall_minutes: float = 12.0,
+    max_wall_minutes: float = 15.0,
+    seed: int = 42,
+) -> str:
+    """Train LoopChess-1M (928,291 params, ouro_halt, R=8) on ChessPos64 shards on H100."""
+    import concurrent.futures
+    import json
+    import shutil
+
+    t_start = time.monotonic()
+    _ensure_installed()
+
+    ckpt_dir = f"{VOL_MOUNT}/checkpoints/{output_subdir}"
+    os.makedirs(ckpt_dir, exist_ok=True)
+
+    # Stage ChessPos64 shards sequentially to local NVMe /tmp if space permits to avoid FUSE stalls
+    src_data_dir = Path(f"{VOL_MOUNT}/data/chesspos64")
+    train_data_dir = str(src_data_dir)
+    free_tmp = shutil.disk_usage("/tmp").free
+    if free_tmp > 15 * 1024**3:
+        local_data = Path("/tmp/chesspos64")
+        local_data.mkdir(parents=True, exist_ok=True)
+        src_bins = sorted(src_data_dir.glob("*.bin"))
+        t_cp = time.monotonic()
+
+        def _copy_one(src: Path) -> None:
+            dst = local_data / src.name
+            if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+                shutil.copyfile(src, dst)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            list(ex.map(_copy_one, src_bins))
+        train_data_dir = str(local_data)
+        print(
+            f"[loop1m-h100-train] Staged {len(src_bins)} shards to {local_data} "
+            f"in {time.monotonic() - t_cp:.1f}s (free /tmp={free_tmp / 1024**3:.1f} GB)",
+            flush=True,
+        )
+
+    puzzles_csv = "/tmp/deepmind_puzzles.csv"
+    from chessfm.eval.puzzles import download_deepmind_puzzles
+
+    download_deepmind_puzzles(puzzles_csv)
+    print(f"[loop1m-h100-train] DeepMind puzzles ready at {puzzles_csv}", flush=True)
+
+    loop1m_safetensors = f"{ckpt_dir}/loop_1m.safetensors"
+    ref_logits_path = f"{ckpt_dir}/ref_logits.json"
+    train_report_path = f"{ckpt_dir}/train_report.json"
+    metrics_jsonl_path = f"{ckpt_dir}/metrics.jsonl"
+
+    eff_cd_wall = (
+        cooldown_wall_minutes
+        if cooldown_wall_minutes < max_wall_minutes
+        else round(max_wall_minutes * 0.8, 2)
+    )
+
+    train_cmd = [
+        "python",
+        "-m",
+        "chessfm.chess_transformer.train",
+        "--preset",
+        "loop_1m",
+        "--looped",
+        "--loop-regime",
+        "ouro_halt",
+        "--num-loops",
+        "8",
+        "--data-dir",
+        train_data_dir,
+        "--shard-start",
+        str(shard_start),
+        "--exclude-puzzles-csv",
+        puzzles_csv,
+        "--output-dir",
+        ckpt_dir,
+        "--steps",
+        str(steps),
+        "--batch-size",
+        str(batch_size),
+        "--optimizer",
+        "muon",
+        "--lr-muon",
+        str(lr_muon),
+        "--lr-adamw",
+        str(lr_adamw),
+        "--weight-decay",
+        "0.01",
+        "--warmup-steps",
+        str(warmup_steps),
+        "--cooldown-steps",
+        str(cooldown_steps),
+        "--deep-sup-weight",
+        str(deep_sup_weight),
+        "--ouro-beta",
+        str(ouro_beta),
+        "--precision",
+        "bf16",
+        "--compile",
+        "--compile-mode",
+        "default",
+        "--val-every",
+        str(val_every),
+        "--val-batches",
+        "5",
+        "--log-every",
+        "100",
+        "--save-every",
+        "2000",
+        "--seed",
+        str(seed),
+        "--cooldown-wall-minutes",
+        str(eff_cd_wall),
+        "--max-wall-minutes",
+        str(max_wall_minutes),
+        "--export-safetensors",
+        loop1m_safetensors,
+        "--export-ref-logits",
+        ref_logits_path,
+        "--report-out",
+        train_report_path,
+        "--metrics-jsonl",
+        metrics_jsonl_path,
+    ]
+    if init_from:
+        train_cmd.extend(["--init-from", init_from])
+    _run(train_cmd)
+
+    # Ensure loop_1m.safetensors matches best.safetensors if best strictly beat final val_loss,
+    # and keep ref_logits.json synchronized with the exact exported loop_1m.safetensors.
+    selected_source = "final"
+    best_path = Path(f"{ckpt_dir}/best.safetensors")
+    report_file = Path(train_report_path)
+    if best_path.is_file() and report_file.is_file():
+        rep = json.loads(report_file.read_text(encoding="utf-8"))
+        best_vl = rep.get("best_val_loss")
+        final_vl = rep.get("final_val_loss")
+        if (
+            isinstance(best_vl, (int, float))
+            and isinstance(final_vl, (int, float))
+            and best_vl < final_vl - 1e-6
+        ):
+            shutil.copy2(best_path, loop1m_safetensors)
+            selected_source = "best"
+            from chessfm.chess_transformer.train import export_model_ref_logits
+            from chessfm.engine.uci import load_chess_transformer_checkpoint
+
+            best_model = load_chess_transformer_checkpoint(
+                loop1m_safetensors,
+                preset="loop_1m",
+                looped=True,
+                loop_regime="ouro_halt",
+                device="cuda",
+                strict=True,
+            )
+            export_model_ref_logits(best_model, ref_logits_path, num_loops=8)
+            print(
+                f"[loop1m-h100-train] Copied best.safetensors (val_loss={best_vl:.4f} < "
+                f"final={final_vl:.4f}) -> loop_1m.safetensors and refreshed ref_logits.json",
+                flush=True,
+            )
+
+    elapsed_sec = round(time.monotonic() - t_start, 2)
+    meta = {
+        "stage": "train",
+        "preset": "loop_1m",
+        "selected_source": selected_source,
+        "elapsed_sec": elapsed_sec,
+        "est_gpu_cost_usd_at_3_95_hr": round((elapsed_sec / 3600.0) * 3.95, 4),
+        "est_allin_cost_usd_at_4_58_hr": round((elapsed_sec / 3600.0) * 4.58, 4),
+        "ckpt_dir": ckpt_dir,
+        "loop1m_safetensors": loop1m_safetensors,
+        "ref_logits_path": ref_logits_path,
+        "train_report_path": train_report_path,
+    }
+    Path(f"{ckpt_dir}/modal_train_meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+    volume.commit()
+    return json.dumps(meta, indent=2)
+
+
+@app.function(
+    image=pretrain_image,
+    gpu="H100",
+    cpu=8.0,
+    memory=32768,
+    timeout=10 * 60,
+    volumes={VOL_MOUNT: volume},
+    secrets=_SECRETS,
+)
+def run_loop1m_eval_h100(
+    loop1m_ckpt: str = f"{VOL_MOUNT}/checkpoints/prod_loop_1m/loop_1m.safetensors",
+    train_report: str = f"{VOL_MOUNT}/checkpoints/prod_loop_1m/train_report.json",
+    scale50m_ckpt: str = f"{VOL_MOUNT}/checkpoints/prod_h100_scale_50m/scale_50m.safetensors",
+    loop50m_ckpt: str = f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+    eval_dir: str = f"{VOL_MOUNT}/checkpoints/prod_loop_1m/eval",
+    val_max_positions: int = 20_000,
+    puzzles_limit: int = 10_000,
+) -> str:
+    """Run LoopChess-1M 10K puzzles, E7 sweeps, Mech Interp, and Cross-Scale Plato's Key on H100."""
+    import json
+
+    t_start = time.monotonic()
+    _ensure_installed()
+    os.makedirs(eval_dir, exist_ok=True)
+
+    puzzles_csv = "/tmp/deepmind_puzzles.csv"
+    from chessfm.eval.puzzles import download_deepmind_puzzles
+
+    download_deepmind_puzzles(puzzles_csv)
+
+    eval_cmd = [
+        "python",
+        "scripts/eval_loop1m_suite.py",
+        "--loop1m-ckpt",
+        loop1m_ckpt,
+        "--train-report",
+        train_report,
+        "--scale50m-ckpt",
+        scale50m_ckpt,
+        "--loop50m-ckpt",
+        loop50m_ckpt,
+        "--val-shard",
+        f"{VOL_MOUNT}/data/chesspos64/val_shard.bin",
+        "--eval-data",
+        "data_generation/eval_benchmark_200.jsonl",
+        "--puzzles-csv",
+        puzzles_csv,
+        "--puzzles-limit",
+        str(puzzles_limit),
+        "--puzzle-loops",
+        "1,2,4,8,12,16,32",
+        "--val-loops",
+        "1,2,4,8,12,16,24,32,64",
+        "--val-max-positions",
+        str(val_max_positions),
+        "--batch-size",
+        "512",
+        "--puzzle-batch-size",
+        "1024",
+        "--pk-n-fit",
+        "2000",
+        "--pk-n-test",
+        "500",
+        "--pk-seed",
+        "42",
+        "--output-dir",
+        eval_dir,
+        "--device",
+        "cuda",
+    ]
+    _run(eval_cmd)
+
+    elapsed_sec = round(time.monotonic() - t_start, 2)
+    meta = {
+        "stage": "eval",
+        "preset": "loop_1m",
+        "elapsed_sec": elapsed_sec,
+        "est_gpu_cost_usd_at_3_95_hr": round((elapsed_sec / 3600.0) * 3.95, 4),
+        "est_allin_cost_usd_at_4_58_hr": round((elapsed_sec / 3600.0) * 4.58, 4),
+        "eval_dir": eval_dir,
+    }
+    Path(f"{eval_dir}/modal_eval_meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+    volume.commit()
+    return json.dumps(meta, indent=2)
+
+
+@app.function(
     image=shard_pack_image,
     cpu=16.0,
     memory=32768,
@@ -3252,6 +3852,11 @@ def main(
             "pretrain-loopchess",
             "pretrain-batch",
             "k5-speed-probe",
+            "pln-r8-experiment",
+            "pln-r8-train",
+            "pln-r8-eval",
+            "loop1m-h100-train",
+            "loop1m-h100-eval",
         }
         if task not in h100_tasks:
             raise ValueError(
@@ -3772,5 +4377,67 @@ def main(
         else:
             res = run_v2_eval_batch_l4.remote(jobs_json=payload)
             print(f"Stage D L4 batch completed:\n{res}")
+    elif task == "pln-r8-train":
+        res = run_pln_r8_train_h100.remote(
+            init_from=model or f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+            output_subdir=output_subdir or "prod_loop_50m_pln",
+            steps=steps if steps != 200 else 2500,
+            batch_size=batch_size if batch_size > 0 else 256,
+            lr=lr if lr > 0 else 1.5e-4,
+            warmup_steps=warmup_steps if warmup_steps >= 0 else 150,
+            cooldown_steps=cooldown_steps if cooldown_steps >= 0 else 650,
+            max_wall_minutes=max_wall_minutes if max_wall_minutes > 0 else 7.5,
+            seed=seed if seed >= 0 else 2026,
+        )
+        print(f"PLN R>8 H100 training complete:\n{res}")
+    elif task == "pln-r8-eval":
+        res = run_pln_r8_eval_h100.remote(
+            baseline_ckpt=base_model
+            or f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+            pln_ckpt=model or f"{VOL_MOUNT}/checkpoints/prod_loop_50m_pln/loop_50m_pln.safetensors",
+            results_subdir=out_dir or "phase2_pln_r8",
+            val_max_positions=max_positions if max_positions > 0 else 20_000,
+            puzzles_limit=num_puzzles if num_puzzles != 200 else 10_000,
+        )
+        print(f"PLN R>8 H100 evaluation complete:\n{res}")
+    elif task == "pln-r8-experiment":
+        res = run_pln_r8_h100.remote(
+            init_from=model or f"{VOL_MOUNT}/checkpoints/prod_h100_loop_50m/loop_50m.safetensors",
+            output_subdir=output_subdir or "prod_loop_50m_pln",
+            results_subdir=out_dir or "phase2_pln_r8",
+            steps=steps if steps != 200 else 2500,
+            batch_size=batch_size if batch_size > 0 else 256,
+            lr=lr if lr > 0 else 1.5e-4,
+            warmup_steps=warmup_steps if warmup_steps >= 0 else 150,
+            cooldown_steps=cooldown_steps if cooldown_steps >= 0 else 650,
+            max_wall_minutes=max_wall_minutes if max_wall_minutes > 0 else 14.0,
+            seed=seed if seed >= 0 else 2026,
+        )
+        print(f"PLN R>8 H100 experiment complete:\n{res}")
+    elif task == "loop1m-h100-train":
+        res = run_loop1m_train_h100.remote(
+            output_subdir=output_subdir or "prod_loop_1m",
+            init_from=model,
+            shard_start=start_shard,
+            steps=steps if steps != 200 else 38_086,
+            batch_size=batch_size if batch_size > 0 else 4096,
+            lr_muon=lr_muon if lr_muon > 0 else 0.02,
+            lr_adamw=lr if lr > 0 else 1.5e-3,
+            warmup_steps=warmup_steps if warmup_steps >= 0 else 200,
+            cooldown_steps=cooldown_steps if cooldown_steps >= 0 else 1200,
+            val_every=val_every if val_every > 0 else 1000,
+            max_wall_minutes=max_wall_minutes if max_wall_minutes > 0 else 15.0,
+            seed=seed if seed >= 0 else 42,
+        )
+        print(f"LoopChess-1M H100 training complete:\n{res}")
+    elif task == "loop1m-h100-eval":
+        res = run_loop1m_eval_h100.remote(
+            loop1m_ckpt=model or f"{VOL_MOUNT}/checkpoints/prod_loop_1m/loop_1m.safetensors",
+            train_report=report_out or f"{VOL_MOUNT}/checkpoints/prod_loop_1m/train_report.json",
+            eval_dir=out_dir or f"{VOL_MOUNT}/checkpoints/prod_loop_1m/eval",
+            val_max_positions=max_positions if max_positions > 0 else 20_000,
+            puzzles_limit=num_puzzles if num_puzzles != 200 else 10_000,
+        )
+        print(f"LoopChess-1M H100 evaluation complete:\n{res}")
     else:
         raise ValueError(f"Unknown task: {task}. Choose from: {', '.join(VALID_TASKS)}")

@@ -1051,3 +1051,74 @@ def test_dense_gab_compact_heads_and_fp32_embed_and_heads_under_bf16_autocast() 
     with torch.no_grad():
         out_bf16 = model(x.to(torch.bfloat16))
     assert out_bf16["policy_logits"].dtype == torch.float32
+
+
+def test_hl_gauss_wdl_value_head_fp16_overflow_guard_and_fp32_parity() -> None:
+    """High-magnitude FP16 inputs/autocast must not overflow SwiGLU to NaN in HLGaussWDLValueHead."""
+    torch.manual_seed(101)
+    head = HLGaussWDLValueHead(
+        d_model=32, hl_gauss_bins=64, seq_len=64, trunk_dim=64, compress_dim=16
+    )
+    expected_keys = {
+        "compress.weight",
+        "w_gate.weight",
+        "w_up.weight",
+        "w_down.weight",
+        "norm.weight",
+        "hl_gauss_proj.weight",
+        "hl_gauss_proj.bias",
+        "wdl_proj.weight",
+        "wdl_proj.bias",
+    }
+    assert set(head.state_dict().keys()) == expected_keys
+
+    # Construct high-magnitude activations whose SwiGLU product exceeds FP16 max (65,504):
+    # w_gate(z) ~ 400, w_up(z) ~ 400 -> F.silu(400) * 400 ~ 160,000 > 65,504.
+    with torch.no_grad():
+        head.compress.weight.fill_(0.5)
+        head.w_gate.weight.fill_(0.05)
+        head.w_up.weight.fill_(0.05)
+        head.w_down.weight.fill_(0.05)
+    h_fp32 = torch.full((2, 64, 32), 2.5, dtype=torch.float32)
+    h_fp16 = h_fp32.half()
+
+    # Verify the raw FP16 SwiGLU product genuinely overflows FP16 (>65,504 -> inf)
+    with torch.no_grad():
+        z_raw16 = torch.nn.functional.linear(h_fp16, head.compress.weight.half()).reshape(2, -1)
+        g_raw16 = torch.nn.functional.linear(z_raw16, head.w_gate.weight.half())
+        u_raw16 = torch.nn.functional.linear(z_raw16, head.w_up.weight.half())
+        assert not torch.isfinite(torch.nn.functional.silu(g_raw16) * u_raw16).all()
+
+    # 1. FP32 reference vs explicit float16 input (with FP32 weights)
+    with torch.no_grad():
+        hl_ref, wdl_ref, trunk_ref = head(h_fp32)
+        hl_16, wdl_16, trunk_16 = head(h_fp16)
+
+    for t in (hl_ref, wdl_ref, trunk_ref, hl_16, wdl_16, trunk_16):
+        assert t.dtype == torch.float32
+        assert torch.isfinite(t).all()
+    torch.testing.assert_close(hl_16, hl_ref, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(wdl_16, wdl_ref, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(trunk_16, trunk_ref, atol=1e-4, rtol=1e-4)
+
+    # 2. Active CPU FP16 autocast must also stay finite and match FP32
+    with torch.no_grad(), torch.amp.autocast(device_type="cpu", dtype=torch.float16):
+        hl_amp, wdl_amp, trunk_amp = head(h_fp32)
+    for t in (hl_amp, wdl_amp, trunk_amp):
+        assert t.dtype == torch.float32
+        assert torch.isfinite(t).all()
+    torch.testing.assert_close(wdl_amp, wdl_ref, atol=1e-5, rtol=1e-5)
+
+    # 3. Explicitly .half() weights + .half() input + MovesLeftHead stays finite and dtype-safe
+    head_half = HLGaussWDLValueHead(
+        d_model=32, hl_gauss_bins=64, seq_len=64, trunk_dim=64, compress_dim=16
+    )
+    head_half.load_state_dict(head.state_dict())
+    head_half = head_half.half()
+    mlh_half = MovesLeftHead(in_dim=64).half()
+    with torch.no_grad():
+        hl_hh, wdl_hh, trunk_hh = head_half(h_fp16)
+        mlh_out = mlh_half(trunk_hh)
+    assert torch.isfinite(hl_hh).all() and torch.isfinite(wdl_hh).all()
+    assert torch.isfinite(mlh_out).all()
+    torch.testing.assert_close(wdl_hh, wdl_ref, atol=1e-2, rtol=1e-2)

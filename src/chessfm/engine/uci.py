@@ -11,6 +11,8 @@ Provides:
 from __future__ import annotations
 
 import argparse
+import logging
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -31,6 +33,53 @@ from chessfm.engine.mcts import (
 )
 from chessfm.engine.syzygy import SyzygyProber
 from chessfm.engine.tt import TranspositionTable
+
+logger = logging.getLogger(__name__)
+
+
+def _sanitize_wdl_per_mille(wdl: tuple[float, float, float]) -> tuple[int, int, int]:
+    """Convert ``(W, D, L)`` probabilities to safe per-mille integers summing to 1000.
+
+    Falls back to uniform neutral ``(333, 334, 333)`` if any entry is non-finite or
+    if all clamped entries sum to zero, preventing ``ValueError`` in the UCI loop.
+    """
+    w, d, l_prob = wdl
+    if not (math.isfinite(w) and math.isfinite(d) and math.isfinite(l_prob)):
+        logger.warning("Non-finite WDL %r from MCTS search; falling back to neutral WDL.", wdl)
+        return (333, 334, 333)
+
+    w_c = max(0.0, float(w))
+    d_c = max(0.0, float(d))
+    l_c = max(0.0, float(l_prob))
+    total = w_c + d_c + l_c
+    if total <= 0.0:
+        return (333, 334, 333)
+
+    inv = 1.0 / total
+    w_pm = min(1000, max(0, int(round(w_c * inv * 1000.0))))
+    d_pm = min(1000 - w_pm, max(0, int(round(d_c * inv * 1000.0))))
+    l_pm = max(0, 1000 - w_pm - d_pm)
+    return (w_pm, d_pm, l_pm)
+
+
+def _sanitize_finite_int(
+    value: float,
+    *,
+    default: int = 0,
+    min_val: int | None = None,
+    max_val: int | None = None,
+    field_name: str = "value",
+) -> int:
+    """Round a float to ``int``, returning ``default`` if non-finite."""
+    if not math.isfinite(value):
+        logger.warning("Non-finite %s %r from MCTS search; using %d.", field_name, value, default)
+        return default
+    rounded = int(round(value))
+    if min_val is not None:
+        rounded = max(min_val, rounded)
+    if max_val is not None:
+        rounded = min(max_val, rounded)
+    return rounded
 
 
 class UCIEngine:
@@ -217,17 +266,26 @@ class UCIEngine:
             path_hashes=self.path_hashes,
         )
 
-        w, d, l_prob = result.wdl
-        w_pm = int(round(w * 1000))
-        d_pm = int(round(d * 1000))
-        l_pm = max(0, 1000 - w_pm - d_pm)
+        w_pm, d_pm, l_pm = _sanitize_wdl_per_mille(result.wdl)
         pv_str = " ".join(m.uci() for m in result.pv)
         depth = max(1, len(result.pv))
-        score_cp_int = int(round(result.score_cp))
+        score_cp_int = _sanitize_finite_int(
+            result.score_cp,
+            default=0,
+            min_val=-10_000,
+            max_val=10_000,
+            field_name="score_cp",
+        )
+        nps_int = _sanitize_finite_int(
+            result.nps,
+            default=0,
+            min_val=0,
+            field_name="nps",
+        )
 
         info_line = (
             f"info depth {depth} seldepth {depth} nodes {result.nodes} "
-            f"nps {int(round(result.nps))} score cp {score_cp_int} "
+            f"nps {nps_int} score cp {score_cp_int} "
             f"wdl {w_pm} {d_pm} {l_pm} pv {pv_str}"
         )
         return [info_line, f"bestmove {result.best_move.uci()}"]
