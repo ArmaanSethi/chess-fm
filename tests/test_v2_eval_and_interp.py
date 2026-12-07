@@ -493,5 +493,93 @@ class TestStockfishMatchRunner:
         sf_summary = summary["stockfish_match_summary"]
         assert sf_summary["total_games"] == 2
         assert sum(sf_summary["pentanomial"].values()) == 1
+        assert sf_summary["strict_fide_termination"] is True
+        assert sf_summary["sf_max_plies"] == 16
+        assert sum(sf_summary["termination_counts"].values()) == 2
         assert (out_dir / "stockfish_match.json").is_file()
         assert (out_dir / "stockfish_match.pgn").is_file()
+
+    def test_play_single_match_game_delivers_mate_instead_of_twofold_draw(self) -> None:
+        """_play_single_match_game must let Stockfish deliver Qd7-d1# instead of drawing on 2-fold."""
+        start_fen = "8/8/6p1/p7/P2q4/5k2/8/5K2 w - - 0 77"
+        white_moves = iter(["f1e1", "e1f1", "f1e1", "e1f1"])
+        black_moves = iter(["d4d8", "d8d4", "d4d7", "d7d1"])
+
+        mock_mcts = MagicMock()
+        mock_mcts.tt.board_hash.side_effect = lambda b: hash(b.board_fen())
+        mock_mcts.search.side_effect = lambda b, path_hashes=None: MagicMock(
+            best_move=chess.Move.from_uci(next(white_moves))
+        )
+
+        mock_sf = MagicMock()
+        mock_sf.play.side_effect = lambda b, limit: chess.engine.PlayResult(
+            move=chess.Move.from_uci(next(black_moves)),
+            ponder=None,
+        )
+
+        score, pgn_game, record = stage_d._play_single_match_game(
+            mock_mcts,
+            mock_sf,
+            opening_fen=start_fen,
+            model_is_white=True,
+            sf_movetime_sec=0.01,
+            max_plies=400,
+            model_name="ChessFM-Mock",
+            sf_name="Stockfish-Mock",
+            round_label="2.1",
+        )
+        assert score == 0.0
+        assert record["result"] == "0-1"
+        assert record["termination"] == "checkmate"
+        assert record["plies"] == 8
+        assert pgn_game.headers["Result"] == "0-1"
+
+    def test_stockfish_match_defaults_and_termination_counts(self, tmp_path: Path) -> None:
+        """Default --sf-max-plies must be 400 and multi-anchor reports must include termination_counts."""
+        args = stage_d.parse_args(
+            [
+                "--checkpoint",
+                "dummy.safetensors",
+                "--preset",
+                "loop_tiny_test",
+                "--output-dir",
+                str(tmp_path),
+            ]
+        )
+        assert args.sf_max_plies == 400
+
+        _, model = _save_loop_checkpoint(tmp_path, loop_regime="ouro_halt")
+        mock_engine = MagicMock()
+        mock_engine.id = {"name": "Stockfish Mock 17.1"}
+        elo_opt = MagicMock()
+        elo_opt.min = 1320
+        elo_opt.max = 3190
+        mock_engine.options = {"UCI_LimitStrength": MagicMock(), "UCI_Elo": elo_opt}
+        mock_engine.play.side_effect = lambda board, limit: chess.engine.PlayResult(
+            move=next(iter(board.legal_moves)), ponder=None
+        )
+
+        with (
+            patch.object(stage_d, "_find_stockfish_binary", return_value="/fake/sf17"),
+            patch("chess.engine.SimpleEngine.popen_uci", return_value=mock_engine),
+        ):
+            report = stage_d.run_multi_anchor_stockfish_match(
+                model,
+                output_dir=tmp_path / "sf_multi_mock",
+                device=torch.device("cpu"),
+                sf_elos=[1800, 2000],
+                sf_games=2,
+                sf_nodes=1,
+                sf_loops=2,
+                sf_movetime_ms=10,
+                sf_max_plies=6,
+                seed=42,
+            )
+
+        assert report["sf_max_plies"] == 6
+        assert report["strict_fide_termination"] is True
+        assert sum(report["termination_counts"].values()) == report["total_games"] == 4
+        assert all(
+            sum(anchor["termination_counts"].values()) == anchor["total_games"]
+            for anchor in report["per_anchor"]
+        )

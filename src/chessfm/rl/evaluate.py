@@ -46,6 +46,7 @@ from chessfm.config import (
     STOCKFISH_LEVEL_ELO,
     build_chat_prompt,
 )
+from chessfm.eval.match_rules import is_strict_game_over, strict_game_outcome
 from chessfm.fens import read_fens
 from chessfm.load_model import load_model
 from chessfm.rl.chess_env import ChessEnv
@@ -572,11 +573,12 @@ def _step_board(state: _BatchedGameState, move_uci: str) -> tuple[bool, bool, di
     state.board.push(move)
     state.move_count += 1
 
-    if state.board.is_game_over(claim_draw=True):
+    if is_strict_game_over(state.board):
+        result_str, termination = strict_game_outcome(state.board)
         return (
             True,
             True,
-            {"result": state.board.result(claim_draw=True), "moves": state.move_count},
+            {"result": result_str, "termination": termination, "moves": state.move_count},
         )
 
     if state.move_count >= state.max_moves:
@@ -683,9 +685,10 @@ def play_games_batched(
                     node=game,
                     stats=_new_game_stats(),
                 )
-                if board.is_game_over(claim_draw=True):
+                if is_strict_game_over(board):
                     state.done = True
-                    state.stats["result"] = board.result(claim_draw=True)
+                    result_str, _ = strict_game_outcome(board)
+                    state.stats["result"] = result_str
                     _count_result(state.stats, state.stats["result"], state.model_color)
                     _finalize(state)
                 else:

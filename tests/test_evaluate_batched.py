@@ -897,6 +897,7 @@ def test_avoid_repetition_breaks_oscillation_in_sequential_and_batched(tmp_path,
             return [m.uci() for m in self.board.legal_moves]
 
         def step(self, move_uci):
+            from chessfm.eval.match_rules import is_strict_game_over, strict_game_outcome
             from chessfm.rl.chess_env import StepResult
 
             move = chess.Move.from_uci(move_uci)
@@ -904,9 +905,12 @@ def test_avoid_repetition_breaks_oscillation_in_sequential_and_batched(tmp_path,
                 return StepResult(done=True, legal=False, info={})
             self.board.push(move)
             self.move_count += 1
-            if self.board.is_game_over(claim_draw=True):
+            if is_strict_game_over(self.board):
+                result_str, termination = strict_game_outcome(self.board)
                 return StepResult(
-                    done=True, legal=True, info={"result": self.board.result(claim_draw=True)}
+                    done=True,
+                    legal=True,
+                    info={"result": result_str, "termination": termination},
                 )
             if self.move_count >= 12:
                 return StepResult(done=True, legal=True, info={"result": "max_moves"})

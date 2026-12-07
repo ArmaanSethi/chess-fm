@@ -72,6 +72,12 @@ from chessfm.data_generation.phase_sampler import classify_game_phase
 from chessfm.engine.mcts import BatchedMCTSEngine, MCTSConfig, PyTorchInferenceBackend
 from chessfm.engine.uci import load_chess_transformer_checkpoint, resolve_torch_device
 from chessfm.eval.bradley_terry import OpponentMatchResult, estimate_bradley_terry_elo
+from chessfm.eval.match_rules import (
+    DEFAULT_MATCH_MAX_PLIES,
+    is_strict_game_over,
+    strict_game_outcome,
+    summarize_terminations,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -1049,8 +1055,7 @@ def _play_single_match_game(
     node = pgn_game
 
     plies = 0
-    termination = "max_plies_draw"
-    while not board.is_game_over(claim_draw=True) and plies < max_plies:
+    while not is_strict_game_over(board) and plies < max_plies:
         is_model_turn = (board.turn == chess.WHITE) == model_is_white
         if is_model_turn:
             res = mcts.search(board, path_hashes=path_hashes)
@@ -1075,12 +1080,7 @@ def _play_single_match_game(
         node = node.add_variation(move)
         plies += 1
 
-    if board.is_game_over(claim_draw=True):
-        outcome = board.outcome(claim_draw=True)
-        termination = outcome.termination.name.lower() if outcome else "game_over"
-        result_str = board.result(claim_draw=True)
-    else:
-        result_str = "1/2-1/2"
+    result_str, termination = strict_game_outcome(board)
 
     pgn_game.headers["Result"] = result_str
     if result_str == "1-0":
@@ -1112,7 +1112,7 @@ def run_stockfish_match(
     sf_nodes: int = 1,
     sf_loops: int | None = None,
     sf_movetime_ms: int = 50,
-    sf_max_plies: int = 160,
+    sf_max_plies: int = DEFAULT_MATCH_MAX_PLIES,
     sf_batch_size: int = 16,
     sf_search_mode: str = "auto",
     sf_gumbel_m: int = 16,
@@ -1278,11 +1278,14 @@ def run_stockfish_match(
     bt_estimate = estimate_bradley_terry_elo([opp_result], n_bootstrap=1000, seed=seed)
 
     total_games = num_pairs * 2
+    termination_counts = summarize_terminations(r["termination"] for r in game_records)
     return {
         "stockfish_binary": sf_bin,
         "stockfish_id": sf_id,
         "requested_sf_elo": int(sf_elo),
         "effective_sf_elo": clamped_elo,
+        "sf_max_plies": int(sf_max_plies),
+        "strict_fide_termination": True,
         "model_nodes": max(1, int(sf_nodes)),
         "model_batch_size": max(1, int(sf_batch_size)),
         "model_search_mode": sf_search_mode,
@@ -1299,6 +1302,7 @@ def run_stockfish_match(
         "white_score": round(white_score, 4),
         "black_score": round(black_score, 4),
         "pentanomial": pentanomial,
+        "termination_counts": termination_counts,
         "bradley_terry": bt_estimate.to_dict(),
         "elapsed_sec": round(elapsed, 3),
         "pgn_path": str(pgn_path),
@@ -1316,7 +1320,7 @@ def run_multi_anchor_stockfish_match(
     sf_nodes: int = 1,
     sf_loops: int | None = None,
     sf_movetime_ms: int = 50,
-    sf_max_plies: int = 160,
+    sf_max_plies: int = DEFAULT_MATCH_MAX_PLIES,
     sf_batch_size: int = 16,
     sf_search_mode: str = "auto",
     sf_gumbel_m: int = 16,
@@ -1337,6 +1341,7 @@ def run_multi_anchor_stockfish_match(
     total_white = 0.0
     total_black = 0.0
     pooled_pent = {"LL": 0, "LD": 0, "WL_DD": 0, "WD": 0, "WW": 0}
+    pooled_terms: dict[str, int] = {}
     total_elapsed = 0.0
 
     for idx, elo in enumerate(sf_elos):
@@ -1382,6 +1387,8 @@ def run_multi_anchor_stockfish_match(
         total_elapsed += float(rep["elapsed_sec"])
         for k in pooled_pent:
             pooled_pent[k] += int(pent[k])
+        for term, cnt in rep.get("termination_counts", {}).items():
+            pooled_terms[term] = pooled_terms.get(term, 0) + int(cnt)
 
     pooled_bt = estimate_bradley_terry_elo(opp_results, n_bootstrap=2000, seed=seed)
     first = per_anchor[0]
@@ -1391,6 +1398,8 @@ def run_multi_anchor_stockfish_match(
         "requested_sf_elos": [int(e) for e in sf_elos],
         "effective_sf_elos": [int(r["effective_sf_elo"]) for r in per_anchor],
         "effective_sf_elo": int(per_anchor[-1]["effective_sf_elo"]),
+        "sf_max_plies": int(sf_max_plies),
+        "strict_fide_termination": True,
         "model_nodes": first["model_nodes"],
         "model_batch_size": first.get("model_batch_size", sf_batch_size),
         "model_search_mode": first.get("model_search_mode", sf_search_mode),
@@ -1406,6 +1415,7 @@ def run_multi_anchor_stockfish_match(
         "white_score": round(total_white, 4),
         "black_score": round(total_black, 4),
         "pentanomial": pooled_pent,
+        "termination_counts": dict(sorted(pooled_terms.items())),
         "bradley_terry": pooled_bt.to_dict(),
         "elapsed_sec": round(total_elapsed, 3),
         "pgn_path": str(first["pgn_path"]),
@@ -1422,6 +1432,7 @@ def run_multi_anchor_stockfish_match(
                 "white_score": r["white_score"],
                 "black_score": r["black_score"],
                 "pentanomial": r["pentanomial"],
+                "termination_counts": r.get("termination_counts", {}),
                 "single_anchor_bt": r["bradley_terry"],
                 "pgn_path": r["pgn_path"],
             }
@@ -1592,8 +1603,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--sf-max-plies",
         type=int,
-        default=160,
-        help="Maximum plies per match game before draw adjudication (default: 160)",
+        default=DEFAULT_MATCH_MAX_PLIES,
+        help=f"Maximum plies per match game before draw adjudication (default: {DEFAULT_MATCH_MAX_PLIES})",
     )
     parser.add_argument(
         "--sf-batch-size",
@@ -1832,11 +1843,14 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
             {
                 "effective_sf_elo": sf_report["effective_sf_elo"],
                 "effective_sf_elos": sf_report.get("effective_sf_elos"),
+                "sf_max_plies": sf_report.get("sf_max_plies"),
+                "strict_fide_termination": sf_report.get("strict_fide_termination", True),
                 "total_games": sf_report["total_games"],
                 "wins": sf_report["wins"],
                 "draws": sf_report["draws"],
                 "losses": sf_report["losses"],
                 "pentanomial": sf_report["pentanomial"],
+                "termination_counts": sf_report.get("termination_counts"),
                 "bradley_terry": sf_report["bradley_terry"],
             }
             if sf_report is not None

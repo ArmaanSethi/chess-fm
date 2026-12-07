@@ -26,6 +26,11 @@ from chessfm.coach import (
     generate_socratic_hint,
     review_pgn_game,
 )
+from chessfm.eval.match_rules import (
+    DEFAULT_MATCH_MAX_PLIES,
+    is_strict_game_over,
+    strict_game_outcome,
+)
 from chessfm.eval.suite import (
     evaluate_board_probes,
     evaluate_coaching_faithfulness,
@@ -84,7 +89,7 @@ def _run_paired_stockfish_match(
     games: int = 10,
     student_elo: int = 1800,
     opponent_depth: int = 1,
-    max_plies: int = 80,
+    max_plies: int = DEFAULT_MATCH_MAX_PLIES,
 ) -> dict:
     fast_sidecar = MaiaSidecar(use_neural=False, engine=None)
     records = []
@@ -92,7 +97,7 @@ def _run_paired_stockfish_match(
         model_color = "white" if idx % 2 == 0 else "black"
         board = chess.Board()
         plies = 0
-        while not board.is_game_over(claim_draw=True) and plies < max_plies:
+        while not is_strict_game_over(board) and plies < max_plies:
             turn_color = "white" if board.turn == chess.WHITE else "black"
             if turn_color == model_color:
                 pred = fast_sidecar.predict_human_moves(
@@ -104,8 +109,15 @@ def _run_paired_stockfish_match(
                 move = res.move.uci()
             board.push_uci(move)
             plies += 1
-        result = board.result(claim_draw=True) if board.is_game_over(claim_draw=True) else "1/2-1/2"
-        records.append({"model_color": model_color, "result": result, "plies": plies})
+        result, termination = strict_game_outcome(board)
+        records.append(
+            {
+                "model_color": model_color,
+                "result": result,
+                "plies": plies,
+                "termination": termination,
+            }
+        )
     return summarize_paired_match(
         records,
         opponent_name=f"Stockfish-depth-{opponent_depth}",

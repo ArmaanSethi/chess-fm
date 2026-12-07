@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import chess
 
 from chessfm.config import MAX_GAME_MOVES
+from chessfm.eval.match_rules import is_strict_game_over, strict_game_outcome
 from chessfm.rl.engine import best_cp, close_engine, open_engine
 
 
@@ -88,11 +89,16 @@ class ChessEnv:
         self.board.push(move)
         self.move_count += 1
 
-        if self.board.is_game_over(claim_draw=True):
+        if is_strict_game_over(self.board):
+            result_str, termination = strict_game_outcome(self.board)
             return StepResult(
                 done=True,
                 legal=True,
-                info={"result": self.board.result(claim_draw=True), "moves": self.move_count},
+                info={
+                    "result": result_str,
+                    "termination": termination,
+                    "moves": self.move_count,
+                },
             )
 
         if self.move_count >= self.max_moves:
