@@ -26,9 +26,9 @@ import {
 } from './loopchess_codec.js';
 
 export const DEFAULT_ORT_CDN_URL =
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.webgpu.min.mjs';
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/ort.webgpu.min.mjs';
 export const DEFAULT_ORT_WASM_PATHS =
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/';
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/';
 
 export const MODEL_PRESETS = Object.freeze([
   {

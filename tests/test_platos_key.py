@@ -19,19 +19,30 @@ from chessfm.chess_transformer.config import get_config
 from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
 from chessfm.chess_transformer.looped_model import LoopChessTransformer
 from chessfm.chess_transformer.model import ChessTransformer
-from chessfm.chess_transformer.move_vocab import legal_move_mask
+from chessfm.chess_transformer.move_vocab import MOVE_TO_IDX, flip_move_uci, legal_move_mask
+from chessfm.eval.puzzles import (
+    PuzzleRecord,
+    evaluate_puzzles_batched,
+    make_torch_puzzle_predictor,
+)
 from chessfm.interp import (
+    CanonicalPuzzlePlies,
     PlatosKeyTransform,
     RidgeLinearTransform,
     blend_square_states,
+    build_canonical_puzzle_plies,
+    build_oracle_pv_topk_masks,
+    compare_conditions_on_subset,
     compose_platos_key_chain,
     compose_platos_keys,
     compose_ridge_maps,
+    compute_dark_tactics_contingency,
     compute_orthogonality_error,
     compute_per_square_loop_delta,
     compute_reconstruction_metrics,
     compute_step_deltas,
     compute_subspace_alignment,
+    evaluate_dark_tactics_recovery,
     evaluate_localized_surgery,
     evaluate_transitive_composition,
     evaluate_transplantation,
@@ -40,17 +51,34 @@ from chessfm.interp import (
     fit_platos_key,
     fit_random_orthogonal_key,
     fit_ridge_map,
+    fit_unrotated_identity_key,
     forward_from_graft,
+    holm_bonferroni_adjust,
     sample_random_square_masks,
+    score_puzzle_predictions_exact,
     select_topk_squares,
+    wilson_proportion_ci,
 )
 from chessfm.interp.platos_key import format_tap_key, parse_tap_index
 
 _RUN_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "run_platos_key.py"
+_DARK_TACTICS_SCRIPT_PATH = (
+    Path(__file__).resolve().parents[1] / "scripts" / "run_dark_tactics_recovery.py"
+)
 
 
 def _load_cli_module() -> Any:
     spec = importlib.util.spec_from_file_location("run_platos_key_mod", _RUN_SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_dark_tactics_cli_module() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "run_dark_tactics_recovery_mod", _DARK_TACTICS_SCRIPT_PATH
+    )
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -1326,3 +1354,614 @@ def test_evaluate_localized_surgery_end_to_end_same_and_cross_scale():
             donor_native_outputs=loop64_native,
             recipient_native_outputs=l32_native,
         )
+
+
+# ---------------------------------------------------------------------------
+# INTERP #12: Dark Tactics Recovery via Plato's Key Unit & Integration Tests
+# ---------------------------------------------------------------------------
+
+
+def _sample_dark_tactics_puzzles() -> list[PuzzleRecord]:
+    """Return 6 deterministic synthetic puzzles spanning all 6 tactical categories & Black flip."""
+    return [
+        # 1. mate_in_1 with MULTIPLE immediate checkmates (b4b8#, b4f8#, a1a8#)
+        PuzzleRecord(
+            puzzle_id="puz_mate1_alt",
+            rating=1050,
+            fen="6k1/8/6K1/8/1Q6/8/8/R7 b - - 0 1",
+            moves=("g8h8", "b4b8"),
+        ),
+        # 2. mate_in_2plus AND Black-to-move (vertical board flip!)
+        PuzzleRecord(
+            puzzle_id="puz_mate2_black",
+            rating=1450,
+            fen="6k1/8/8/8/8/1q6/r7/5RK1 w - - 0 1",
+            moves=("g1h1", "b3h3", "h1g1", "h3g2"),
+        ),
+        # 3. promotion (White to move, 1 player ply)
+        PuzzleRecord(
+            puzzle_id="puz_promo",
+            rating=1750,
+            fen="7k/P7/8/8/8/8/8/6K1 b - - 0 1",
+            moves=("h8g7", "a7a8q"),
+        ),
+        # 4. first_move_check_non_mate (2 player plies)
+        PuzzleRecord(
+            puzzle_id="puz_check2",
+            rating=2150,
+            fen="4k3/8/8/8/8/8/3R4/4K3 b - - 0 1",
+            moves=("e8f7", "d2f2", "f7e6", "f2e2"),
+        ),
+        # 5. first_move_capture_non_check (1 player ply)
+        PuzzleRecord(
+            puzzle_id="puz_capture",
+            rating=1300,
+            fen="6k1/8/8/3p4/4P3/8/8/6K1 b - - 0 1",
+            moves=("g8f7", "e4d5"),
+        ),
+        # 6. quiet_tactic (1 player ply, 2400+ rating band)
+        PuzzleRecord(
+            puzzle_id="puz_quiet",
+            rating=2550,
+            fen="6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1",
+            moves=("g8f8", "e1e3"),
+        ),
+    ]
+
+
+def test_wilson_proportion_ci_and_holm_bonferroni_and_unrotated_identity():
+    # Wilson CI edge cases: 0/0, 0/10, 10/10, 5/10
+    empty = wilson_proportion_ci(0, 0)
+    assert empty == {"successes": 0, "total": 0, "rate": None, "ci_low": None, "ci_high": None}
+
+    zero = wilson_proportion_ci(0, 10)
+    assert zero["rate"] == 0.0 and zero["ci_low"] == 0.0 and 0.0 < float(zero["ci_high"]) < 0.35
+
+    full = wilson_proportion_ci(10, 10)
+    assert full["rate"] == 1.0 and 0.65 < float(full["ci_low"]) < 1.0 and full["ci_high"] == 1.0
+
+    half = wilson_proportion_ci(5, 10)
+    assert half["rate"] == pytest.approx(0.5)
+    assert float(half["ci_low"]) < 0.5 < float(half["ci_high"])
+    assert float(half["ci_low"]) == pytest.approx(1.0 - float(half["ci_high"]), abs=1e-12)
+
+    with pytest.raises(ValueError, match="total must be >= 0"):
+        wilson_proportion_ci(0, -1)
+    with pytest.raises(ValueError, match="successes must be in"):
+        wilson_proportion_ci(11, 10)
+    with pytest.raises(ValueError, match="z must be positive"):
+        wilson_proportion_ci(1, 2, z=0.0)
+
+    # Holm-Bonferroni step-down monotonicity & exact values
+    assert holm_bonferroni_adjust({}) == {}
+    raw_p = {"a": 0.01, "b": 0.04, "c": 0.03, "d": 0.20}
+    adj = holm_bonferroni_adjust(raw_p)
+    assert list(adj.keys()) == ["a", "b", "c", "d"]
+    assert adj["a"] == pytest.approx(0.04)  # 4 * 0.01
+    assert adj["c"] == pytest.approx(0.09)  # max(0.04, 3 * 0.03)
+    assert adj["b"] == pytest.approx(0.09)  # max(0.09, 2 * 0.04 = 0.08) -> step-down monotone!
+    assert adj["d"] == pytest.approx(0.20)  # max(0.09, 1 * 0.20)
+    with pytest.raises(ValueError, match="finite in"):
+        holm_bonferroni_adjust({"bad": 1.5})
+
+    # Unrotated identity key exact orthogonality for square, down-proj, up-proj
+    rng = np.random.default_rng(123)
+    for d_d, d_r in ((32, 32), (64, 32), (32, 64)):
+        x_d = rng.normal(size=(80, d_d))
+        x_r = rng.normal(size=(80, d_r))
+        key_norm = fit_unrotated_identity_key(x_d, x_r, match_norm=True)
+        key_opt = fit_unrotated_identity_key(x_d, x_r, match_norm=False)
+        assert isinstance(key_norm, PlatosKeyTransform)
+        assert key_norm.orthogonality_error == 0.0
+        assert key_opt.orthogonality_error == 0.0
+        assert key_norm.rotation.shape == (d_d, d_r)
+        assert key_norm.scale > 0.0
+        min_d = min(d_d, d_r)
+        assert np.array_equal(key_norm.rotation[:min_d, :min_d], np.eye(min_d))
+        out = key_norm.transform(x_d)
+        assert out.shape == (80, d_r)
+
+    with pytest.raises(ValueError, match="Sample count mismatch"):
+        fit_unrotated_identity_key(np.zeros((5, 8)), np.zeros((6, 8)))
+
+
+def test_build_canonical_puzzle_plies_and_exact_parity_with_evaluate_puzzles_batched():
+    puzzles = _sample_dark_tactics_puzzles()
+    bundle = build_canonical_puzzle_plies(puzzles)
+    assert isinstance(bundle, CanonicalPuzzlePlies)
+    assert bundle.num_puzzles == 6
+    assert bundle.num_plies == 8  # 1 + 2 + 1 + 2 + 1 + 1
+    assert bundle.tactical_categories == (
+        "mate_in_1",
+        "mate_in_2plus",
+        "promotion",
+        "first_move_check_non_mate",
+        "first_move_capture_non_check",
+        "quiet_tactic",
+    )
+    assert len(bundle.board_keys_34b) == 8
+    assert len(bundle.all_premove_keys_34b) >= 8
+
+    # Part A: Verify bit-exact parity against evaluate_puzzles_batched on real neural model logits
+    torch.manual_seed(77)
+    model = ChessTransformer(get_config("tiny_test")).eval()
+    native_out = extract_native_outputs(model, bundle.board_planes, device="cpu", batch_size=4)
+    fast_scores = score_puzzle_predictions_exact(native_out["policy_logits"], bundle)
+
+    ref_pred_fn = make_torch_puzzle_predictor(model, device="cpu", batch_size=4)
+    ref_eval = evaluate_puzzles_batched(puzzles, ref_pred_fn, batch_size=4, save_per_puzzle=True)
+    ref_solved = np.array([ref_eval["per_puzzle_solved"][p.puzzle_id] for p in puzzles], dtype=bool)
+    assert np.array_equal(fast_scores["solved_full"], ref_solved)
+    assert float(np.mean(fast_scores["solved_first_move"])) == pytest.approx(
+        ref_eval["first_move_accuracy"], abs=1e-6
+    )
+
+    # Part B: Verify crafted logits covering alternative immediate checkmate, Black flip,
+    # promotion, multi-ply ply-2 failure, and ply-1 failure match evaluate_puzzles_batched 100%!
+    vocab_size = bundle.legal_masks.shape[1]
+    crafted_logits = np.full((bundle.num_plies, vocab_size), -10.0, dtype=np.float32)
+
+    # Puzzle 0 (mate_in_1): predict ALTERNATIVE immediate checkmate a1a8 instead of b2g7!
+    crafted_logits[0, MOVE_TO_IDX["a1a8"]] = 10.0
+    # Puzzle 1 (mate_in_2plus, Black): predict exact ply 1 (b3h3) and exact ply 2 (h3g2)
+    crafted_logits[1, MOVE_TO_IDX[flip_move_uci("b3h3")]] = 10.0
+    crafted_logits[2, MOVE_TO_IDX[flip_move_uci("h3g2")]] = 10.0
+    # Puzzle 2 (promotion): predict exact a7a8q
+    crafted_logits[3, MOVE_TO_IDX["a7a8q"]] = 10.0
+    # Puzzle 3 (2-ply check): ply 1 exact (d2f2), ply 2 WRONG (f2f1 instead of f2e2) -> ply1 OK, full FAIL
+    crafted_logits[4, MOVE_TO_IDX["d2f2"]] = 10.0
+    crafted_logits[5, MOVE_TO_IDX["f2f1"]] = 10.0
+    # Puzzle 4 (capture): wrong ply 1 (e4e5 instead of e4d5) -> FAIL
+    crafted_logits[6, MOVE_TO_IDX["e4e5"]] = 10.0
+    # Puzzle 5 (quiet): exact e1e3 -> SOLVED
+    crafted_logits[7, MOVE_TO_IDX["e1e3"]] = 10.0
+
+    scored = score_puzzle_predictions_exact(crafted_logits, bundle)
+    assert scored["solved_full"].tolist() == [True, True, True, False, False, True]
+    assert scored["solved_first_move"].tolist() == [True, True, True, True, False, True]
+
+    # Run evaluate_puzzles_batched with identical scripted moves and verify bit-exact parity
+    move_map: dict[str, str] = {}
+    for row_idx in range(bundle.num_plies):
+        pred_idx = int(scored["pred_move_idx"][row_idx])
+        is_black = bool(bundle.ply_is_black[row_idx])
+        uci = (
+            flip_move_uci(list(MOVE_TO_IDX.keys())[pred_idx])
+            if is_black
+            else list(MOVE_TO_IDX.keys())[pred_idx]
+        )
+        # Map canonical FEN piece placement + turn to predicted move
+        # Reconstruct exact board for this ply
+        p_idx = int(np.searchsorted(bundle.puzzle_ply_offsets, row_idx, side="right") - 1)
+        step = row_idx - int(bundle.puzzle_ply_offsets[p_idx])
+        b = chess.Board(puzzles[p_idx].fen)
+        for p_mv in puzzles[p_idx].moves[: 2 * step + 1]:
+            b.push_uci(p_mv)
+        move_map[b.fen()] = uci
+
+    def _scripted_predict(boards: list[chess.Board]) -> list[chess.Move]:
+        return [chess.Move.from_uci(move_map[b.fen()]) for b in boards]
+
+    ref_crafted = evaluate_puzzles_batched(
+        puzzles, _scripted_predict, batch_size=3, save_per_puzzle=True
+    )
+    ref_crafted_solved = np.array(
+        [ref_crafted["per_puzzle_solved"][p.puzzle_id] for p in puzzles], dtype=bool
+    )
+    assert np.array_equal(scored["solved_full"], ref_crafted_solved)
+    assert float(np.mean(scored["solved_first_move"])) == pytest.approx(
+        ref_crafted["first_move_accuracy"], abs=1e-6
+    )
+
+    # Test build_oracle_pv_topk_masks cardinality guarantee (pad <k, exact ==k, truncate >k)
+    rng = np.random.default_rng(7)
+    fb_scores = rng.uniform(size=(bundle.num_plies, 64))
+    for k_val in (2, 8, 64):
+        omask = build_oracle_pv_topk_masks(bundle.oracle_pv_square_masks, fb_scores, k=k_val)
+        assert omask.shape == (bundle.num_plies, 64)
+        assert np.all(omask.sum(axis=-1) == k_val)
+        if k_val == 8:
+            # Whenever n_pv <= 8, ALL oracle PV squares must be included
+            for r in range(bundle.num_plies):
+                if int(bundle.oracle_pv_square_masks[r].sum()) <= 8:
+                    assert np.all(omask[r, bundle.oracle_pv_square_masks[r]])
+
+    with pytest.raises(ValueError, match="puzzles must be non-empty"):
+        build_canonical_puzzle_plies([])
+
+
+def test_compute_dark_tactics_contingency_and_paired_comparisons():
+    # 10 puzzles:
+    # native: [0, 0, 0, 0, 0, 1, 1, 1, 1, 1] -> 5 fail, 5 pass
+    # donor:  [1, 1, 1, 0, 0, 1, 1, 1, 0, 0] -> 6 pass
+    # graftA: [1, 1, 1, 1, 0, 1, 1, 1, 1, 0] -> recovered 4/5 (3/3 donor-known, 1/2 neither), regressed 1/5
+    # graftB: [1, 0, 0, 0, 0, 1, 1, 0, 0, 0] -> recovered 1/5, regressed 3/5
+    native = np.array([False, False, False, False, False, True, True, True, True, True])
+    donor = np.array([True, True, True, False, False, True, True, True, False, False])
+    graft_a = np.array([True, True, True, True, False, True, True, True, True, False])
+    graft_b = np.array([True, False, False, False, False, True, True, False, False, False])
+
+    ct = compute_dark_tactics_contingency(native, graft_a, donor_solved=donor)
+    assert ct["n_total"] == 10
+    assert ct["n_native_fail"] == 5 and ct["n_native_pass"] == 5
+    assert ct["n_recovered"] == 4 and ct["n_regressed"] == 1
+    assert ct["n_both_pass"] == 4 and ct["n_both_fail"] == 1
+    assert ct["recovery_rate"] == pytest.approx(0.8)
+    assert ct["collateral_damage_rate"] == pytest.approx(0.2)
+    assert ct["net_gain_count"] == 3
+    assert ct["net_delta_acc"] == pytest.approx(0.3)
+    assert ct["donor_conditioned"]["donor_known_recovery"]["successes"] == 3
+    assert ct["donor_conditioned"]["donor_known_recovery"]["total"] == 3
+    assert ct["donor_conditioned"]["neither_solved_recovery"]["successes"] == 1
+    assert ct["donor_conditioned"]["neither_solved_recovery"]["total"] == 2
+    assert ct["donor_conditioned"]["both_known_retention"]["rate"] == pytest.approx(1.0)
+    assert ct["donor_conditioned"]["native_only_retention"]["rate"] == pytest.approx(0.5)
+    # Exact binomial McNemar for n01=4, n10=1: n_disc=5
+    # p_one_sided = (C(5,4) + C(5,5)) / 32 = 6/32 = 0.1875; p_two_sided = 2 * 6/32 = 0.375
+    assert ct["mcnemar_net"]["p_one_sided"] == pytest.approx(6.0 / 32.0)
+    assert ct["mcnemar_net"]["p_two_sided"] == pytest.approx(12.0 / 32.0)
+
+    # Paired comparison on native failures: graft_a beats graft_b (n_a_only=3, n_b_only=0)
+    cmp_fail = compare_conditions_on_subset(graft_a, graft_b, ~native, direction="a_greater_than_b")
+    assert cmp_fail["n_subset"] == 5
+    assert cmp_fail["n_a_only"] == 3 and cmp_fail["n_b_only"] == 0
+    assert cmp_fail["p_one_sided"] == pytest.approx(1.0 / 8.0)
+    assert cmp_fail["p_two_sided"] == pytest.approx(2.0 / 8.0)
+
+    # Reverse direction & discordant=0 edge case
+    cmp_tie = compare_conditions_on_subset(graft_a, graft_a, native, direction="b_greater_than_a")
+    assert cmp_tie["n_discordant"] == 0
+    assert cmp_tie["p_two_sided"] == 1.0 and cmp_tie["p_one_sided"] == 1.0
+
+    # Large discordant count (>900) exercises exact log-space path cleanly
+    big_n = 1000
+    big_a = np.ones(big_n, dtype=bool)
+    big_b = np.zeros(big_n, dtype=bool)
+    cmp_big = compare_conditions_on_subset(big_a, big_b, np.ones(big_n, dtype=bool))
+    assert cmp_big["n_discordant"] == 1000
+    assert 0.0 <= cmp_big["p_two_sided"] < 1e-100
+
+
+def test_evaluate_dark_tactics_recovery_same_scale_and_cross_scale_end_to_end():
+    torch.manual_seed(301)
+    dense_64 = ChessTransformer(get_config("tiny_test")).eval()
+    torch.manual_seed(302)
+    loop_64 = LoopChessTransformer(get_config("loop_tiny_test", loop_regime="ouro_halt")).eval()
+    torch.manual_seed(303)
+    cfg_32 = replace(
+        get_config("loop_tiny_test", loop_regime="ouro_halt"),
+        d_model=32,
+        n_heads=4,
+        d_ff=64,
+    )
+    loop_32 = LoopChessTransformer(cfg_32).eval()
+
+    x_fit, _, _, _ = _encode_sample_batch(n=10)
+    puzzles = _sample_dark_tactics_puzzles()
+    bundle = build_canonical_puzzle_plies(puzzles)
+
+    # Extract calibration & puzzle states
+    d64_fit = extract_layer_states(dense_64, x_fit, tap_points=["L1"], device="cpu")["L1"]
+    l64_fit = extract_layer_states(loop_64, x_fit, tap_points=["r2"], device="cpu")["r2"]
+    l32_fit = extract_layer_states(loop_32, x_fit, tap_points=["r2"], device="cpu")["r2"]
+
+    d64_puz = extract_layer_states(dense_64, bundle.board_planes, tap_points=["L1"], device="cpu")[
+        "L1"
+    ]
+    d64_nat = extract_native_outputs(dense_64, bundle.board_planes, device="cpu")
+
+    l64_traj = extract_layer_states(
+        loop_64, bundle.board_planes, tap_points=[0, 1, 2, 3, 4], device="cpu"
+    )
+    l64_scores = compute_per_square_loop_delta([l64_traj[f"r{r}"] for r in range(5)])
+    l64_nat = extract_native_outputs(loop_64, bundle.board_planes, num_loops=4, device="cpu")
+
+    l32_puz = extract_layer_states(loop_32, bundle.board_planes, tap_points=["r2"], device="cpu")[
+        "r2"
+    ]
+    l32_nat = extract_native_outputs(loop_32, bundle.board_planes, num_loops=4, device="cpu")
+
+    # (A) Same-scale: dense_64 (L1) -> loop_64 (r2)
+    pk_same = fit_platos_key(d64_fit, l64_fit)
+    haar_same = fit_random_orthogonal_key(d64_fit, l64_fit, seed=42, match_norm=True)
+    unrot_same = fit_unrotated_identity_key(d64_fit, l64_fit, match_norm=True)
+    ridge_same = fit_ridge_map(d64_fit, l64_fit, ridge_lambda=1e-2)
+
+    res_same = evaluate_dark_tactics_recovery(
+        loop_64,
+        bundle,
+        d64_puz,
+        l64_traj["r2"],
+        pk_same,
+        l64_scores,
+        donor_native_outputs=d64_nat,
+        recipient_native_outputs=l64_nat,
+        inject_at="r2",
+        haar_random_key=haar_same,
+        unrotated_key=unrot_same,
+        ridge_control=ridge_same,
+        k_squares=8,
+        random_seeds=(0, 1, 2),
+        total_loops=4,
+        device="cpu",
+        batch_size=3,
+    )
+    _assert_all_finite_json(res_same)
+    assert res_same["self_graft_max_abs_diff"] < 1e-5
+    for mode_key in ("full_multi_ply", "first_move_ply1"):
+        sec = res_same[mode_key]
+        conds = sec["conditions"]
+        # All 10 conditions present
+        expected_conds = {
+            "platos_key_all64",
+            "platos_key_top8_unsupervised_pv",
+            "platos_key_random8",
+            "platos_key_bottom8",
+            "haar_random_all64",
+            "haar_random_top8_unsupervised_pv",
+            "unrotated_identity_all64",
+            "self_graft_ceiling",
+            "platos_key_top8_oracle_pv",
+            "haar_random_top8_oracle_pv",
+            "ridge_all64",
+        }
+        assert expected_conds.issubset(set(conds.keys()))
+        assert conds["self_graft_ceiling"]["n_recovered"] == 0
+        assert conds["self_graft_ceiling"]["n_regressed"] == 0
+        assert conds["self_graft_ceiling"]["parity_verified"] is True
+        assert (
+            conds["platos_key_top8_oracle_pv"]["diagnostic_label"]
+            == "secondary_oracle_pv_diagnostic_not_primary"
+        )
+        # Every statistical test carries p_two_sided, p_one_sided, and p_two_sided_holm
+        for test_entry in sec["statistical_comparisons"].values():
+            assert 0.0 <= test_entry["p_two_sided"] <= 1.0
+            assert 0.0 <= test_entry["p_one_sided"] <= 1.0
+            assert 0.0 <= test_entry["p_two_sided_holm"] <= 1.0
+            assert test_entry["p_two_sided_holm"] >= test_entry["p_two_sided"] - 1e-12
+        # Rating, category, and ply breakdowns all partition N exactly
+        bds = sec["breakdowns"]
+        assert sum(v["total"] for v in bds["by_rating_band"].values()) == bundle.num_puzzles
+        assert sum(v["total"] for v in bds["by_tactical_category"].values()) == bundle.num_puzzles
+        assert sum(v["total"] for v in bds["by_ply_depth"].values()) == bundle.num_puzzles
+
+    # Verify k=64 top8 matches all64 identically!
+    res_k64 = evaluate_dark_tactics_recovery(
+        loop_64,
+        bundle,
+        d64_puz,
+        l64_traj["r2"],
+        pk_same,
+        l64_scores,
+        donor_native_outputs=d64_nat,
+        recipient_native_outputs=l64_nat,
+        inject_at="r2",
+        k_squares=64,
+        random_seeds=(0,),
+        include_oracle_pv_diagnostic=False,
+        include_bottom_k=False,
+        include_self_graft=False,
+        total_loops=4,
+        device="cpu",
+    )
+    c64 = res_k64["full_multi_ply"]["conditions"]
+    assert (
+        c64["platos_key_top8_unsupervised_pv"]["n_recovered"]
+        == c64["platos_key_all64"]["n_recovered"]
+    )
+    assert (
+        c64["platos_key_top8_unsupervised_pv"]["n_regressed"]
+        == c64["platos_key_all64"]["n_regressed"]
+    )
+
+    # (B) Cross-scale: loop_64 (64) -> loop_32 (32), plus full_board_only mode check
+    pk_cross = fit_platos_key(l64_fit, l32_fit)
+    haar_cross = fit_random_orthogonal_key(l64_fit, l32_fit, seed=42, match_norm=True)
+    unrot_cross = fit_unrotated_identity_key(l64_fit, l32_fit, match_norm=True)
+    res_cross = evaluate_dark_tactics_recovery(
+        loop_32,
+        bundle,
+        l64_traj["r2"],
+        l32_puz,
+        pk_cross,
+        l64_scores,
+        donor_native_outputs=l64_nat,
+        recipient_native_outputs=l32_nat,
+        inject_at="r2",
+        haar_random_key=haar_cross,
+        unrotated_key=unrot_cross,
+        conditions_mode="full_board_only",
+        total_loops=4,
+        device="cpu",
+    )
+    _assert_all_finite_json(res_cross)
+    assert res_cross["is_cross_scale"] is True
+    assert res_cross["d_donor"] == 64 and res_cross["d_recipient"] == 32
+    assert res_cross["self_graft_max_abs_diff"] < 1e-5
+    assert "platos_key_top8_unsupervised_pv" not in res_cross["full_multi_ply"]["conditions"]
+
+    # Verify recovered_examples formatting (Black-to-move unflipping, algebraic squares, priority sort)
+    from chessfm.interp.platos_key import _collect_recovered_examples
+
+    _, top8_m = select_topk_squares(l64_scores, k=8, largest=True)
+    fake_all64 = np.array([True, True, False, False, False, False], dtype=bool)
+    fake_top8 = np.array([False, True, False, False, False, False], dtype=bool)
+    fake_runs = {
+        "platos_key_all64": {
+            "solved_full": fake_all64,
+            "pred_move_idx": bundle.expected_move_idx.copy(),
+        },
+        "platos_key_top8_unsupervised_pv": {
+            "solved_full": fake_top8,
+            "pred_move_idx": bundle.expected_move_idx.copy(),
+        },
+        "haar_random_all64": {
+            "solved_full": np.zeros(bundle.num_puzzles, dtype=bool),
+            "pred_move_idx": np.full(bundle.num_plies, -1, dtype=np.int64),
+        },
+    }
+    examples = _collect_recovered_examples(
+        bundle,
+        mode_key="solved_full",
+        native_solved=np.zeros(bundle.num_puzzles, dtype=bool),
+        donor_solved=np.ones(bundle.num_puzzles, dtype=bool),
+        native_ply1_pred=bundle.expected_move_idx[bundle.puzzle_ply_offsets[:-1]],
+        donor_ply1_pred=bundle.expected_move_idx[bundle.puzzle_ply_offsets[:-1]],
+        cond_runs=fake_runs,
+        top8_unsupervised_mask=top8_m,
+        top_k=5,
+    )
+    assert len(examples) == 2
+    # Puzzle 1 (recovered by BOTH all64 & top8, Black-to-move) must rank first and unflip UCI!
+    assert examples[0]["puzzle_id"] == "puz_mate2_black"
+    assert examples[0]["graft_all64_uci"] == "b3h3"
+    assert examples[0]["haar_rand_uci"] is None
+    assert len(examples[0]["top8_squares_alg"]) == 8
+    assert examples[1]["puzzle_id"] == "puz_mate1_alt"
+
+
+def test_cli_run_dark_tactics_recovery_end_to_end(tmp_path: Path):
+    cli_mod = _load_dark_tactics_cli_module()
+
+    # 1. Create tiny synthetic checkpoints (dense 64, loop 64)
+    torch.manual_seed(401)
+    dense_m = ChessTransformer(get_config("tiny_test")).eval()
+    torch.manual_seed(402)
+    loop_m = LoopChessTransformer(get_config("loop_tiny_test", loop_regime="ouro_halt")).eval()
+
+    dense_ckpt = tmp_path / "dense_tiny.safetensors"
+    loop_ckpt = tmp_path / "loop_tiny.safetensors"
+    save_file(dense_m.state_dict(), str(dense_ckpt))
+    save_file(loop_m.state_dict(), str(loop_ckpt))
+
+    # 2. Write synthetic disjoint ChessPos64 calibration shard (12 boards from _sample_fens_and_moves)
+    recs = [encode_position_to_chesspos64(fen, uci) for fen, uci in _sample_fens_and_moves()[:12]]
+    shard_path = tmp_path / "val_shard.bin"
+    write_shard_atomic(np.concatenate(recs, axis=0), shard_path)
+
+    # 3. Write 7-puzzle CSV (1 flagged as train-overlap, 6 strictly disjoint)
+    puzzles = _sample_dark_tactics_puzzles()
+    puzzles_csv = tmp_path / "puzzles.csv"
+    lines = ["PuzzleId,Rating,PGN,Solution,FEN,Moves"]
+    lines.append(
+        "puz_overlap_drop,1500,1. e4,e5,rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1,e2e4 e7e5"
+    )
+    for rec in puzzles:
+        lines.append(f"{rec.puzzle_id},{rec.rating},,,{rec.fen},{' '.join(rec.moves)}")
+    puzzles_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    overlap_json = tmp_path / "overlap.json"
+    overlap_json.write_text(
+        json.dumps({"overlapping_puzzle_ids": ["puz_overlap_drop"]}), encoding="utf-8"
+    )
+
+    out_dir = tmp_path / "out"
+    cache_dir = tmp_path / "work_cache"
+
+    summary = cli_mod.run_dark_tactics_experiment(
+        puzzles_csv=puzzles_csv,
+        overlap_json=overlap_json,
+        val_shard=shard_path,
+        calib_cache_dirs=[],
+        work_cache_dir=cache_dir,
+        output_dir=out_dir,
+        model_specs={
+            "scale_50m": {
+                "checkpoint": str(dense_ckpt),
+                "preset": "tiny_test",
+                "total_loops": None,
+            },
+            "loop_50m": {
+                "checkpoint": str(loop_ckpt),
+                "preset": "loop_tiny_test",
+                "total_loops": 4,
+            },
+        },
+        pair_specs={
+            "dense50m_to_loop50m": {
+                "donor_tag": "scale_50m",
+                "recipient_tag": "loop_50m",
+                "selector_source": "recipient",
+                "filename": "pair_dense50m_to_loop50m.json",
+                "taps": [("L1", "r2", "full")],
+            }
+        },
+        selected_pairs=["dense50m_to_loop50m"],
+        n_fit=8,
+        n_puzzles=6,
+        seed=2026,
+        calib_seed=42,
+        k_squares=8,
+        random_seeds_50m=(0, 1),
+        random_seeds_1m=(0, 1),
+        batch_size=4,
+        threads=1,
+        device="cpu",
+    )
+
+    _assert_all_finite_json(summary)
+    assert summary["experiment"] == "interp_12_dark_tactics_recovery"
+    assert summary["disjointness_audit"]["n_train_overlap_excluded"] == 1
+    assert summary["disjointness_audit"]["eval_vs_train_overlap_ids"] == 0
+    assert summary["disjointness_audit"]["calib_vs_eval_key34_overlap"] == 0
+
+    pair_json_path = out_dir / "pair_dense50m_to_loop50m.json"
+    summary_json_path = out_dir / "dark_tactics_recovery_summary.json"
+    assert pair_json_path.is_file() and summary_json_path.is_file()
+
+    # Verify strict JSON loading (rejecting NaN/Infinity) and schema keys
+    def _reject_const(tok: str) -> Any:
+        raise ValueError(f"Illegal JSON constant: {tok}")
+
+    pair_loaded = json.loads(
+        pair_json_path.read_text(encoding="utf-8"), parse_constant=_reject_const
+    )
+    assert pair_loaded["transform_verification"]["platos_key_ortho_err"] < 1e-12
+    assert pair_loaded["transform_verification"]["haar_random_ortho_err"] < 1e-12
+    assert pair_loaded["transform_verification"]["unrotated_ortho_err"] == 0.0
+    assert pair_loaded["transform_verification"]["self_graft_max_abs_diff"] < 1e-5
+    assert "L1_to_r2" in pair_loaded["taps"]
+
+    # Re-run to verify puzzle cache reuse works identically
+    summary_cached = cli_mod.run_dark_tactics_experiment(
+        puzzles_csv=puzzles_csv,
+        overlap_json=overlap_json,
+        val_shard=shard_path,
+        calib_cache_dirs=[],
+        work_cache_dir=cache_dir,
+        output_dir=out_dir,
+        model_specs={
+            "scale_50m": {
+                "checkpoint": str(dense_ckpt),
+                "preset": "tiny_test",
+                "total_loops": None,
+            },
+            "loop_50m": {
+                "checkpoint": str(loop_ckpt),
+                "preset": "loop_tiny_test",
+                "total_loops": 4,
+            },
+        },
+        pair_specs={
+            "dense50m_to_loop50m": {
+                "donor_tag": "scale_50m",
+                "recipient_tag": "loop_50m",
+                "selector_source": "recipient",
+                "filename": "pair_dense50m_to_loop50m.json",
+                "taps": [("L1", "r2", "full")],
+            }
+        },
+        selected_pairs=["dense50m_to_loop50m"],
+        n_fit=8,
+        n_puzzles=6,
+        seed=2026,
+        calib_seed=42,
+        k_squares=8,
+        random_seeds_50m=(0, 1),
+        random_seeds_1m=(0, 1),
+        batch_size=4,
+        threads=1,
+        device="cpu",
+    )
+    assert summary_cached["extraction_timings"]["scale_50m"]["reused"] is True
+    assert summary_cached["extraction_timings"]["loop_50m"]["reused"] is True

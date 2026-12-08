@@ -59,17 +59,22 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_48():
+def test_interp_public_exports_all_58():
     expected_loop_and_platos = {
+        "CanonicalPuzzlePlies",
         "PlatosKeyTransform",
         "RidgeLinearTransform",
         "analyze_sylvester_oscillation",
         "blend_square_states",
+        "build_canonical_puzzle_plies",
+        "build_oracle_pv_topk_masks",
         "classify_transport_regime",
+        "compare_conditions_on_subset",
         "compare_quiet_vs_sharp_settling",
         "compose_platos_key_chain",
         "compose_platos_keys",
         "compose_ridge_maps",
+        "compute_dark_tactics_contingency",
         "compute_mor_tactical_alignment",
         "compute_orthogonality_error",
         "compute_per_square_loop_delta",
@@ -78,6 +83,7 @@ def test_interp_public_exports_all_48():
         "compute_subspace_alignment",
         "compute_virtual_unrolling_jacobians",
         "detect_cyclic_fixed_points",
+        "evaluate_dark_tactics_recovery",
         "evaluate_localized_surgery",
         "evaluate_transitive_composition",
         "evaluate_transplantation",
@@ -86,17 +92,21 @@ def test_interp_public_exports_all_48():
         "fit_platos_key",
         "fit_random_orthogonal_key",
         "fit_ridge_map",
+        "fit_unrotated_identity_key",
         "forward_from_graft",
+        "holm_bonferroni_adjust",
         "loop_logit_lens",
         "mann_whitney_u",
         "sample_random_square_masks",
+        "score_puzzle_predictions_exact",
         "select_topk_squares",
         "spearman_rank_correlation",
         "sustained_multi_loop_intervention",
+        "wilson_proportion_ci",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 48
-    assert len(set(exports)) == 48
+    assert len(exports) == 58
+    assert len(set(exports)) == 58
     assert exports == sorted(exports)
     assert expected_loop_and_platos.issubset(set(exports))
     for name in exports:

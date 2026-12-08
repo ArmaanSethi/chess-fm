@@ -36,14 +36,30 @@ import math
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, overload
 
+import chess
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from chessfm.chess_transformer.move_vocab import MOVE_FROM_SQ, MOVE_TO_SQ
+from chessfm.chess_transformer.board_encoding import encode_fen_mode0
+from chessfm.chess_transformer.data import _flip_square_vertical
+from chessfm.chess_transformer.move_vocab import (
+    IDX_TO_MOVE,
+    MOVE_FROM_SQ,
+    MOVE_TO_IDX,
+    MOVE_TO_SQ,
+    flip_move_uci,
+    legal_move_mask,
+)
+from chessfm.eval.puzzles import (
+    PuzzleRecord,
+    encode_board_chesspos64_key,
+    estimate_puzzle_elo,
+)
 from chessfm.interp.loop_dynamics import compute_step_deltas, mann_whitney_u
 
 _VALID_AMP_DTYPES = frozenset({"none", "fp16", "bf16"})
@@ -2609,3 +2625,1450 @@ def evaluate_localized_surgery(
     if same_board_section is not None:
         result["same_board"] = same_board_section
     return result
+
+
+# ---------------------------------------------------------------------------
+# 7. INTERP #12: Dark Tactics Recovery via Plato's Key
+# ---------------------------------------------------------------------------
+
+DARK_TACTICS_RATING_BANDS: tuple[tuple[int, int], ...] = (
+    (0, 1199),
+    (1200, 1599),
+    (1600, 1999),
+    (2000, 2399),
+    (2400, 9999),
+)
+
+TACTICAL_CATEGORIES: tuple[str, ...] = (
+    "mate_in_1",
+    "mate_in_2plus",
+    "promotion",
+    "first_move_check_non_mate",
+    "first_move_capture_non_check",
+    "quiet_tactic",
+)
+
+_VALID_DARK_TACTICS_MODES = frozenset({"full", "full_board_only"})
+
+
+def wilson_proportion_ci(
+    successes: int,
+    total: int,
+    *,
+    z: float = 1.959963984540054,
+) -> dict[str, int | float | None]:
+    """Compute exact Wilson score confidence interval for a binomial proportion."""
+    k = int(successes)
+    n = int(total)
+    if n < 0:
+        raise ValueError(f"total must be >= 0, got {n}")
+    if k < 0 or k > n:
+        raise ValueError(f"successes must be in [0, {n}], got {k}")
+    if z <= 0.0 or not math.isfinite(z):
+        raise ValueError(f"z must be positive and finite, got {z!r}")
+
+    if n == 0:
+        return {
+            "successes": 0,
+            "total": 0,
+            "rate": None,
+            "ci_low": None,
+            "ci_high": None,
+        }
+
+    p = k / n
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = (p + z2 / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom
+    ci_low = 0.0 if k == 0 else max(0.0, center - half)
+    ci_high = 1.0 if k == n else min(1.0, center + half)
+    return {
+        "successes": k,
+        "total": n,
+        "rate": float(p),
+        "ci_low": float(ci_low),
+        "ci_high": float(ci_high),
+    }
+
+
+def holm_bonferroni_adjust(p_values: dict[str, float]) -> dict[str, float]:
+    """Apply step-down Holm-Bonferroni multiple-testing correction clipped to ``[0, 1]``."""
+    if not p_values:
+        return {}
+
+    items: list[tuple[str, float]] = []
+    for key, raw_p in p_values.items():
+        val = float(raw_p)
+        if not math.isfinite(val) or val < 0.0 or val > 1.0:
+            raise ValueError(f"p-value for {key!r} must be finite in [0, 1], got {raw_p!r}")
+        items.append((key, val))
+
+    m = len(items)
+    ordered = sorted(items, key=lambda kv: (kv[1], kv[0]))
+    adjusted_map: dict[str, float] = {}
+    running_max = 0.0
+    for rank, (key, p_val) in enumerate(ordered):
+        adj = min(1.0, float(m - rank) * p_val)
+        running_max = max(running_max, adj)
+        adjusted_map[key] = float(running_max)
+
+    return {key: adjusted_map[key] for key in p_values}
+
+
+def _log_binom_half_pmf(k: int, n: int) -> float:
+    """Compute ``log(C(n, k) * 2^-n)`` stably for arbitrary ``n``."""
+    return (
+        math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1) - float(n) * math.log(2.0)
+    )
+
+
+def _exact_mcnemar_test(n_a_only: int, n_b_only: int) -> dict[str, int | float]:
+    """Exact binomial McNemar test returning both ``p_two_sided`` and ``p_one_sided`` (``A > B``)."""
+    a = int(n_a_only)
+    b = int(n_b_only)
+    if a < 0 or b < 0:
+        raise ValueError(f"Discordant counts must be >= 0, got n_a_only={a}, n_b_only={b}")
+    n_disc = a + b
+    if n_disc == 0:
+        return {
+            "n_a_only": 0,
+            "n_b_only": 0,
+            "n_discordant": 0,
+            "p_two_sided": 1.0,
+            "p_one_sided": 1.0,
+        }
+
+    k_min = min(a, b)
+    if n_disc <= 900:
+        denom = float(1 << n_disc)
+        tail_min = sum(math.comb(n_disc, j) for j in range(k_min + 1)) / denom
+        p_two = min(1.0, 2.0 * tail_min)
+        p_one = sum(math.comb(n_disc, j) for j in range(a, n_disc + 1)) / denom
+    else:
+        tail_min = sum(math.exp(_log_binom_half_pmf(j, n_disc)) for j in range(k_min + 1))
+        p_two = min(1.0, 2.0 * tail_min)
+        p_one = sum(math.exp(_log_binom_half_pmf(j, n_disc)) for j in range(a, n_disc + 1))
+
+    return {
+        "n_a_only": a,
+        "n_b_only": b,
+        "n_discordant": n_disc,
+        "p_two_sided": float(min(max(p_two, 0.0), 1.0)),
+        "p_one_sided": float(min(max(p_one, 0.0), 1.0)),
+    }
+
+
+def fit_unrotated_identity_key(
+    X_donor: np.ndarray | torch.Tensor,
+    X_recipient: np.ndarray | torch.Tensor,
+    *,
+    match_norm: bool = True,
+    eps: float = 1e-12,
+) -> PlatosKeyTransform:
+    """Construct an unrotated identity / leading semi-orthogonal slice control key.
+
+    Sets ``R = I`` when ``d_d == d_r`` or ``R[:min_d, :min_d] = I`` when
+    ``d_d != d_r`` (so ``||R^T R - I||_F == 0.0`` or ``||R R^T - I||_F == 0.0``
+    exactly), centered on ``(mu_donor, mu_recipient)`` with exact RMS energy
+    matching (``match_norm=True``) or optimal positive scalar (``match_norm=False``).
+    Isolates the contribution of orthogonal Procrustes SVD rotation ``R`` from
+    mean/scale matching alone.
+    """
+    x_d = _to_2d_float64(X_donor, "X_donor")
+    x_r = _to_2d_float64(X_recipient, "X_recipient")
+    if x_d.shape[0] != x_r.shape[0]:
+        raise ValueError(
+            f"Sample count mismatch: X_donor has {x_d.shape[0]} rows vs X_recipient {x_r.shape[0]}"
+        )
+
+    d_d, d_r = x_d.shape[1], x_r.shape[1]
+    min_d = min(d_d, d_r)
+    rotation = np.zeros((d_d, d_r), dtype=np.float64)
+    rotation[:min_d, :min_d] = np.eye(min_d, dtype=np.float64)
+
+    mu_d = x_d.mean(axis=0)
+    mu_r = x_r.mean(axis=0)
+    x_dc = x_d - mu_d
+    x_rc = x_r - mu_r
+
+    projected = x_dc @ rotation
+    denom = float(np.sum(projected * projected))
+    numer = float(np.sum(projected * x_rc))
+    rc_norm_sq = float(np.sum(x_rc * x_rc))
+
+    if denom <= eps:
+        scale = 1.0
+    elif match_norm:
+        scale = math.sqrt(rc_norm_sq / denom) if rc_norm_sq > eps else 1.0
+    else:
+        scale = max(numer / denom, eps)
+
+    x_pred = mu_r + scale * projected
+    metrics = compute_reconstruction_metrics(x_pred, x_r, eps=eps)
+    ortho_err = compute_orthogonality_error(rotation)
+    sv = np.ones(min_d, dtype=np.float64)
+
+    return PlatosKeyTransform(
+        mu_donor=np.ascontiguousarray(mu_d, dtype=np.float64),
+        mu_recipient=np.ascontiguousarray(mu_r, dtype=np.float64),
+        rotation=np.ascontiguousarray(rotation, dtype=np.float64),
+        scale=float(scale),
+        singular_values=sv,
+        fit_r2=metrics["r2"],
+        fit_cosine=metrics["cosine"],
+        orthogonality_error=ortho_err,
+    )
+
+
+@dataclass(frozen=True)
+class CanonicalPuzzlePlies:
+    """Pre-extracted canonical odd-ply boards & exact DeepMind scoring tables.
+
+    Because DeepMind's exact-sequence puzzle protocol never branches off
+    ``rec.moves``, every player-turn position reachable under any grafting
+    condition belongs to this deterministic ``M``-row flat table indexed by
+    CSR offsets ``puzzle_ply_offsets`` of shape ``(N + 1,)``.
+    """
+
+    puzzles: tuple[PuzzleRecord, ...]
+    puzzle_ply_offsets: np.ndarray
+    board_planes: np.ndarray
+    legal_masks: np.ndarray
+    expected_move_idx: np.ndarray
+    checkmate_move_masks: np.ndarray
+    oracle_pv_square_masks: np.ndarray
+    tactical_categories: tuple[str, ...]
+    player_ply_counts: np.ndarray
+    board_keys_34b: tuple[bytes, ...]
+    all_premove_keys_34b: frozenset[bytes]
+    ply_is_black: np.ndarray
+    ply1_fens: tuple[str, ...]
+
+    @property
+    def num_puzzles(self) -> int:
+        return len(self.puzzles)
+
+    @property
+    def num_plies(self) -> int:
+        return int(self.board_planes.shape[0])
+
+
+def _classify_puzzle_tactical_category(rec: PuzzleRecord) -> str:
+    """Deterministically assign one mutually exclusive tactical motif category."""
+    board = chess.Board(rec.fen)
+    board.push_uci(rec.moves[0])  # Opponent setup move
+
+    mv1 = chess.Move.from_uci(rec.moves[1])
+    ply1_is_capture = board.is_capture(mv1)
+    any_player_promotion = mv1.promotion is not None
+
+    board.push(mv1)
+    ply1_is_mate = board.is_checkmate()
+    ply1_is_check = board.is_check()
+
+    for ply in range(2, len(rec.moves)):
+        mv = chess.Move.from_uci(rec.moves[ply])
+        if (ply % 2) == 1 and mv.promotion is not None:
+            any_player_promotion = True
+        board.push(mv)
+
+    ends_in_mate = board.is_checkmate()
+    if ply1_is_mate:
+        return "mate_in_1"
+    if ends_in_mate:
+        return "mate_in_2plus"
+    if any_player_promotion:
+        return "promotion"
+    if ply1_is_check:
+        return "first_move_check_non_mate"
+    if ply1_is_capture:
+        return "first_move_capture_non_check"
+    return "quiet_tactic"
+
+
+def build_canonical_puzzle_plies(puzzles: Sequence[PuzzleRecord]) -> CanonicalPuzzlePlies:
+    """Build deterministic canonical STM-flipped odd-ply boards and exact checkmate masks."""
+    puzzle_tuple = tuple(puzzles)
+    n_puzzles = len(puzzle_tuple)
+    if n_puzzles == 0:
+        raise ValueError("puzzles must be non-empty")
+
+    offsets = np.zeros(n_puzzles + 1, dtype=np.int64)
+    player_ply_counts = np.zeros(n_puzzles, dtype=np.int64)
+    total_plies = 0
+    for i, rec in enumerate(puzzle_tuple):
+        n_pp = len(rec.moves) // 2
+        player_ply_counts[i] = n_pp
+        total_plies += n_pp
+        offsets[i + 1] = total_plies
+
+    vocab_size = len(IDX_TO_MOVE)
+    board_planes = np.zeros((total_plies, 64, 112), dtype=np.float32)
+    legal_masks = np.zeros((total_plies, vocab_size), dtype=bool)
+    expected_move_idx = np.zeros(total_plies, dtype=np.int64)
+    checkmate_move_masks = np.zeros((total_plies, vocab_size), dtype=bool)
+    oracle_pv_square_masks = np.zeros((total_plies, 64), dtype=bool)
+    ply_is_black = np.zeros(total_plies, dtype=bool)
+
+    board_keys_34b: list[bytes] = []
+    all_premove_keys: set[bytes] = set()
+    tactical_categories: list[str] = []
+    ply1_fens: list[str] = []
+
+    row = 0
+    for rec in puzzle_tuple:
+        tactical_categories.append(_classify_puzzle_tactical_category(rec))
+        board = chess.Board(rec.fen)
+        for ply, uci in enumerate(rec.moves):
+            # Record every pre-move position key (both legal-EP and raw-EP) for overlap audit
+            key_legal = encode_board_chesspos64_key(board, legal_ep_only=True)
+            all_premove_keys.add(key_legal)
+            if board.ep_square is not None and not board.has_legal_en_passant():
+                all_premove_keys.add(encode_board_chesspos64_key(board, legal_ep_only=False))
+
+            if (ply % 2) == 1:
+                is_black = board.turn == chess.BLACK
+                if ply == 1:
+                    ply1_fens.append(board.fen())
+
+                board_planes[row] = encode_fen_mode0(board.fen(), flip_if_black=True)
+                lmask = legal_move_mask(board, flipped=True)
+                legal_masks[row] = lmask
+                ply_is_black[row] = is_black
+                board_keys_34b.append(key_legal)
+
+                canon_uci = flip_move_uci(uci) if is_black else uci
+                exp_idx = MOVE_TO_IDX.get(canon_uci)
+                if exp_idx is None or not bool(lmask[exp_idx]):
+                    raise ValueError(
+                        f"Expected solution move {uci!r} (canon {canon_uci!r}) at ply {ply} "
+                        f"is not legal in puzzle {rec.puzzle_id!r}"
+                    )
+                expected_move_idx[row] = exp_idx
+
+                # Precompute exact immediate-checkmate legal moves for bit-exact DeepMind parity
+                for mv in board.legal_moves:
+                    board.push(mv)
+                    is_mate = board.is_checkmate()
+                    board.pop()
+                    if is_mate:
+                        mv_uci = mv.uci()
+                        canon_mv = flip_move_uci(mv_uci) if is_black else mv_uci
+                        cm_idx = MOVE_TO_IDX.get(canon_mv)
+                        if cm_idx is not None:
+                            checkmate_move_masks[row, cm_idx] = True
+
+                # Oracle PV squares in canonical STM coordinates for remaining solution plies
+                for rem_uci in rec.moves[ply:]:
+                    rem_mv = chess.Move.from_uci(rem_uci)
+                    f_sq = (
+                        _flip_square_vertical(rem_mv.from_square)
+                        if is_black
+                        else rem_mv.from_square
+                    )
+                    t_sq = _flip_square_vertical(rem_mv.to_square) if is_black else rem_mv.to_square
+                    oracle_pv_square_masks[row, f_sq] = True
+                    oracle_pv_square_masks[row, t_sq] = True
+
+                row += 1
+
+            board.push_uci(uci)
+
+    return CanonicalPuzzlePlies(
+        puzzles=puzzle_tuple,
+        puzzle_ply_offsets=offsets,
+        board_planes=np.ascontiguousarray(board_planes, dtype=np.float32),
+        legal_masks=np.ascontiguousarray(legal_masks, dtype=bool),
+        expected_move_idx=np.ascontiguousarray(expected_move_idx, dtype=np.int64),
+        checkmate_move_masks=np.ascontiguousarray(checkmate_move_masks, dtype=bool),
+        oracle_pv_square_masks=np.ascontiguousarray(oracle_pv_square_masks, dtype=bool),
+        tactical_categories=tuple(tactical_categories),
+        player_ply_counts=player_ply_counts,
+        board_keys_34b=tuple(board_keys_34b),
+        all_premove_keys_34b=frozenset(all_premove_keys),
+        ply_is_black=ply_is_black,
+        ply1_fens=tuple(ply1_fens),
+    )
+
+
+def build_oracle_pv_topk_masks(
+    oracle_pv_masks: np.ndarray | torch.Tensor,
+    fallback_scores: np.ndarray | torch.Tensor,
+    *,
+    k: int = 8,
+) -> np.ndarray:
+    """Build exact cardinality-``k`` oracle PV masks padded/truncated via ``fallback_scores``."""
+    pv = (
+        oracle_pv_masks.detach().to(device="cpu", dtype=torch.bool).numpy()
+        if isinstance(oracle_pv_masks, torch.Tensor)
+        else np.asarray(oracle_pv_masks, dtype=bool)
+    )
+    scores = (
+        fallback_scores.detach().to(device="cpu", dtype=torch.float64).numpy()
+        if isinstance(fallback_scores, torch.Tensor)
+        else np.asarray(fallback_scores, dtype=np.float64)
+    )
+    if pv.ndim != 2 or scores.shape != pv.shape:
+        raise ValueError(
+            f"oracle_pv_masks {pv.shape} and fallback_scores {scores.shape} must be matching 2D"
+        )
+    batch_n, num_squares = pv.shape
+    if batch_n < 1 or num_squares < 1:
+        raise ValueError(f"oracle_pv_masks must be non-empty, got shape {pv.shape}")
+    if not np.all(np.isfinite(scores)):
+        raise ValueError("fallback_scores contains non-finite values (NaN or Inf)")
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)):
+        raise ValueError(f"k must be an integer, got {k!r}")
+    k_int = int(k)
+    if k_int < 1 or k_int > num_squares:
+        raise ValueError(f"k must be in [1, {num_squares}], got {k_int}")
+
+    out = np.zeros((batch_n, num_squares), dtype=bool)
+    for i in range(batch_n):
+        row_pv = pv[i]
+        row_scores = scores[i]
+        pv_idx = np.flatnonzero(row_pv)
+        n_pv = int(pv_idx.size)
+        if n_pv == k_int:
+            out[i, pv_idx] = True
+        elif n_pv < k_int:
+            out[i, pv_idx] = True
+            non_pv_idx = np.flatnonzero(~row_pv)
+            order = np.argsort(-row_scores[non_pv_idx], kind="mergesort")
+            chosen_pad = non_pv_idx[order[: k_int - n_pv]]
+            out[i, chosen_pad] = True
+        else:
+            order = np.argsort(-row_scores[pv_idx], kind="mergesort")
+            chosen_pv = pv_idx[order[:k_int]]
+            out[i, chosen_pv] = True
+    return out
+
+
+def _select_legal_argmax_indices(
+    policy_logits: torch.Tensor | np.ndarray,
+    legal_masks: np.ndarray,
+) -> np.ndarray:
+    """Match ``make_torch_puzzle_predictor`` FP32 ``-inf`` legal masking & argmax identically."""
+    logits_t = (
+        policy_logits.detach().to(device="cpu", dtype=torch.float32)
+        if isinstance(policy_logits, torch.Tensor)
+        else torch.from_numpy(np.asarray(policy_logits, dtype=np.float32))
+    )
+    mask_t = torch.from_numpy(np.asarray(legal_masks, dtype=bool))
+    if logits_t.shape != mask_t.shape:
+        raise ValueError(
+            f"policy_logits shape {tuple(logits_t.shape)} != legal_masks shape {tuple(mask_t.shape)}"
+        )
+    has_any = mask_t.any(dim=-1, keepdim=True)
+    eff_mask = torch.where(has_any, mask_t, torch.ones_like(mask_t))
+    masked = logits_t.masked_fill(~eff_mask, -float("inf"))
+    return masked.argmax(dim=-1).numpy().astype(np.int64, copy=False)
+
+
+def score_puzzle_predictions_exact(
+    policy_logits: torch.Tensor | np.ndarray,
+    bundle: CanonicalPuzzlePlies,
+) -> dict[str, np.ndarray]:
+    """Score full multi-ply and ply-1 puzzles with bit-exact parity to ``evaluate_puzzles_batched``."""
+    pred_idx = _select_legal_argmax_indices(policy_logits, bundle.legal_masks)
+    n_plies = bundle.num_plies
+    n_puzzles = bundle.num_puzzles
+
+    is_exact = pred_idx == bundle.expected_move_idx
+    is_mate = bundle.checkmate_move_masks[np.arange(n_plies, dtype=np.int64), pred_idx]
+    ply_correct = is_exact | is_mate
+
+    solved_full = np.zeros(n_puzzles, dtype=bool)
+    solved_first_move = np.zeros(n_puzzles, dtype=bool)
+    offsets = bundle.puzzle_ply_offsets
+
+    for i in range(n_puzzles):
+        start = int(offsets[i])
+        end = int(offsets[i + 1])
+        solved_first_move[i] = bool(ply_correct[start])
+        solved = False
+        for r in range(start, end):
+            if is_mate[r]:
+                solved = True
+                break
+            if not is_exact[r]:
+                solved = False
+                break
+            if r == end - 1:
+                solved = True
+        solved_full[i] = solved
+
+    return {
+        "solved_full": solved_full,
+        "solved_first_move": solved_first_move,
+        "pred_move_idx": pred_idx,
+        "ply_correct": ply_correct,
+    }
+
+
+def compute_dark_tactics_contingency(
+    native_solved: np.ndarray | Sequence[bool],
+    graft_solved: np.ndarray | Sequence[bool],
+    *,
+    donor_solved: np.ndarray | Sequence[bool] | None = None,
+) -> dict[str, Any]:
+    """Compute full 2x2 Dark Tactics Recovery & Collateral Damage contingency with Wilson 95% CIs."""
+    native = np.asarray(native_solved, dtype=bool).ravel()
+    graft = np.asarray(graft_solved, dtype=bool).ravel()
+    if native.shape != graft.shape:
+        raise ValueError(f"native_solved shape {native.shape} != graft_solved shape {graft.shape}")
+    n_total = int(native.size)
+    n_native_pass = int(np.sum(native))
+    n_native_fail = int(np.sum(~native))
+    n_graft_pass = int(np.sum(graft))
+
+    n_recovered = int(np.sum((~native) & graft))  # n01: native fail -> graft pass
+    n_regressed = int(np.sum(native & (~graft)))  # n10: native pass -> graft fail
+    n_both_pass = int(np.sum(native & graft))  # n11
+    n_both_fail = int(np.sum((~native) & (~graft)))  # n00
+
+    native_ci = wilson_proportion_ci(n_native_pass, n_total)
+    graft_ci = wilson_proportion_ci(n_graft_pass, n_total)
+    rec_ci = wilson_proportion_ci(n_recovered, n_native_fail)
+    dmg_ci = wilson_proportion_ci(n_regressed, n_native_pass)
+    net_gain_count = n_recovered - n_regressed
+    net_delta_acc = float(net_gain_count / n_total) if n_total > 0 else None
+
+    mc_net = _exact_mcnemar_test(n_recovered, n_regressed)
+    rec_rate = rec_ci["rate"]
+    dmg_rate = dmg_ci["rate"]
+    rate_ratio = (
+        _safe_ratio(float(rec_rate), float(dmg_rate))
+        if (rec_rate is not None and dmg_rate is not None)
+        else None
+    )
+
+    out: dict[str, Any] = {
+        "n_total": n_total,
+        "n_native_pass": n_native_pass,
+        "n_native_fail": n_native_fail,
+        "n_graft_pass": n_graft_pass,
+        "n_recovered": n_recovered,
+        "n_regressed": n_regressed,
+        "n_both_pass": n_both_pass,
+        "n_both_fail": n_both_fail,
+        "native_acc": native_ci,
+        "graft_acc": graft_ci,
+        "recovery": rec_ci,
+        "collateral_damage": dmg_ci,
+        "recovery_rate": rec_ci["rate"],
+        "collateral_damage_rate": dmg_ci["rate"],
+        "net_gain_count": net_gain_count,
+        "net_delta_acc": net_delta_acc,
+        "recovery_to_damage_count_ratio": _safe_ratio(float(n_recovered), float(n_regressed)),
+        "recovery_to_damage_rate_ratio": rate_ratio,
+        "mcnemar_net": {
+            "n_recovered": mc_net["n_a_only"],
+            "n_regressed": mc_net["n_b_only"],
+            "n_discordant": mc_net["n_discordant"],
+            "p_two_sided": mc_net["p_two_sided"],
+            "p_one_sided": mc_net["p_one_sided"],
+            "one_sided_alternative": "n_recovered > n_regressed",
+        },
+    }
+
+    if donor_solved is not None:
+        donor = np.asarray(donor_solved, dtype=bool).ravel()
+        if donor.shape != native.shape:
+            raise ValueError(
+                f"donor_solved shape {donor.shape} != native_solved shape {native.shape}"
+            )
+        donor_only_fail = (~native) & donor
+        neither_fail = (~native) & (~donor)
+        both_known = native & donor
+        native_only = native & (~donor)
+
+        out["donor_conditioned"] = {
+            "donor_known_recovery": wilson_proportion_ci(
+                int(np.sum(donor_only_fail & graft)), int(np.sum(donor_only_fail))
+            ),
+            "neither_solved_recovery": wilson_proportion_ci(
+                int(np.sum(neither_fail & graft)), int(np.sum(neither_fail))
+            ),
+            "both_known_retention": wilson_proportion_ci(
+                int(np.sum(both_known & graft)), int(np.sum(both_known))
+            ),
+            "native_only_retention": wilson_proportion_ci(
+                int(np.sum(native_only & graft)), int(np.sum(native_only))
+            ),
+        }
+
+    return out
+
+
+def compare_conditions_on_subset(
+    cond_a_solved: np.ndarray | Sequence[bool],
+    cond_b_solved: np.ndarray | Sequence[bool],
+    subset_mask: np.ndarray | Sequence[bool],
+    *,
+    direction: str = "a_greater_than_b",
+) -> dict[str, Any]:
+    """Exact paired McNemar comparison of Condition A vs Condition B on a boolean subset."""
+    if direction not in ("a_greater_than_b", "b_greater_than_a"):
+        raise ValueError(
+            f"direction must be 'a_greater_than_b' or 'b_greater_than_a', got {direction!r}"
+        )
+    a_all = np.asarray(cond_a_solved, dtype=bool).ravel()
+    b_all = np.asarray(cond_b_solved, dtype=bool).ravel()
+    mask = np.asarray(subset_mask, dtype=bool).ravel()
+    if not (a_all.shape == b_all.shape == mask.shape):
+        raise ValueError(
+            f"Shape mismatch: cond_a={a_all.shape}, cond_b={b_all.shape}, subset_mask={mask.shape}"
+        )
+
+    a = a_all[mask]
+    b = b_all[mask]
+    n_sub = int(a.size)
+    n_a_only = int(np.sum(a & (~b)))
+    n_b_only = int(np.sum((~a) & b))
+    n_both = int(np.sum(a & b))
+    n_neither = int(np.sum((~a) & (~b)))
+
+    rate_a = wilson_proportion_ci(int(np.sum(a)), n_sub)
+    rate_b = wilson_proportion_ci(int(np.sum(b)), n_sub)
+    diff = (
+        float(rate_a["rate"] - rate_b["rate"])
+        if (rate_a["rate"] is not None and rate_b["rate"] is not None)
+        else None
+    )
+
+    if direction == "a_greater_than_b":
+        mc = _exact_mcnemar_test(n_a_only, n_b_only)
+    else:
+        mc = _exact_mcnemar_test(n_b_only, n_a_only)
+
+    return {
+        "n_subset": n_sub,
+        "n_a_only": n_a_only,
+        "n_b_only": n_b_only,
+        "n_both": n_both,
+        "n_neither": n_neither,
+        "rate_a": rate_a,
+        "rate_b": rate_b,
+        "rate_diff_a_minus_b": diff,
+        "direction": direction,
+        "n_discordant": mc["n_discordant"],
+        "p_two_sided": mc["p_two_sided"],
+        "p_one_sided": mc["p_one_sided"],
+    }
+
+
+def _run_grafted_puzzle_inference(
+    recipient_model: nn.Module,
+    bundle: CanonicalPuzzlePlies,
+    grafted_states: np.ndarray,
+    *,
+    inject_at: int | str,
+    total_loops: int | None,
+    device: str | torch.device,
+    batch_size: int,
+    amp_dtype: str,
+) -> dict[str, Any]:
+    """Run ply-synchronous early-terminating grafted inference (exact parity, ~30% fewer FLOPs)."""
+    n_puzzles = bundle.num_puzzles
+    n_plies = bundle.num_plies
+    offsets = bundle.puzzle_ply_offsets
+    ply_counts = bundle.player_ply_counts
+
+    solved_full = np.zeros(n_puzzles, dtype=bool)
+    solved_first_move = np.zeros(n_puzzles, dtype=bool)
+    pred_move_idx = np.full(n_plies, -1, dtype=np.int64)
+    ply_correct = np.zeros(n_plies, dtype=bool)
+    ply1_logits: np.ndarray | None = None
+    plies_evaluated = 0
+
+    active = np.arange(n_puzzles, dtype=np.int64)
+    step = 0
+    while active.size > 0:
+        rows = offsets[active] + step
+        out = forward_from_graft(
+            recipient_model,
+            bundle.board_planes[rows],
+            grafted_states[rows],
+            inject_at=inject_at,
+            total_loops=total_loops,
+            device=device,
+            batch_size=batch_size,
+            amp_dtype=amp_dtype,
+        )
+        logits = out["policy_logits"]
+        if step == 0:
+            ply1_logits = logits.detach().to(device="cpu", dtype=torch.float32).numpy()
+
+        step_preds = _select_legal_argmax_indices(logits, bundle.legal_masks[rows])
+        step_exact = step_preds == bundle.expected_move_idx[rows]
+        step_mate = bundle.checkmate_move_masks[rows, step_preds]
+        step_ok = step_exact | step_mate
+
+        pred_move_idx[rows] = step_preds
+        ply_correct[rows] = step_ok
+        plies_evaluated += int(rows.size)
+
+        if step == 0:
+            solved_first_move[active] = step_ok
+
+        next_active_list: list[int] = []
+        for idx_pos, puz_idx in enumerate(active):
+            puz_i = int(puz_idx)
+            if step_mate[idx_pos]:
+                solved_full[puz_i] = True
+            elif step_exact[idx_pos]:
+                if step + 1 >= int(ply_counts[puz_i]):
+                    solved_full[puz_i] = True
+                else:
+                    next_active_list.append(puz_i)
+            # Else: wrong non-mating move -> immediate FAIL
+
+        active = np.asarray(next_active_list, dtype=np.int64)
+        step += 1
+
+    return {
+        "solved_full": solved_full,
+        "solved_first_move": solved_first_move,
+        "pred_move_idx": pred_move_idx,
+        "ply_correct": ply_correct,
+        "ply1_policy_logits": ply1_logits,
+        "plies_evaluated": plies_evaluated,
+    }
+
+
+def _canon_idx_to_real_uci(move_idx: int, is_black: bool) -> str | None:
+    if move_idx < 0:
+        return None
+    uci = IDX_TO_MOVE[int(move_idx)]
+    return flip_move_uci(uci) if is_black else uci
+
+
+def _canon_mask_to_real_squares_alg(square_mask_row: np.ndarray, is_black: bool) -> list[str]:
+    canon_sqs = np.flatnonzero(square_mask_row)
+    real_sqs = [_flip_square_vertical(int(sq)) if is_black else int(sq) for sq in canon_sqs]
+    return [chess.square_name(sq) for sq in sorted(real_sqs)]
+
+
+def _build_dark_tactics_breakdowns(
+    bundle: CanonicalPuzzlePlies,
+    *,
+    native_solved: np.ndarray,
+    donor_solved: np.ndarray,
+    cond_solved: dict[str, np.ndarray],
+) -> dict[str, Any]:
+    """Compute rating-band, tactical-category, and ply-depth breakdowns (every partition sums to N)."""
+    n_puzzles = bundle.num_puzzles
+    ratings = np.array([rec.rating for rec in bundle.puzzles], dtype=np.int64)
+
+    def _summarize_mask(mask: np.ndarray) -> dict[str, Any]:
+        n_sub = int(np.sum(mask))
+        nat_sub = native_solved[mask]
+        don_sub = donor_solved[mask]
+        entry: dict[str, Any] = {
+            "total": n_sub,
+            "native_solved": int(np.sum(nat_sub)),
+            "native_acc": wilson_proportion_ci(int(np.sum(nat_sub)), n_sub)["rate"],
+            "donor_solved": int(np.sum(don_sub)),
+            "donor_acc": wilson_proportion_ci(int(np.sum(don_sub)), n_sub)["rate"],
+            "conditions": {},
+        }
+        for cname in (
+            "platos_key_all64",
+            "platos_key_top8_unsupervised_pv",
+            "haar_random_all64",
+            "unrotated_identity_all64",
+        ):
+            if cname in cond_solved:
+                ct = compute_dark_tactics_contingency(
+                    nat_sub, cond_solved[cname][mask], donor_solved=don_sub
+                )
+                entry["conditions"][cname] = {
+                    "graft_solved": ct["n_graft_pass"],
+                    "graft_acc": ct["graft_acc"]["rate"],
+                    "n_recovered": ct["n_recovered"],
+                    "n_regressed": ct["n_regressed"],
+                    "recovery_rate": ct["recovery_rate"],
+                    "collateral_damage_rate": ct["collateral_damage_rate"],
+                    "net_delta_acc": ct["net_delta_acc"],
+                    "donor_known_recovery_rate": ct["donor_conditioned"]["donor_known_recovery"][
+                        "rate"
+                    ],
+                }
+        return entry
+
+    by_rating: dict[str, Any] = {}
+    placed = np.zeros(n_puzzles, dtype=bool)
+    for lo, hi in DARK_TACTICS_RATING_BANDS:
+        label = f"{lo}+" if hi >= 9999 else f"{lo}-{hi}"
+        m = (ratings >= lo) & (ratings <= hi) & (~placed)
+        placed |= m
+        by_rating[label] = _summarize_mask(m)
+    if np.any(~placed):
+        by_rating["other"] = _summarize_mask(~placed)
+
+    cat_arr = np.asarray(bundle.tactical_categories)
+    by_category = {cat: _summarize_mask(cat_arr == cat) for cat in TACTICAL_CATEGORIES}
+
+    ply_counts = bundle.player_ply_counts
+    by_ply_depth = {
+        "1_ply": _summarize_mask(ply_counts == 1),
+        "2_ply": _summarize_mask(ply_counts == 2),
+        "3_ply": _summarize_mask(ply_counts == 3),
+        "4plus_ply": _summarize_mask(ply_counts >= 4),
+    }
+
+    return {
+        "by_rating_band": by_rating,
+        "by_tactical_category": by_category,
+        "by_ply_depth": by_ply_depth,
+    }
+
+
+def _collect_recovered_examples(
+    bundle: CanonicalPuzzlePlies,
+    *,
+    mode_key: str,
+    native_solved: np.ndarray,
+    donor_solved: np.ndarray,
+    native_ply1_pred: np.ndarray,
+    donor_ply1_pred: np.ndarray,
+    cond_runs: dict[str, dict[str, Any]],
+    top8_unsupervised_mask: np.ndarray | None,
+    top_k: int,
+) -> list[dict[str, Any]]:
+    """Collect concrete highest-rating dark-tactics recovery case studies."""
+    if top_k <= 0:
+        return []
+
+    all64_run = cond_runs.get("platos_key_all64")
+    top8_run = cond_runs.get("platos_key_top8_unsupervised_pv")
+    haar_run = cond_runs.get("haar_random_all64")
+    unrot_run = cond_runs.get("unrotated_identity_all64")
+
+    all64_s = (
+        all64_run[mode_key] if all64_run is not None else np.zeros(bundle.num_puzzles, dtype=bool)
+    )
+    top8_s = (
+        top8_run[mode_key] if top8_run is not None else np.zeros(bundle.num_puzzles, dtype=bool)
+    )
+
+    recovered_mask = (~native_solved) & (all64_s | top8_s)
+    cand_indices = np.flatnonzero(recovered_mask)
+    if cand_indices.size == 0:
+        return []
+
+    # Prioritize puzzles recovered by BOTH all64 and top8, then donor-solved, then highest rating
+    def _sort_key(idx: int) -> tuple[int, int, int, str]:
+        both = int(bool(all64_s[idx]) and bool(top8_s[idx]))
+        don = int(bool(donor_solved[idx]))
+        rating = int(bundle.puzzles[idx].rating)
+        return (-both, -don, -rating, bundle.puzzles[idx].puzzle_id)
+
+    ranked = sorted((int(i) for i in cand_indices), key=_sort_key)[:top_k]
+    offsets = bundle.puzzle_ply_offsets
+    examples: list[dict[str, Any]] = []
+    for idx in ranked:
+        rec = bundle.puzzles[idx]
+        ply1_row = int(offsets[idx])
+        is_black = bool(bundle.ply_is_black[ply1_row])
+
+        solved_by: dict[str, bool] = {
+            "native_recipient": bool(native_solved[idx]),
+            "native_donor": bool(donor_solved[idx]),
+        }
+        for cname in (
+            "platos_key_all64",
+            "platos_key_top8_unsupervised_pv",
+            "haar_random_all64",
+            "unrotated_identity_all64",
+            "platos_key_bottom8",
+            "platos_key_top8_oracle_pv",
+            "ridge_all64",
+        ):
+            if cname in cond_runs:
+                solved_by[cname] = bool(cond_runs[cname][mode_key][idx])
+
+        ex: dict[str, Any] = {
+            "puzzle_id": rec.puzzle_id,
+            "rating": int(rec.rating),
+            "category": bundle.tactical_categories[idx],
+            "player_plies": int(bundle.player_ply_counts[idx]),
+            "initial_fen": rec.fen,
+            "ply1_fen": bundle.ply1_fens[idx],
+            "moves": list(rec.moves),
+            "expected_ply1_uci": rec.moves[1],
+            "native_uci": _canon_idx_to_real_uci(int(native_ply1_pred[idx]), is_black),
+            "donor_uci": _canon_idx_to_real_uci(int(donor_ply1_pred[idx]), is_black),
+            "graft_all64_uci": (
+                _canon_idx_to_real_uci(int(all64_run["pred_move_idx"][ply1_row]), is_black)
+                if all64_run is not None
+                else None
+            ),
+            "graft_top8_uci": (
+                _canon_idx_to_real_uci(int(top8_run["pred_move_idx"][ply1_row]), is_black)
+                if top8_run is not None
+                else None
+            ),
+            "haar_rand_uci": (
+                _canon_idx_to_real_uci(int(haar_run["pred_move_idx"][ply1_row]), is_black)
+                if haar_run is not None
+                else None
+            ),
+            "unrotated_uci": (
+                _canon_idx_to_real_uci(int(unrot_run["pred_move_idx"][ply1_row]), is_black)
+                if unrot_run is not None
+                else None
+            ),
+            "solved_by": solved_by,
+            "top8_squares_alg": (
+                _canon_mask_to_real_squares_alg(top8_unsupervised_mask[ply1_row], is_black)
+                if top8_unsupervised_mask is not None
+                else None
+            ),
+        }
+        examples.append(ex)
+    return examples
+
+
+def _build_mode_report(
+    bundle: CanonicalPuzzlePlies,
+    *,
+    mode_key: str,
+    native_scored: dict[str, np.ndarray],
+    donor_scored: dict[str, np.ndarray],
+    cond_runs: dict[str, dict[str, Any]],
+    random_seed_runs: list[tuple[int, dict[str, Any]]],
+    top8_unsupervised_mask: np.ndarray | None,
+    self_graft_max_abs_diff: float | None,
+    top_examples_k: int,
+) -> dict[str, Any]:
+    """Assemble complete contingency, Elo, statistical tests, breakdowns, and examples for one mode."""
+    ratings = [rec.rating for rec in bundle.puzzles]
+    native_solved = native_scored[mode_key]
+    donor_solved = donor_scored[mode_key]
+    n_total = bundle.num_puzzles
+    ply1_rows = bundle.puzzle_ply_offsets[:-1]
+
+    native_baselines = {
+        "n_puzzles": n_total,
+        "recipient_native": {
+            **wilson_proportion_ci(int(np.sum(native_solved)), n_total),
+            "estimated_puzzle_elo": estimate_puzzle_elo(ratings, native_solved.tolist()),
+        },
+        "donor_native": {
+            **wilson_proportion_ci(int(np.sum(donor_solved)), n_total),
+            "estimated_puzzle_elo": estimate_puzzle_elo(ratings, donor_solved.tolist()),
+        },
+        "n_recipient_fail_donor_pass": int(np.sum((~native_solved) & donor_solved)),
+        "n_recipient_fail_donor_fail": int(
+            np.sum((~native_solved) & (~donor_solved)),
+        ),
+        "n_recipient_pass_donor_pass": int(np.sum(native_solved & donor_solved)),
+        "n_recipient_pass_donor_fail": int(np.sum(native_solved & (~donor_solved))),
+    }
+
+    conditions_report: dict[str, Any] = {}
+    cond_solved_map: dict[str, np.ndarray] = {}
+
+    for cname, run_data in cond_runs.items():
+        solved_arr = run_data[mode_key]
+        cond_solved_map[cname] = solved_arr
+        ct = compute_dark_tactics_contingency(native_solved, solved_arr, donor_solved=donor_solved)
+        ct["estimated_puzzle_elo"] = estimate_puzzle_elo(ratings, solved_arr.tolist())
+        ct["plies_evaluated"] = int(run_data["plies_evaluated"])
+        if cname in ("platos_key_top8_oracle_pv", "haar_random_top8_oracle_pv"):
+            ct["diagnostic_label"] = "secondary_oracle_pv_diagnostic_not_primary"
+        if cname == "self_graft_ceiling":
+            ct["max_abs_diff_ply1_logits"] = self_graft_max_abs_diff
+            ct["parity_verified"] = bool(
+                self_graft_max_abs_diff is not None
+                and self_graft_max_abs_diff < 5e-5
+                and ct["n_recovered"] == 0
+                and ct["n_regressed"] == 0
+            )
+        conditions_report[cname] = ct
+
+    if random_seed_runs:
+        per_seed_reports: list[dict[str, Any]] = []
+        for s_val, s_run in random_seed_runs:
+            s_solved = s_run[mode_key]
+            s_ct = compute_dark_tactics_contingency(
+                native_solved, s_solved, donor_solved=donor_solved
+            )
+            s_ct["seed"] = int(s_val)
+            s_ct["estimated_puzzle_elo"] = estimate_puzzle_elo(ratings, s_solved.tolist())
+            per_seed_reports.append(s_ct)
+
+        def _seed_mean_std(extractor: Any) -> dict[str, float | None]:
+            vals = [extractor(r) for r in per_seed_reports]
+            if any(v is None for v in vals):
+                return {"mean": None, "std": None}
+            arr = np.asarray(vals, dtype=np.float64)
+            return {"mean": float(np.mean(arr)), "std": float(np.std(arr, ddof=0))}
+
+        conditions_report["platos_key_random8"] = {
+            "seeds": [int(s) for s, _ in random_seed_runs],
+            "graft_acc": _seed_mean_std(lambda r: r["graft_acc"]["rate"]),
+            "recovery_rate": _seed_mean_std(lambda r: r["recovery_rate"]),
+            "collateral_damage_rate": _seed_mean_std(lambda r: r["collateral_damage_rate"]),
+            "net_delta_acc": _seed_mean_std(lambda r: r["net_delta_acc"]),
+            "donor_known_recovery_rate": _seed_mean_std(
+                lambda r: r["donor_conditioned"]["donor_known_recovery"]["rate"]
+            ),
+            "estimated_puzzle_elo": _seed_mean_std(lambda r: r["estimated_puzzle_elo"]["elo"]),
+            "per_seed": per_seed_reports,
+        }
+
+    # Pre-registered paired statistical tests (ALL report p_two_sided, p_one_sided, p_two_sided_holm)
+    native_fail_mask = ~native_solved
+    native_pass_mask = native_solved
+    stat_tests: dict[str, dict[str, Any]] = {}
+
+    if "platos_key_all64" in cond_solved_map:
+        all64_s = cond_solved_map["platos_key_all64"]
+        stat_tests["all64_vs_native_net"] = {
+            **conditions_report["platos_key_all64"]["mcnemar_net"],
+            "comparison": "platos_key_all64 vs native_recipient (all puzzles, net gain)",
+        }
+        if "haar_random_all64" in cond_solved_map:
+            stat_tests["all64_vs_haar_random_all64_on_native_fail"] = compare_conditions_on_subset(
+                all64_s,
+                cond_solved_map["haar_random_all64"],
+                native_fail_mask,
+                direction="a_greater_than_b",
+            )
+        if "unrotated_identity_all64" in cond_solved_map:
+            stat_tests["all64_vs_unrotated_all64_on_native_fail"] = compare_conditions_on_subset(
+                all64_s,
+                cond_solved_map["unrotated_identity_all64"],
+                native_fail_mask,
+                direction="a_greater_than_b",
+            )
+        if "ridge_all64" in cond_solved_map:
+            stat_tests["all64_vs_ridge_all64_on_native_fail"] = compare_conditions_on_subset(
+                all64_s,
+                cond_solved_map["ridge_all64"],
+                native_fail_mask,
+                direction="a_greater_than_b",
+            )
+
+    if "platos_key_top8_unsupervised_pv" in cond_solved_map:
+        top8_s = cond_solved_map["platos_key_top8_unsupervised_pv"]
+        stat_tests["top8_unsupervised_vs_native_net"] = {
+            **conditions_report["platos_key_top8_unsupervised_pv"]["mcnemar_net"],
+            "comparison": "platos_key_top8_unsupervised_pv vs native_recipient (all puzzles, net gain)",
+        }
+        if "haar_random_top8_unsupervised_pv" in cond_solved_map:
+            stat_tests["top8_unsupervised_vs_haar_top8_on_native_fail"] = (
+                compare_conditions_on_subset(
+                    top8_s,
+                    cond_solved_map["haar_random_top8_unsupervised_pv"],
+                    native_fail_mask,
+                    direction="a_greater_than_b",
+                )
+            )
+        if "platos_key_bottom8" in cond_solved_map:
+            stat_tests["top8_unsupervised_vs_bottom8_on_native_fail"] = (
+                compare_conditions_on_subset(
+                    top8_s,
+                    cond_solved_map["platos_key_bottom8"],
+                    native_fail_mask,
+                    direction="a_greater_than_b",
+                )
+            )
+        if "platos_key_all64" in cond_solved_map:
+            # Collateral damage reduction: on native_pass, does top8 retain MORE than all64?
+            stat_tests["top8_unsupervised_vs_all64_retention_on_native_pass"] = (
+                compare_conditions_on_subset(
+                    top8_s,
+                    cond_solved_map["platos_key_all64"],
+                    native_pass_mask,
+                    direction="a_greater_than_b",
+                )
+            )
+            stat_tests["top8_unsupervised_vs_all64_recovery_on_native_fail"] = (
+                compare_conditions_on_subset(
+                    top8_s,
+                    cond_solved_map["platos_key_all64"],
+                    native_fail_mask,
+                    direction="a_greater_than_b",
+                )
+            )
+        if random_seed_runs:
+            per_seed_cmp: list[dict[str, Any]] = []
+            rand_fail_matrix: list[np.ndarray] = []
+            for s_val, s_run in random_seed_runs:
+                s_solved = s_run[mode_key]
+                cmp = compare_conditions_on_subset(
+                    top8_s, s_solved, native_fail_mask, direction="a_greater_than_b"
+                )
+                cmp["seed"] = int(s_val)
+                per_seed_cmp.append(cmp)
+                rand_fail_matrix.append(s_solved[native_fail_mask].astype(np.float64))
+
+            # Pre-registered seed-0 exact McNemar plus multi-seed summary & MWU
+            seed0_cmp = dict(per_seed_cmp[0])
+            seed0_cmp["per_seed_mcnemar"] = per_seed_cmp
+            seed0_cmp["median_p_two_sided"] = float(
+                np.median([c["p_two_sided"] for c in per_seed_cmp])
+            )
+            seed0_cmp["median_p_one_sided"] = float(
+                np.median([c["p_one_sided"] for c in per_seed_cmp])
+            )
+            if int(np.sum(native_fail_mask)) > 0:
+                mean_rand_on_fail = np.mean(np.stack(rand_fail_matrix, axis=0), axis=0)
+                u_stat, mwu_p_one = mann_whitney_u(
+                    top8_s[native_fail_mask].astype(np.float64),
+                    mean_rand_on_fail,
+                    alternative="greater",
+                )
+                _, mwu_p_two = mann_whitney_u(
+                    top8_s[native_fail_mask].astype(np.float64),
+                    mean_rand_on_fail,
+                    alternative="two-sided",
+                )
+                seed0_cmp["multi_seed_mwu_on_native_fail"] = {
+                    "u_stat": float(u_stat),
+                    "p_two_sided": float(mwu_p_two),
+                    "p_one_sided": float(mwu_p_one),
+                }
+            stat_tests["top8_unsupervised_vs_random8_on_native_fail"] = seed0_cmp
+
+    if (
+        "platos_key_top8_oracle_pv" in cond_solved_map
+        and "haar_random_top8_oracle_pv" in cond_solved_map
+    ):
+        stat_tests["top8_oracle_vs_haar_oracle_on_native_fail"] = {
+            **compare_conditions_on_subset(
+                cond_solved_map["platos_key_top8_oracle_pv"],
+                cond_solved_map["haar_random_top8_oracle_pv"],
+                native_fail_mask,
+                direction="a_greater_than_b",
+            ),
+            "diagnostic_label": "secondary_oracle_pv_diagnostic_not_primary",
+        }
+
+    # Holm-Bonferroni correction over all two-sided p-values in stat_tests
+    raw_p_two = {name: float(entry["p_two_sided"]) for name, entry in stat_tests.items()}
+    holm_p_two = holm_bonferroni_adjust(raw_p_two)
+    for name, adj_p in holm_p_two.items():
+        stat_tests[name]["p_two_sided_holm"] = adj_p
+
+    breakdowns = _build_dark_tactics_breakdowns(
+        bundle,
+        native_solved=native_solved,
+        donor_solved=donor_solved,
+        cond_solved=cond_solved_map,
+    )
+
+    examples = _collect_recovered_examples(
+        bundle,
+        mode_key=mode_key,
+        native_solved=native_solved,
+        donor_solved=donor_solved,
+        native_ply1_pred=native_scored["pred_move_idx"][ply1_rows],
+        donor_ply1_pred=donor_scored["pred_move_idx"][ply1_rows],
+        cond_runs=cond_runs,
+        top8_unsupervised_mask=top8_unsupervised_mask,
+        top_k=top_examples_k,
+    )
+
+    return {
+        "native_baselines": native_baselines,
+        "conditions": conditions_report,
+        "statistical_comparisons": stat_tests,
+        "breakdowns": breakdowns,
+        "recovered_examples": examples,
+    }
+
+
+def evaluate_dark_tactics_recovery(
+    recipient_model: nn.Module,
+    bundle: CanonicalPuzzlePlies,
+    donor_states: np.ndarray | torch.Tensor,
+    recipient_states: np.ndarray | torch.Tensor,
+    platos_key: PlatosKeyTransform,
+    unsupervised_square_scores: np.ndarray | torch.Tensor,
+    *,
+    donor_native_outputs: dict[str, torch.Tensor],
+    recipient_native_outputs: dict[str, torch.Tensor],
+    inject_at: int | str,
+    haar_random_key: PlatosKeyTransform | None = None,
+    unrotated_key: PlatosKeyTransform | None = None,
+    ridge_control: RidgeLinearTransform | None = None,
+    k_squares: int = 8,
+    random_seeds: Sequence[int] = (0, 1, 2, 3, 4),
+    include_oracle_pv_diagnostic: bool = True,
+    include_bottom_k: bool = True,
+    include_self_graft: bool = True,
+    conditions_mode: str = "full",
+    total_loops: int | None = None,
+    device: str | torch.device = "cpu",
+    batch_size: int = 32,
+    amp_dtype: str = "none",
+    top_examples_k: int = 15,
+    condition_cache_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Evaluate INTERP #12 Dark Tactics Recovery via Plato's Key across full & localized conditions.
+
+    Measures whether transplanting a donor model's hidden representation via a
+    zero-gradient orthogonal/semi-orthogonal Procrustes map recovers tactical
+    puzzles that the recipient fails natively, while symmetrically auditing
+    collateral damage on native successes and testing against Haar-random,
+    unrotated identity, Random-k, Bottom-k, Self-Graft ceiling, Oracle-PV
+    (secondary diagnostic), and unconstrained Ridge controls.
+    """
+    if conditions_mode not in _VALID_DARK_TACTICS_MODES:
+        raise ValueError(
+            f"conditions_mode must be one of {sorted(_VALID_DARK_TACTICS_MODES)}, "
+            f"got {conditions_mode!r}"
+        )
+    if conditions_mode == "full" and len(random_seeds) < 1:
+        raise ValueError("random_seeds must contain at least one seed when conditions_mode='full'")
+
+    d_states = _to_state_tensor(donor_states).numpy()
+    r_states = _to_state_tensor(recipient_states).numpy()
+    n_plies = bundle.num_plies
+    if d_states.shape[0] != n_plies or r_states.shape[0] != n_plies:
+        raise ValueError(
+            f"State row count mismatch: bundle has {n_plies} plies, "
+            f"donor={d_states.shape[0]}, recipient={r_states.shape[0]}"
+        )
+    num_squares = int(r_states.shape[1])
+
+    scores_np = (
+        unsupervised_square_scores.detach().to(device="cpu", dtype=torch.float64).numpy()
+        if isinstance(unsupervised_square_scores, torch.Tensor)
+        else np.asarray(unsupervised_square_scores, dtype=np.float64)
+    )
+    if scores_np.shape != (n_plies, num_squares):
+        raise ValueError(
+            f"unsupervised_square_scores must have shape ({n_plies}, {num_squares}), "
+            f"got {scores_np.shape}"
+        )
+    if not np.all(np.isfinite(scores_np)):
+        raise ValueError("unsupervised_square_scores contains non-finite values")
+
+    donor_scored = score_puzzle_predictions_exact(donor_native_outputs["policy_logits"], bundle)
+    native_scored = score_puzzle_predictions_exact(
+        recipient_native_outputs["policy_logits"], bundle
+    )
+    ply1_rows = bundle.puzzle_ply_offsets[:-1]
+    native_ply1_logits = (
+        recipient_native_outputs["policy_logits"][ply1_rows]
+        .detach()
+        .to(device="cpu", dtype=torch.float32)
+        .numpy()
+    )
+
+    mapped_plato = np.asarray(platos_key.transform(d_states), dtype=np.float32)
+    mapped_haar = (
+        np.asarray(haar_random_key.transform(d_states), dtype=np.float32)
+        if haar_random_key is not None
+        else None
+    )
+    mapped_unrot = (
+        np.asarray(unrotated_key.transform(d_states), dtype=np.float32)
+        if unrotated_key is not None
+        else None
+    )
+    mapped_ridge = (
+        np.asarray(ridge_control.transform(d_states), dtype=np.float32)
+        if ridge_control is not None
+        else None
+    )
+
+    cache_root = Path(condition_cache_dir) if condition_cache_dir is not None else None
+    if cache_root is not None:
+        cache_root.mkdir(parents=True, exist_ok=True)
+
+    def _run_cond(
+        cond_name: str, states_in: np.ndarray, *, save_ply1_logits: bool = False
+    ) -> dict[str, Any]:
+        cpath = (cache_root / f"{cond_name}.npz") if cache_root is not None else None
+        if cpath is not None and cpath.is_file():
+            with np.load(cpath) as zf:
+                if (
+                    int(zf["solved_full"].shape[0]) == bundle.num_puzzles
+                    and int(zf["pred_move_idx"].shape[0]) == bundle.num_plies
+                    and (not save_ply1_logits or "ply1_policy_logits" in zf)
+                ):
+                    loaded: dict[str, Any] = {
+                        "solved_full": zf["solved_full"].astype(bool, copy=True),
+                        "solved_first_move": zf["solved_first_move"].astype(bool, copy=True),
+                        "pred_move_idx": zf["pred_move_idx"].astype(np.int64, copy=True),
+                        "ply_correct": zf["ply_correct"].astype(bool, copy=True),
+                        "plies_evaluated": int(zf["plies_evaluated"]),
+                        "ply1_policy_logits": (
+                            zf["ply1_policy_logits"].astype(np.float32, copy=True)
+                            if "ply1_policy_logits" in zf
+                            else None
+                        ),
+                    }
+                    return loaded
+
+        res = _run_grafted_puzzle_inference(
+            recipient_model,
+            bundle,
+            states_in,
+            inject_at=inject_at,
+            total_loops=total_loops,
+            device=device,
+            batch_size=batch_size,
+            amp_dtype=amp_dtype,
+        )
+        if cpath is not None:
+            payload: dict[str, Any] = {
+                "solved_full": res["solved_full"],
+                "solved_first_move": res["solved_first_move"],
+                "pred_move_idx": res["pred_move_idx"],
+                "ply_correct": res["ply_correct"],
+                "plies_evaluated": np.int64(res["plies_evaluated"]),
+            }
+            if save_ply1_logits and res["ply1_policy_logits"] is not None:
+                payload["ply1_policy_logits"] = res["ply1_policy_logits"]
+            np.savez(cpath, **payload)
+            print(
+                f"    [cond] {cond_name}: solved={int(np.sum(res['solved_full']))}/{bundle.num_puzzles} "
+                f"(plies={res['plies_evaluated']})",
+                flush=True,
+            )
+        return res
+
+    cond_runs: dict[str, dict[str, Any]] = {}
+    random_seed_runs: list[tuple[int, dict[str, Any]]] = []
+    top8_unsupervised_mask: np.ndarray | None = None
+    self_graft_max_abs_diff: float | None = None
+
+    # 1. Full-board Plato's Key
+    cond_runs["platos_key_all64"] = _run_cond("platos_key_all64", mapped_plato)
+
+    # 5. Haar-random full-board
+    if mapped_haar is not None:
+        cond_runs["haar_random_all64"] = _run_cond("haar_random_all64", mapped_haar)
+
+    # 7. Unrotated identity full-board
+    if mapped_unrot is not None:
+        cond_runs["unrotated_identity_all64"] = _run_cond("unrotated_identity_all64", mapped_unrot)
+
+    # 10. Unconstrained Ridge full-board control
+    if mapped_ridge is not None:
+        cond_runs["ridge_all64"] = _run_cond("ridge_all64", mapped_ridge)
+
+    # 8. Self-graft ceiling (bit-exact parity verification)
+    if include_self_graft:
+        self_run = _run_cond("self_graft_ceiling", r_states, save_ply1_logits=True)
+        cond_runs["self_graft_ceiling"] = self_run
+        self_graft_max_abs_diff = float(
+            np.max(np.abs(self_run["ply1_policy_logits"] - native_ply1_logits))
+        )
+
+    if conditions_mode == "full":
+        # 2. PRIMARY localized zero-oracle Top-k unsupervised PV surgery
+        _, top8_unsupervised_mask = select_topk_squares(scores_np, k=k_squares, largest=True)
+        cond_runs["platos_key_top8_unsupervised_pv"] = _run_cond(
+            "platos_key_top8_unsupervised_pv",
+            blend_square_states(r_states, mapped_plato, top8_unsupervised_mask),
+        )
+
+        # 6. Haar-random localized Top-k unsupervised PV control
+        if mapped_haar is not None:
+            cond_runs["haar_random_top8_unsupervised_pv"] = _run_cond(
+                "haar_random_top8_unsupervised_pv",
+                blend_square_states(r_states, mapped_haar, top8_unsupervised_mask),
+            )
+
+        # 3. Multi-seed Random-k localized control
+        for s_val in random_seeds:
+            r_mask = sample_random_square_masks(
+                n_plies, k=k_squares, num_squares=num_squares, seed=int(s_val)
+            )
+            random_seed_runs.append(
+                (
+                    int(s_val),
+                    _run_cond(
+                        f"platos_key_random8_seed{int(s_val)}",
+                        blend_square_states(r_states, mapped_plato, r_mask),
+                    ),
+                )
+            )
+
+        # 4. Bottom-k quiet squares control
+        if include_bottom_k:
+            _, bottom_mask = select_topk_squares(scores_np, k=k_squares, largest=False)
+            cond_runs["platos_key_bottom8"] = _run_cond(
+                "platos_key_bottom8",
+                blend_square_states(r_states, mapped_plato, bottom_mask),
+            )
+
+        # 9. Secondary diagnostic: Oracle PV Top-k (paired with Haar-random Oracle PV)
+        if include_oracle_pv_diagnostic:
+            oracle_mask = build_oracle_pv_topk_masks(
+                bundle.oracle_pv_square_masks, scores_np, k=k_squares
+            )
+            cond_runs["platos_key_top8_oracle_pv"] = _run_cond(
+                "platos_key_top8_oracle_pv",
+                blend_square_states(r_states, mapped_plato, oracle_mask),
+            )
+            if mapped_haar is not None:
+                cond_runs["haar_random_top8_oracle_pv"] = _run_cond(
+                    "haar_random_top8_oracle_pv",
+                    blend_square_states(r_states, mapped_haar, oracle_mask),
+                )
+
+    looped = is_looped_model(recipient_model)
+    resolved_loops = (
+        (int(recipient_model.config.default_loops) if total_loops is None else int(total_loops))
+        if looped
+        else len(recipient_model.blocks)
+    )
+
+    transforms_meta: dict[str, Any] = {
+        "platos_key": platos_key.to_dict(),
+    }
+    if haar_random_key is not None:
+        transforms_meta["haar_random_key"] = haar_random_key.to_dict()
+    if unrotated_key is not None:
+        transforms_meta["unrotated_identity_key"] = unrotated_key.to_dict()
+    if ridge_control is not None:
+        transforms_meta["ridge_control"] = ridge_control.to_dict()
+
+    return {
+        "num_puzzles": bundle.num_puzzles,
+        "num_canonical_plies": bundle.num_plies,
+        "k_squares": int(k_squares),
+        "conditions_mode": conditions_mode,
+        "inject_at": format_tap_key(inject_at, looped=looped),
+        "inject_index": parse_tap_index(inject_at),
+        "recipient_is_looped": looped,
+        "total_loops": resolved_loops,
+        "d_donor": platos_key.d_donor,
+        "d_recipient": platos_key.d_recipient,
+        "is_cross_scale": platos_key.d_donor != platos_key.d_recipient,
+        "self_graft_max_abs_diff": self_graft_max_abs_diff,
+        "transforms": transforms_meta,
+        "full_multi_ply": _build_mode_report(
+            bundle,
+            mode_key="solved_full",
+            native_scored=native_scored,
+            donor_scored=donor_scored,
+            cond_runs=cond_runs,
+            random_seed_runs=random_seed_runs,
+            top8_unsupervised_mask=top8_unsupervised_mask,
+            self_graft_max_abs_diff=self_graft_max_abs_diff,
+            top_examples_k=top_examples_k,
+        ),
+        "first_move_ply1": _build_mode_report(
+            bundle,
+            mode_key="solved_first_move",
+            native_scored=native_scored,
+            donor_scored=donor_scored,
+            cond_runs=cond_runs,
+            random_seed_runs=random_seed_runs,
+            top8_unsupervised_mask=top8_unsupervised_mask,
+            self_graft_max_abs_diff=self_graft_max_abs_diff,
+            top_examples_k=top_examples_k,
+        ),
+    }

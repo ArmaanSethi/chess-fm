@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-08T13:00:00Z",
+  "updated_utc": "2026-12-08T21:25:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,7 +9,7 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "1,335+ unit/integration tests passing (94.8%+ coverage, CI gate >= 80%)",
+    "python_tests_note": "1,348 unit/integration tests passing (2 skipped, 0 failed; 94.7% coverage, CI gate >= 80%)",
     "js_tests_passed": 72,
     "js_tests_files": 11
   },
@@ -18,13 +18,13 @@
       "id": "v2-loopchess",
       "track": "v2",
       "title": "ChessFM v2 — Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "2892 Super-GM · 2694 928K · 3,040 Strict-FIDE Games",
-      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 3,040 strict-FIDE 400-ply games (2892.18 Super-GM scale_50m MCTS-256, 2694.37 928K MCTS-256, 5x4 Iso-FLOP Pareto Law, 320g Live Circuit Breaker 2x2 Factorial), Plato's Key 3A/3B, INTERP #11, Frozen Platonic Map, and 4-graph WebGPU ONNX.",
+      "badge": "2892/2879* Super-GM · <1 MiB ONNX · 4,694 Strict-FIDE Games",
+      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 4,694 strict-FIDE 400-ply games (2892.18 Dense & 2879.16 interim 54/80 Looped MCTS-256, 2694.37 928K MCTS-256, 5x4 Iso-FLOP Law, 1,200g Direct H2H CB Confirmation, 400g <1 MiB ONNX Elo), INTERP #12 Dark Tactics Recovery (+3.00 pp / +67.9 Elo), Plato's Key 3A/3B, INTERP #11, and 4-graph WebGPU ONNX.",
       "highlights": [
-        "Strict-FIDE 400-Ply Super-GM & 3,040-Game Audit (0 illegal/2-fold, 85.8% checkmates): Dense scale_50m scales 2401.14 -> 2570.88 -> 2742.46 -> 2892.18 [2831.73, 2952.57] (MCTS-256 PUCT, 90% vs 2600, 50% vs 2800, 32.5% vs 3000, 25% vs 3190, 901.63 emp GF/mv, 47.32% TT reuse); Loop-50M 2291.21 -> 2545.25 -> 2608.47",
-        "928K LoopChess-1M MCTS-256 & 5x4 Iso-FLOP Law (1,680g PASS, 88.8% CM): MCTS-256 hits 2694.37 [2641.87, 2750.35] (80.0% vs SF 2600, FP32 / 2.01 MB lossless FP16 ONNX); (R=8, N=4) 2261.24 beats (R=2, N=16) 1989.78 by +271.46 Elo (p=1.49e-4) at -20.9% nom / -15.2% emp FLOPs",
-        "Plato's Key 3A/3B & Frozen 50M->1M Platonic Map: 3-model chain retains 100% top-1 / 96.2% CF_B; top-8 PV surgery hits 53.5% CF_B (4.73x rand, p=1.21e-17); frozen map (0% overlap, ortho<=3.36e-14) gives 31.64% (81x rand) zero-training coda graft",
-        "INTERP #11 & Live 320g Circuit Breaker (Pilot 2x2 Evidence: Oversight-Capacity Threshold Hypothesis): 95.3% top-8 PV Sufficiency (p=1.16e-10); static CB -39.5% CP (14-trigger Bonf. p_adj=0.0028); live Arm C (CB |V_8-V_1|->N64, 10.51 emp GF) hits 2293.94 vs matched-FLOP Random 2170.88 (+123.06 Elo, p_one=0.0222 / p_two=0.0444 game, p_two=0.0708 pair, p_two=0.1228 perm, 2x2 int. p_two=0.2132, 2.68x Elo/extra-GF) & K1 Always-N16 (+129.42 Elo, pair p_two=0.0501), with honest MCTS-16 null (2071.16 vs 2078.18, p_two=1.0)"
+        "Strict-FIDE 400-Ply Super-GM & 4,694-Game Audit (0 illegal/2-fold, 79.3% checkmates): Dense scale_50m MCTS-256 hits 2892.18 [2831.73, 2952.57] (80g); 30%-smaller Looped LoopChess-50M MCTS-256 hits interim 54/80 2879.16 [2807.24, 2947.08] (a2600 90.0%, a2800 58.3%, a3000 28.1%; top-ups & a3190 in flight); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35] (80% vs SF 2600)",
+        "Inverse Looped Quantization <1 MiB ONNX (P5-C, 400g strict-FIDE): q8_core_q4_coda (1,035,553 B = 0.9876 MiB / 1.0356 MB dec) achieves 97.0% legal top-1 (110x/147x lower maxKL vs RTN), 2066.66 SF 17.1 BT Elo (Wald p_two=0.4274 vs FP32 2103.03), 57.0% (Delta=+48.96, p_perm_two=0.0683) 100g H2H vs FP32, and +21.25 pp vs 799.5 KiB RTN (p_perm_one=0.0433 / p_perm_two=0.0856); q8f16_selective (1.1523 MiB / 1.2083 MB dec) matches FP16 at 199/200 (99.5%) & 52.5% H2H vs FP32",
+        "INTERP #12 Dark Tactics Recovery (P5-B, N=1,000 disjoint puzzles, 0% overlap, 0 grads): Dense 58M -> Loop-50M (L12->r4) recovers 25.39% (65/256; 46.34% donor-known; 34.07% Ply-1) with 4.70% damage -> +3.00 pp net (74.40%->77.40%, +67.9 Elo, exact McNemar p_two=3.52e-3, p_one=1.76e-3, p_two_holm=7.04e-3, +11.0 pp on 4+-ply), beating Ridge (+2.20 pp); zero-oracle Top-8 PV surgery (L12->r6, 12.5%) captures 21.09% (81.8% of all-64) with lower damage (7.80% vs 9.27%)",
+        "1,200g Direct H2H Circuit Breaker Confirmation & Monitor Recall Threshold Law (P5-A, 200 unique openings): CB->MCTS-64 vs Rand->MCTS-64 (400g) shows honest shrinkage to +27.85 Elo [-0.00, +55.18] (54.0%, p_one=0.0295 / p_two=0.0590 game, p_one=0.0302 / p_two=0.0585 perm); MCTS-16 confirms null (+4.34 Elo, p_two=0.803, SPRT H0); Always-MCTS-16 beats CB->MCTS-64 (53.0% vs 47.0%, -20.87 Elo, p_two=0.1914, SPRT H0) at -19.3% fewer emp FLOPs (9.03 vs 11.18 GF/mv)"
       ]
     },
     {
@@ -267,8 +267,8 @@
       {
         "capability": "Interactive LoopChess Browser Lab (web/loopchess.html)",
         "status": "measured",
-        "value": "3 real models (50M / 50M-PLN / 1M); 2.01 MB fp16 1M ONNX (40/40 parity)",
-        "notes": "Live R=1..64 Thinking Loops slider, 8x8 PV-square delta heatmap, halt_gate.onnx, 3-model precomputed real-weight trajectories & local 4-graph WebGPU ONNX loader (50M 29.01 MB q4f16 / 1M 2.01 MB fp16 / 799.5 KB q4f16)"
+        "value": "3 real models (50M / 50M-PLN / 1M); <1 MiB (0.9876 MiB / 1.0356 MB) q8_core_q4_coda ONNX (2066.66 SF17.1 Elo, 57.0% H2H vs FP32)",
+        "notes": "Live R=1..64 Thinking Loops slider, 8x8 PV-square delta heatmap, halt_gate.onnx, 3-model precomputed real-weight trajectories & local 4-graph WebGPU ONNX loader via onnxruntime-web@1.24.3 (1M q8_core_q4_coda 0.9876 MiB / 1.0356 MB dec, q8f16_selective 1.1523 MiB / 1.2083 MB dec, fp16 2.0138 MiB; 50M 29.01 MB q4f16)"
       },
       {
         "capability": "JavaScript Unit Test Suite",
@@ -420,8 +420,8 @@
       }
     },
     "step1_mcts_sf171_bt_elo": {
-      "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, actual 3-fold/50-move), Stockfish 17.1 UCI_LimitStrength; 3,040 total audited games project-wide (960 M4 + 1,680 P4-A 1M + 320 CB Live Elo + 80 Wave 2 scale_50m MCTS-256; 2,609 checkmates = 85.82%, 0 illegal moves, 0 forced 2-fold draws, 2 genuine 400-ply caps)",
-      "total_strict_fide_games_audited": 3040,
+      "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, actual 3-fold/50-move), Stockfish 17.1 UCI_LimitStrength; 4,694 total audited games project-wide (960 M4 + 1,680 P4-A 1M + 320 CB pilot + 80 Wave 2 scale_50m MCTS-256 + 400 P5-C ONNX Elo + 1,200 P5-A Direct H2H CB Confirmation + 54 P5-D interim LoopChess-50M MCTS-256; 3,721 checkmates = 79.27%, 0 illegal moves, 0 forced 2-fold draws, 2 genuine 400-ply caps)",
+      "total_strict_fide_games_audited": 4694,
       "scale_50m": {
         "nodes1_elo": 2401.14,
         "nodes1_ci_95": [2331.54, 2471.92],
@@ -464,7 +464,20 @@
         "mcts64_vs_sf2400_pct": 75.0,
         "mcts64_vs_sf2600_pct": 70.0,
         "mcts64_vs_sf2800_pct": 10.0,
-        "mcts64_vs_sf3000_pct": 7.5
+        "mcts64_vs_sf3000_pct": 7.5,
+        "mcts256_status": "INTERIM_54_OF_80_TOPUP_AND_A3190_IN_FLIGHT",
+        "mcts256_interim_games": 54,
+        "mcts256_interim_elo": 2879.16,
+        "mcts256_interim_ci_95": [2807.24, 2947.08],
+        "mcts256_interim_se": 36.98,
+        "mcts256_interim_record": "27W-12D-15L",
+        "mcts256_interim_vs_sf2600_pct": 90.0,
+        "mcts256_interim_vs_sf2800_pct": 58.33,
+        "mcts256_interim_vs_sf3000_pct": 28.125,
+        "mcts256_interim_checkmates": 42,
+        "mcts256_interim_checkmate_pct": 77.78,
+        "mcts256_interim_emp_gflops_per_move": 3424.75,
+        "mcts256_interim_illegal_moves": 0
       }
     },
     "track2_pln_r8": {
@@ -819,6 +832,182 @@
       "synthetic_randn_fp16_kl": {
         "r4_pass": 5.41e-6,
         "r8": 1.24e-5
+      }
+    }
+  },
+  "phase5_summary": {
+    "p5a_cb_h2h_1200g": {
+      "protocol": "1,200 strict-FIDE 400-ply Direct H2H games across 200 unique balanced openings (|SF17.1 d8| <= 80 cp, 0/200 val_shard overlap, tau_30=0.048834, all_passed=True)",
+      "total_games_audited": 1200,
+      "unique_openings": 200,
+      "val_shard_overlap": 0,
+      "checkmates": 813,
+      "illegal_moves": 0,
+      "match1_arm_c_vs_arm_d_400g": {
+        "games": 400,
+        "record_wdl": "151-130-119",
+        "score_pct": 54.0,
+        "logistic_delta_elo": 27.85,
+        "ci_95": [-0.0, 55.18],
+        "se": 14.13,
+        "game_sign_p_one_sided": 0.029507,
+        "game_sign_p_two_sided": 0.059013,
+        "pair_perm_p_one_sided": 0.030197,
+        "pair_perm_p_two_sided": 0.058494,
+        "emp_gflops_ratio": 1.0308,
+        "esc_rate_diff_pp": 1.1181,
+        "sprt_0_50_decision": "inconclusive"
+      },
+      "match2_arm_a_vs_arm_b_400g": {
+        "games": 400,
+        "record_wdl": "133-139-128",
+        "score_pct": 50.625,
+        "logistic_delta_elo": 4.34,
+        "ci_95": [-23.49, 32.23],
+        "se": 14.3,
+        "pair_perm_p_one_sided": 0.40346,
+        "pair_perm_p_two_sided": 0.80292,
+        "sprt_0_50_decision": "H0_accepted"
+      },
+      "paired_2x2_interaction": {
+        "delta_elo": 23.51,
+        "ci_95": [-17.38, 65.36],
+        "pair_perm_p_one_sided": 0.143386,
+        "pair_perm_p_two_sided": 0.279772
+      },
+      "match3_arm_c_vs_always_mcts16_400g": {
+        "games": 400,
+        "record_wdl": "129-118-153",
+        "score_pct": 47.0,
+        "logistic_delta_elo": -20.87,
+        "ci_95": [-50.74, 8.69],
+        "se": 15.09,
+        "pair_perm_p_one_sided": 0.922308,
+        "pair_perm_p_two_sided": 0.191381,
+        "sprt_0_50_decision": "H0_accepted",
+        "arm_c_emp_gflops": 11.1829,
+        "always_mcts16_emp_gflops": 9.0252,
+        "always_mcts16_gflops_savings_pct": 19.3,
+        "finding": "Monitor Recall Threshold Law: selective compute escalation requires high monitor recall; otherwise uniform shallow verification dominates on both accuracy and FLOPs"
+      }
+    },
+    "p5b_interp12_dark_tactics": {
+      "n_eval_puzzles": 1000,
+      "train_overlap_ids": 0,
+      "calib_overlap_key34": 0,
+      "gradients_used": 0,
+      "max_ortho_error_fro": 9.13e-14,
+      "dense50m_to_loop50m_l12_to_r4": {
+        "native_acc_pct": 74.4,
+        "native_elo": 1877.59,
+        "platos_key_acc_pct": 77.4,
+        "platos_key_elo": 1945.46,
+        "net_delta_pp": 3.0,
+        "net_delta_elo": 67.87,
+        "recovery_pct": 25.39,
+        "donor_known_recovery_pct": 46.34,
+        "ply1_recovery_pct": 34.07,
+        "collateral_damage_pct": 4.7,
+        "net_p_one_sided": 0.001759,
+        "net_p_two_sided": 0.003518,
+        "net_p_two_sided_holm": 0.007035,
+        "ridge_acc_pct": 75.2,
+        "delta_vs_ridge_pp": 2.2,
+        "ply1_vs_ridge_p_two_sided_holm": 0.000977,
+        "haar_recovery_pct": 0.39,
+        "vs_haar_p_two_sided_holm": 4.34e-19,
+        "unrotated_recovery_pct": 0.78,
+        "vs_unrotated_p_two_sided_holm": 9.27e-17,
+        "four_plus_ply_net_gain_pp": 11.0
+      },
+      "dense50m_to_loop50m_l12_to_r6_top8_pv": {
+        "board_fraction_pct": 12.5,
+        "top8_recovery_pct": 21.09,
+        "pct_of_full_board_recovery": 81.8,
+        "top8_damage_pct": 7.8,
+        "all64_damage_pct": 9.27,
+        "haar_top8_recovery_pct": 0.0,
+        "bottom8_recovery_pct": 0.0,
+        "random8_recovery_mean_pct": 6.25,
+        "random8_recovery_std_pct": 1.99,
+        "vs_haar_top8_p_two_sided_holm": 8.88e-16,
+        "vs_bottom8_p_two_sided_holm": 8.88e-16,
+        "vs_random8_p_two_sided_holm": 2.61e-11
+      },
+      "cross_scale_44x_and_62_7x": {
+        "loop50m_to_1m_r6_to_r8_recovery_pct": 24.32,
+        "loop50m_to_1m_r6_to_r8_haar_pct": 0.61,
+        "loop50m_to_1m_r6_to_r8_unrotated_pct": 0.0,
+        "loop50m_to_1m_r6_to_r8_net_delta_pp": -4.4,
+        "loop50m_to_1m_r6_to_r8_ridge_net_delta_pp": 1.1,
+        "dense58m_to_1m_l12_to_r8_recovery_pct": 31.91,
+        "dense58m_to_1m_l12_to_r8_haar_pct": 14.29,
+        "dense58m_to_1m_l12_to_r8_unrotated_pct": 2.13,
+        "dense58m_to_1m_l12_to_r8_net_delta_pp": -4.8,
+        "dense58m_to_1m_l12_to_r8_ridge_net_delta_pp": 3.9
+      }
+    },
+    "p5c_onnx_mixed_precision": {
+      "total_games_audited": 400,
+      "total_plies": 38666,
+      "checkmates": 257,
+      "illegal_moves": 0,
+      "min_ort_version": "1.22.0",
+      "gather_compaction_bytes_saved": 64896,
+      "q8_core_q4_coda": {
+        "bytes": 1035553,
+        "kib": 1011.28,
+        "mib_binary": 0.9876,
+        "mb_decimal": 1.0356,
+        "top1_200_pct": 96.0,
+        "legal_top1_200_pct": 97.0,
+        "mean_kl_r8": 0.005161,
+        "max_kl_r8": 0.0363,
+        "max_kl_r12": 0.03308,
+        "sf171_160g_elo": 2066.66,
+        "sf171_160g_ci_95": [2005.29, 2127.27],
+        "wald_p_two_sided_vs_fp32": 0.427421,
+        "h2h_100g_vs_fp32_wdl": "35-44-21",
+        "h2h_100g_vs_fp32_score_pct": 57.0,
+        "h2h_100g_vs_fp32_delta_elo": 48.96,
+        "h2h_100g_vs_fp32_ci_95": [-0.0, 96.19],
+        "h2h_100g_vs_fp32_p_perm_two": 0.068319,
+        "h2h_100g_vs_fp32_p_perm_one": 0.03455,
+        "matched_40g_delta_pp_vs_naive_rtn": 21.25,
+        "matched_40g_vs_naive_rtn_p_perm_one": 0.04325,
+        "matched_40g_vs_naive_rtn_p_perm_two": 0.085619
+      },
+      "q8f16_selective": {
+        "bytes": 1208303,
+        "kib": 1179.98,
+        "mib_binary": 1.1523,
+        "mb_decimal": 1.2083,
+        "top1_200_pct": 99.5,
+        "max_kl_r8": 0.00371,
+        "h2h_100g_vs_fp32_wdl": "26-53-21",
+        "h2h_100g_vs_fp32_score_pct": 52.5,
+        "h2h_100g_vs_fp32_delta_elo": 17.39,
+        "h2h_100g_vs_fp32_ci_95": [-20.87, 52.51],
+        "h2h_100g_vs_fp32_p_perm_two": 0.474025
+      }
+    },
+    "p5d_loop50m_mcts256_interim_54g": {
+      "status": "INTERIM_54_OF_80_TOPUP_AND_A3190_IN_FLIGHT",
+      "games_audited": 54,
+      "target_games": 80,
+      "record_wdl": "27-12-15",
+      "score_pct": 61.11,
+      "elo": 2879.16,
+      "ci_95": [2807.24, 2947.08],
+      "se": 36.98,
+      "checkmate_pct": 77.78,
+      "illegal_moves": 0,
+      "emp_gflops_per_move": 3424.75,
+      "anchors": {
+        "sf_2600": "20/20 (90.0%)",
+        "sf_2800": "18/20 (58.3%, pair [9] in flight)",
+        "sf_3000": "16/20 (28.1%, pairs [8,9] in flight)",
+        "sf_3190": "0/20 (in flight)"
       }
     }
   },

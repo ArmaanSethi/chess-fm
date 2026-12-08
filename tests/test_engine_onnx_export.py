@@ -735,3 +735,263 @@ class TestQuantizationOrtParityAndCLI:
         assert rep["export"]["exported"] is True
         assert rep["ort_parity"] is not None
         assert rep["ort_parity"]["passed"] is True
+
+
+class TestSelectiveMixedPrecisionAndORTBackend:
+    def test_compact_int64_gather_indices_downcasts_gather_only_and_preserves_slice(
+        self, tmp_path: Path
+    ) -> None:
+        onnx = pytest.importorskip("onnx")
+        ort = pytest.importorskip("onnxruntime")
+        import numpy as np
+        from onnx import TensorProto, helper, numpy_helper
+
+        data_init = numpy_helper.from_array(np.arange(256, dtype=np.float32), name="table")
+        idx_direct = numpy_helper.from_array(np.arange(64, dtype=np.int64), name="idx_direct")
+        idx_ident = numpy_helper.from_array(np.arange(128, dtype=np.int64), name="idx_ident")
+        idx_small = numpy_helper.from_array(np.arange(16, dtype=np.int64), name="idx_small")
+
+        const_gather = helper.make_node(
+            "Constant",
+            inputs=[],
+            outputs=["const_gather_out"],
+            value=numpy_helper.from_array(np.arange(64, dtype=np.int64)),
+        )
+        const_slice = helper.make_node(
+            "Constant",
+            inputs=[],
+            outputs=["const_slice_out"],
+            value=numpy_helper.from_array(np.arange(64, dtype=np.int64)),
+        )
+        starts = numpy_helper.from_array(np.array([0], dtype=np.int64), name="starts")
+        ends = numpy_helper.from_array(np.array([16], dtype=np.int64), name="ends")
+
+        nodes = [
+            const_gather,
+            const_slice,
+            helper.make_node("Identity", ["idx_ident"], ["idx_ident_1"]),
+            helper.make_node("Gather", ["table", "idx_direct"], ["g1"], axis=0),
+            helper.make_node("Gather", ["table", "idx_ident_1"], ["g2"], axis=0),
+            helper.make_node("Gather", ["table", "const_gather_out"], ["g3"], axis=0),
+            helper.make_node("Gather", ["table", "idx_small"], ["g4"], axis=0),
+            helper.make_node("Slice", ["const_slice_out", "starts", "ends"], ["sliced"]),
+            helper.make_node("Concat", ["g1", "g2", "g3", "g4"], ["out_f"], axis=0),
+        ]
+        graph = helper.make_graph(
+            nodes,
+            "compact_test",
+            inputs=[],
+            outputs=[
+                helper.make_tensor_value_info("out_f", TensorProto.FLOAT, [272]),
+                helper.make_tensor_value_info("sliced", TensorProto.INT64, [16]),
+            ],
+            initializer=[data_init, idx_direct, idx_ident, idx_small, starts, ends],
+            value_info=[
+                helper.make_tensor_value_info("idx_ident_1", TensorProto.INT64, [128]),
+            ],
+        )
+        model_proto = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+
+        orig_path = tmp_path / "orig.onnx"
+        onnx.save_model(model_proto, str(orig_path))
+        sess_before = ort.InferenceSession(str(orig_path), providers=["CPUExecutionProvider"])
+        out_before = sess_before.run(None, {})
+
+        bytes_saved = export_mod._compact_int64_gather_indices(model_proto, min_elements=64)
+        # idx_direct (64*4=256) + idx_ident (128*4=512) + const_gather (64*4=256) = 1024 B
+        assert bytes_saved == 1024
+        assert len(model_proto.graph.value_info) == 0
+
+        init_types = {init.name: init.data_type for init in model_proto.graph.initializer}
+        assert init_types["idx_direct"] == TensorProto.INT32
+        assert init_types["idx_ident"] == TensorProto.INT32
+        assert init_types["idx_small"] == TensorProto.INT64  # < 64 elements preserved
+
+        const_types = {
+            n.output[0]: n.attribute[0].t.data_type
+            for n in model_proto.graph.node
+            if n.op_type == "Constant"
+        }
+        assert const_types["const_gather_out"] == TensorProto.INT32
+        assert const_types["const_slice_out"] == TensorProto.INT64  # Slice consumer preserved
+
+        comp_path = tmp_path / "comp.onnx"
+        onnx.save_model(model_proto, str(comp_path))
+        sess_after = ort.InferenceSession(str(comp_path), providers=["CPUExecutionProvider"])
+        out_after = sess_after.run(None, {})
+        for a, b in zip(out_before, out_after, strict=True):
+            assert np.array_equal(a, b)
+
+    @pytest.mark.parametrize("quant_mode", ["q8_core_q4_coda", "q8f16_selective", "q8f16"])
+    def test_selective_mixed_precision_modes_export_manifest_and_real_fen_parity(
+        self, tmp_path: Path, quant_mode: str
+    ) -> None:
+        onnx = pytest.importorskip("onnx")
+        pytest.importorskip("onnxruntime")
+        import math
+
+        model = _tiny_loop_model("ouro_halt").eval()
+        out_dir = tmp_path / f"export_{quant_mode}"
+        manifest = export_looped_split_onnx(
+            model,
+            out_dir,
+            opset=17,
+            quant=quant_mode,
+            max_loops=16,
+            dry_run=False,
+        )
+        assert manifest["exported"] is True
+        assert manifest["min_ort_version"] == "1.22.0"
+        assert manifest["actual_size_bytes"] > 0
+
+        disk_manifest = json.loads((out_dir / "webgpu_manifest.json").read_text(encoding="utf-8"))
+        assert disk_manifest["min_ort_version"] == "1.22.0"
+        assert disk_manifest["graphs"]["halt_gate"]["quant_applied"] == "fp16"
+
+        if quant_mode == "q8_core_q4_coda":
+            assert disk_manifest["quant_applied"] == "q8_core_q4_coda"
+            assert disk_manifest["graphs"]["prelude"]["quant_applied"] == "q8f16"
+            assert disk_manifest["graphs"]["core_step"]["quant_applied"] == "q8f16"
+            assert disk_manifest["graphs"]["coda"]["quant_applied"] == "q4f16_hqq"
+        elif quant_mode == "q8f16_selective":
+            assert disk_manifest["quant_applied"] == "q8f16_selective"
+            # Verify sensitive /embedder/ and /heads/ MatMuls were excluded from MatMulNBits
+            pre_proto = onnx.load(str(out_dir / "prelude.onnx"), load_external_data=False)
+            coda_proto = onnx.load(str(out_dir / "coda.onnx"), load_external_data=False)
+            pre_nbits = [n.name for n in pre_proto.graph.node if n.op_type == "MatMulNBits"]
+            coda_nbits = [n.name for n in coda_proto.graph.node if n.op_type == "MatMulNBits"]
+            assert any(pre_nbits)
+            assert any(coda_nbits)
+            assert not any("/embedder/" in n for n in pre_nbits)
+            assert not any("/heads/" in n for n in coda_nbits)
+        else:
+            assert disk_manifest["quant_applied"] == "q8f16"
+
+        sample_fens = [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3",
+            "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+        ]
+        parity = export_mod.verify_onnx_ort_parity(
+            model,
+            out_dir,
+            num_loops=2,
+            is_looped=True,
+            fens=sample_fens,
+            eval_batch_size=2,
+        )
+        assert parity["reason"] == "ok"
+        assert parity["num_boards"] == 3
+        assert 0.0 <= parity["top1_agreement"] <= 1.0
+        assert math.isfinite(parity["mean_policy_kl"])
+        assert math.isfinite(parity["max_policy_kl"])
+        assert parity["max_policy_kl"] >= parity["mean_policy_kl"] - 1e-9
+        assert math.isfinite(parity["max_wdl_diff"])
+        assert parity["max_halt_diff"] is not None
+        assert math.isfinite(parity["max_halt_diff"])
+        assert 0.0 <= parity["legal_top1_agreement"] <= 1.0
+
+    @pytest.mark.parametrize("regime", ["ouro_halt", "huginn_dory"])
+    def test_ort_inference_backend_protocol_parity_and_mcts_integration(
+        self, tmp_path: Path, regime: str
+    ) -> None:
+        pytest.importorskip("onnx")
+        pytest.importorskip("onnxruntime")
+        import chess
+        import numpy as np
+
+        from chessfm.engine import (
+            BatchedMCTSEngine,
+            BatchInferenceBackend,
+            MCTSConfig,
+            ORTInferenceBackend,
+            PyTorchInferenceBackend,
+        )
+
+        model = _tiny_loop_model(regime).eval()
+        out_dir = tmp_path / f"ort_backend_{regime}"
+        manifest = export_looped_split_onnx(
+            model, out_dir, opset=17, quant="fp32", max_loops=8, dry_run=False
+        )
+        assert manifest["exported"] is True
+
+        ort_backend = ORTInferenceBackend(out_dir, num_loops=2)
+        pt_backend = PyTorchInferenceBackend(model, device="cpu", num_loops=2)
+        assert isinstance(ort_backend, BatchInferenceBackend)
+        assert ort_backend.has_halt_gate is (regime == "ouro_halt")
+
+        # Empty batch guard
+        ep, ew, em = ort_backend.evaluate_batch([])
+        assert ep.shape == (0, 1968)
+        assert ew.shape == (0, 3)
+        assert em.shape == (0,)
+
+        # Real boards: White-to-move, Black-to-move, and terminal checkmate (0 legal moves)
+        boards = [
+            chess.Board(),
+            chess.Board("r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"),
+            chess.Board("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"),
+        ]
+        assert boards[2].is_checkmate()
+
+        ort_p, ort_w, ort_m = ort_backend.evaluate_batch(boards)
+        pt_p, pt_w, pt_m = pt_backend.evaluate_batch(boards)
+
+        assert ort_p.shape == pt_p.shape == (3, 1968)
+        assert ort_w.shape == pt_w.shape == (3, 3)
+        assert ort_m.shape == pt_m.shape == (3,)
+        assert np.allclose(ort_p, pt_p, atol=1e-4)
+        assert np.allclose(ort_w, pt_w, atol=1e-4)
+        assert np.allclose(ort_m, pt_m, atol=1e-3)
+        assert float(ort_p[2].sum()) == 0.0
+        assert np.allclose(ort_w.sum(axis=-1), 1.0, atol=1e-5)
+
+        # Plug directly into BatchedMCTSEngine
+        mcts = BatchedMCTSEngine(
+            backend=ort_backend,
+            config=MCTSConfig(nodes=4, batch_size=2, gumbel_noise=False, seed=42),
+        )
+        search_res = mcts.search(chess.Board())
+        assert search_res.best_move in chess.Board().legal_moves
+        assert np.isfinite(search_res.score_cp)
+        assert abs(sum(search_res.wdl) - 1.0) < 1e-4
+
+    def test_validation_guards_and_cli_mixed_precision_flags(self, tmp_path: Path) -> None:
+        from chessfm.engine import ORTInferenceBackend
+
+        with pytest.raises(ValueError, match="Unsupported nbits"):
+            export_mod._quantize_onnx_nbits(tmp_path / "a.onnx", tmp_path / "b.onnx", bits=3)
+
+        with pytest.raises(ValueError, match="Unsupported algo"):
+            export_mod._quantize_onnx_nbits(
+                tmp_path / "a.onnx", tmp_path / "b.onnx", bits=4, algo="invalid"
+            )
+
+        with pytest.raises(ValueError, match="fens must be non-empty"):
+            export_mod.verify_onnx_ort_parity(
+                _tiny_loop_model(), tmp_path, num_loops=2, is_looped=True, fens=[]
+            )
+
+        with pytest.raises(ValueError, match="num_loops must be >= 1"):
+            ORTInferenceBackend(tmp_path, num_loops=0)
+
+        with pytest.raises(FileNotFoundError, match="Missing required split ONNX graph"):
+            ORTInferenceBackend(tmp_path, num_loops=2)
+
+        parsed = export_mod.parse_args(
+            [
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--preset",
+                "loop_1m",
+                "--quant",
+                "q8_core_q4_coda",
+                "--compact-indices",
+                "--eval-jsonl",
+                "data_generation/eval_benchmark_200.jsonl",
+                "--dry-run",
+            ]
+        )
+        assert parsed.quant == "q8_core_q4_coda"
+        assert parsed.compact_indices is True
+        assert parsed.eval_jsonl == Path("data_generation/eval_benchmark_200.jsonl")

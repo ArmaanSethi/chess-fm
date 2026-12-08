@@ -32,6 +32,7 @@ from chessfm.engine.mcts import (
     wdl_to_cp,
     wdl_to_value,
 )
+from chessfm.engine.ort_backend import ORTInferenceBackend
 from chessfm.engine.syzygy import SyzygyProber
 from chessfm.engine.tt import DRAW_WDL, TranspositionTable, TTEntry
 from chessfm.engine.uci import UCIEngine, make_coach_analyzer_fn
@@ -47,6 +48,7 @@ __all__ = [
     "HAS_ONNX",
     "HAS_ORT",
     "MCTSConfig",
+    "ORTInferenceBackend",
     "PreludeExportWrapper",
     "PyTorchInferenceBackend",
     "SearchResult",
