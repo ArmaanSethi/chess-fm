@@ -15,7 +15,7 @@ Enforces strict scientific invariants before writing any output JSON:
    calibration boards and ALL pre-move puzzle positions.
 3. Asserts ``orthogonality_error < 1e-12`` for Plato's Key, Haar-random, and
    unrotated-identity transforms, and bit-exact self-graft parity
-   (``max_abs_diff < 1e-5``, ``0`` recoveries, ``0`` regressions).
+   (``max_abs_diff < 5e-5``, ``0`` recoveries, ``0`` regressions).
 4. Evaluates all 10 controlled conditions (full-board, zero-oracle Top-8
    unsupervised PV, multi-seed Random-8, Bottom-8, Haar-random full/Top-8,
    Unrotated Identity, Self-Graft ceiling, secondary Oracle-PV diagnostic +

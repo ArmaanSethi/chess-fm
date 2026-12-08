@@ -93,8 +93,10 @@ SF171_URLS: tuple[str, ...] = (
 )
 
 DEFAULT_SF171_DIR = Path(
-    "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/"
-    "06f993b0-552a-4dc1-b3fa-da9dfbc4c4fb/scratch/sf171_bin"
+    os.environ.get(
+        "CHESSFM_SF171_DIR",
+        str(REPO_ROOT / "results" / "phase5_onnx_parity" / "sf171_bin"),
+    )
 )
 FP32_BASELINE_MATCH_JSON = (
     REPO_ROOT / "results/phase3_clean_eval/loop_1m_p2_nodes1_r8/stockfish_match.json"
