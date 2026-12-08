@@ -907,6 +907,8 @@ To map the exact **Latent Thinking Loops (`R`) vs. Explicit Tree Search (`N`) Is
 
 *Scaling Law Takeaway:* At low-to-medium compute (`<= 3.5 GFLOPs`), **investing FLOPs into recurrent latent loops (`R=8`) decisively dominates shallow search** (`+271.46` Elo at `-20.9%` nominal / `-15.2%` empirical FLOPs in Band 2, disjoint 95% CIs, `p=1.49e-4`). Beyond the `~10 GFLOPs` crossover (Band 3), explicit search (`N=64, 256`) unlocks deeper tactics — with the optimal recipe combining **both** full trained recurrence (`R=8`) AND tree search (`(R=8, N=64) = 2528.84`, `(R=8, N=256) = 2694.37`). Meanwhile, **`0 / 4` over-extrapolated `R=12` cells** reach the Pareto frontier under fixed-`R_train=8` weights.
 
+*Cross-Table Reconciliation (§10.1 vs. §10.2):* The M4 PUCT `LoopChess-1M` ladder (`nodes=1`: `2103.03` `[2042.30, 2169.95]` on `160` games; `MCTS-64` PUCT: `2429.12` `[2348.55, 2514.87]` on `80` games) and the P4-A `5 × 4` Iso-FLOP sweep (`(R=8, N=1)`: `1989.78` `[1878.18, 2088.04]` on `80` games; `(R=8, N=64)` Gumbel: `2528.84` `[2441.87, 2620.12]` on `80` games) overlap cleanly within their 95% CIs (`z = 1.79` for `N=1` across `160g` vs `80g` independent runs; `z = 1.61` for `N=64`), with the `5 × 4` grid using **Gumbel Sequential Halving** (`+99.7` Elo over M4's standard **PUCT** at `N=64`, while `MCTS-256` uses PUCT).
+
 ---
 
 ### 10.3 `INTERP #11` — Latent Safety, Causal Reversal Faithfulness & Honest-GFLOP Adaptive Early Exit
@@ -964,7 +966,8 @@ To enable geometry-preserving cross-scale **Platonic Distillation** (`LoopChess-
 | **Per-Loop Procrustes (`R_r`, primary `.npz`)** | **`3.36e-14`** | **`0.3735`** (`-56.7%` vs Rand) | **`+0.3913`** | **`+0.6365`** | **`31.64%`** (**`81×`** Rand) / **`32.42%`** |
 | **Shared-Loop Procrustes (`R`, ablation)** | `3.16e-14` | `0.4157` | `+0.2714` | `+0.6616` | `30.86%` / `32.03%` |
 | *Control:* 5-Seed Random Ortho (matched `α_r`) | `6.70e-15` | `0.8633 ± 0.0010` | `-0.4505 ± 0.0013` | `+0.0006 ± 0.0013` | `0.39%` / `13.28%` |
-| *Control:* Mean-only (`pred = μ_t`) | `N/A` | `0.6040` | `-0.0059` | `0.0000` | `0.00%` / `9.77%` *(oracle α)* |
+| *Control:* Random Ortho (oracle `α`) | `6.70e-15` | `0.6040` | `-0.0059` | `+0.0003` | `0.00%` / `9.77%` |
+| *Control:* Mean-only (`pred = μ_t`, ref) | `N/A` | `0.6040` | `—` *(raw cos `0.6180`)* | `N/A` *(constant `μ_t`)* | `—` *(oracle `α → 0` limit)* |
 
 
 
