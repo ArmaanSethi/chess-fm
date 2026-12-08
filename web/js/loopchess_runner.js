@@ -95,7 +95,7 @@ export const MODEL_PRESETS = Object.freeze([
     exportHint:
       'python -m chessfm.engine.export_onnx --checkpoint checkpoints/prod_loop_50m/loop_50m.safetensors --output-dir results/stage_d/prod_loop_50m_onnx --preset loop_50m --looped --loop-regime ouro_halt --quant q4f16 --verify-ort',
     description:
-      'Phase 1 2316 zero-search BT Elo LoopChess-50M (2+6\u00d7R+2 = 52 eff. layers @ R=8), 29.01 MB split WebGPU ONNX. Load locally or supply a public URL.',
+      'Phase 1 2291 zero-search BT Elo LoopChess-50M (2+6\u00d7R+2 = 52 eff. layers @ R=8), 29.01 MB split WebGPU ONNX. Load locally or supply a public URL.',
   },
 ]);
 

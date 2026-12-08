@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-07T10:55:00Z",
+  "updated_utc": "2026-12-08T09:10:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,7 +9,7 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "1,250+ unit/integration tests passing (94%+ coverage, CI gate >= 80%)",
+    "python_tests_note": "1,335+ unit/integration tests passing (94.8%+ coverage, CI gate >= 80%)",
     "js_tests_passed": 72,
     "js_tests_files": 11
   },
@@ -18,13 +18,13 @@
       "id": "v2-loopchess",
       "track": "v2",
       "title": "ChessFM v2 — Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "2761 / 2749 MCTS-64 BT Elo · 928K LoopChess-1M",
-      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, with Super-GM MCTS-16/64 scaling, DeepMind 10K puzzles, Plato's Key Procrustes, Zero-Grad WSP, and 4-graph WebGPU ONNX.",
+      "badge": "2742 Dense · 2694 928K MCTS-256 · Strict-FIDE 400p",
+      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 2,640 strict-FIDE 400-ply games, 5x4 Iso-FLOP Pareto Law, Plato's Key 3A/3B, INTERP #11 Latent Safety, Circuit Breaker, Frozen Platonic Map, and 4-graph WebGPU ONNX.",
       "highlights": [
-        "Super-GM MCTS-64 SF 17.1 BT Elo (320 paired games, 0 illegal / 35,512 plies): Dense 2760.76 [2700.0, 2816.5] (+386.6) & Looped 2748.55 [2687.9, 2804.0] (+432.5, -12.2 Elo from Dense)",
-        "DeepMind 10K Puzzles (3.07% overlap audit): Dense 79.85% / 80.42% disjoint (Elo 2004); LoopChess-50M 75.31% / 75.95% disjoint (+54.2 pp from loops); PLN R=12 peak 74.69% & R=32 +6.88 pp",
-        "LoopChess-1M (928K params, 25.4M pos, 0% overlap): 67.48% 10K puzzles, 0.7622 PV AUROC, 2182.26 (nodes=1) -> 2481.83 (MCTS-16) BT Elo, 2.01 MB fp16 ONNX (40/40 parity)",
-        "Mech-Interp #9/#10: Plato's Key 57.5% top-1 (L4->r2) & 80.5% CF_B (PLN L12->r4); 0.189% Zero-Grad WSP un-saturates E[R] 7.63->8.38 & beats PLN on NGR while PLN wins R=32/64 (+4..5.5 pp)"
+        "Strict-FIDE 400-Ply 9-Ladder Audit (960g, 112,722 plies, 83.54% checkmates, 0 illegal/2-fold): Dense 2401.14 -> 2570.88 -> 2742.46; Loop-50M 2291.21 -> 2545.25 -> 2608.47; Loop-1M 2103.03 -> 2164.52 -> 2429.12",
+        "928K LoopChess-1M MCTS-256 & 5x4 Iso-FLOP Law (1,680g PASS, 88.8% CM): MCTS-256 hits 2694.37 [2641.87, 2750.35] (80.0% vs SF 2600, 799.5 KB INT4); (R=8, N=4) 2261.24 beats (R=2, N=16) 1989.78 by +271.46 Elo (p=1.49e-4) at -20.9% nom / -15.2% emp FLOPs",
+        "Plato's Key 3A/3B & Frozen 50M->1M Platonic Map: 3-model chain retains 100% top-1 / 96.2% CF_B; top-8 PV surgery hits 53.5% CF_B (4.73x rand, p=1.21e-17); frozen map (0% overlap, ortho<=3.36e-14) gives 31.64% (81x rand) zero-training coda graft",
+        "INTERP #11 & Circuit Breaker: 95.3% top-8 PV Sufficiency (p=1.16e-10), 0.869-0.910 puzzle AUROC, +32.9% GFLOP savings; unsupervised |V_8-V_1| @ p=30% (3.38 GF) cuts 1M bench200 CP -39.5% (22.45, p=0.0002) & blunders -40.9% (13), beating Always-MCTS-16 (9.98 GF) at 3x less compute"
       ]
     },
     {
@@ -420,29 +420,34 @@
       }
     },
     "step1_mcts_sf171_bt_elo": {
-      "protocol": "Stockfish 17.1 UCI_LimitStrength {2400, 2600, 2800, 3000}, 80 paired games/config (320 total), 35,512 verified PGN plies, 0 illegal moves, 0 NaNs (FP32 WDL guard in heads.py)",
+      "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, actual 3-fold/50-move), Stockfish 17.1 UCI_LimitStrength, 960 paired games across 9 ladders (112,722 verified PGN plies, 802 checkmates = 83.54%, 0 illegal moves, 0 premature 2-fold/50m draws, 1 genuine 400-ply cap)",
       "scale_50m": {
-        "nodes1_elo": 2374.18,
-        "mcts16_elo": 2687.89,
-        "mcts16_ci_95": [2614.66, 2754.65],
-        "mcts16_gain": 313.71,
-        "mcts64_elo": 2760.76,
-        "mcts64_ci_95": [2700.0, 2816.49],
-        "mcts64_gain": 386.58,
+        "nodes1_elo": 2401.14,
+        "nodes1_ci_95": [2331.54, 2471.92],
+        "mcts16_elo": 2570.88,
+        "mcts16_ci_95": [2512.35, 2626.98],
+        "mcts16_gain": 169.74,
+        "mcts64_elo": 2742.46,
+        "mcts64_ci_95": [2681.83, 2803.97],
+        "mcts64_gain": 341.32,
         "mcts64_vs_sf2400_pct": 92.5,
-        "mcts64_vs_sf3000_pct": 32.5
+        "mcts64_vs_sf2600_pct": 80.0,
+        "mcts64_vs_sf2800_pct": 35.0,
+        "mcts64_vs_sf3000_pct": 10.0
       },
       "loop_50m_r8": {
-        "nodes1_elo": 2316.09,
-        "mcts16_elo": 2663.62,
-        "mcts16_ci_95": [2583.51, 2730.3],
-        "mcts16_gain": 347.53,
-        "mcts64_elo": 2748.55,
-        "mcts64_ci_95": [2687.89, 2803.97],
-        "mcts64_gain": 432.46,
-        "mcts64_vs_sf2600_pct": 72.5,
-        "mcts64_vs_sf3000_pct": 30.0,
-        "mcts64_gap_to_dense_elo": -12.21
+        "nodes1_elo": 2291.21,
+        "nodes1_ci_95": [2217.14, 2360.81],
+        "mcts16_elo": 2545.25,
+        "mcts16_ci_95": [2478.18, 2608.47],
+        "mcts16_gain": 254.04,
+        "mcts64_elo": 2608.47,
+        "mcts64_ci_95": [2538.59, 2669.7],
+        "mcts64_gain": 317.26,
+        "mcts64_vs_sf2400_pct": 75.0,
+        "mcts64_vs_sf2600_pct": 70.0,
+        "mcts64_vs_sf2800_pct": 10.0,
+        "mcts64_vs_sf3000_pct": 7.5
       }
     },
     "track2_pln_r8": {
@@ -513,13 +518,23 @@
       "val_shard_100k_r8_top1_pct": 49.19,
       "pv_macro_auroc_r16": 0.7622,
       "sf171_bt_elo": {
+        "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, 0 illegal / 0 premature 2-fold draws)",
         "nodes1_games": 160,
-        "nodes1_elo": 2182.26,
-        "nodes1_ci_95": [2133.34, 2229.2],
+        "nodes1_elo": 2103.03,
+        "nodes1_ci_95": [2042.3, 2169.95],
         "mcts16_games": 80,
-        "mcts16_elo": 2481.83,
-        "mcts16_ci_95": [2414.66, 2542.46],
-        "mcts16_gain": 299.57,
+        "mcts16_elo": 2164.52,
+        "mcts16_ci_95": [2056.9, 2263.62],
+        "mcts16_gain": 61.49,
+        "mcts64_games": 80,
+        "mcts64_elo": 2429.12,
+        "mcts64_ci_95": [2348.55, 2514.87],
+        "mcts64_gain": 326.09,
+        "mcts256_games": 80,
+        "mcts256_elo": 2694.37,
+        "mcts256_ci_95": [2641.87, 2750.35],
+        "mcts256_gain": 591.34,
+        "mcts256_vs_sf2600_pct": 80.0,
         "illegal_moves": 0
       },
       "onnx_4graph_n40": {
@@ -560,7 +575,85 @@
         "scale50m_l12_to_1m_r8_flip_pct": 93.2,
         "scale50m_l12_to_1m_r8_cf_b_pct": 62.6,
         "note": "Strong zero-gradient causal steering; linear projection does not raise native 1M top-1 (47.0-49.0% vs 52.0% native)"
+      },
+      "transitive_composition_3a": {
+        "triples_evaluated": 14,
+        "best_cf_b_triple": "L12_to_r6_to_r8",
+        "best_chain_cf_b_pct": 62.5,
+        "direct_cf_b_pct": 65.0,
+        "cf_b_retention_pct": 96.2,
+        "top1_retention_pct": 100.0,
+        "best_top1_triple": "L12_to_r8_to_r8",
+        "best_chain_top1_pct": 51.0,
+        "max_ortho_error": 4.22e-14
+      },
+      "localized_pv_surgery_3b": {
+        "pairs_evaluated": 4,
+        "k_squares": 8,
+        "board_fraction_pct": 12.5,
+        "best_pair": "loop50m_r8_to_scale50m_L12",
+        "top8_cf_b_pct": 53.5,
+        "rand8_cf_b_pct": 11.3,
+        "ratio_vs_rand8": 4.73,
+        "pct_of_self8_ceiling": 98.2,
+        "mwu_p_delta_prob": 1.21e-17
       }
+    },
+    "p4a_iso_flop_pareto": {
+      "total_games_audited": 1680,
+      "checkmates": 1491,
+      "checkmate_pct": 88.8,
+      "illegal_moves": 0,
+      "premature_2fold_draws": 0,
+      "mcts256_loop1m_elo": 2694.37,
+      "mcts256_loop1m_ci_95": [2641.87, 2750.35],
+      "band2_r8_n4_elo": 2261.24,
+      "band2_r2_n16_elo": 1989.78,
+      "band2_delta_elo": 271.46,
+      "band2_z_score": 3.793,
+      "band2_p_value": 1.491e-4,
+      "band2_nominal_flops_savings_pct": 20.9,
+      "band2_empirical_flops_savings_pct": 15.2,
+      "r12_cells_on_frontier": 0
+    },
+    "interp11_latent_safety": {
+      "top8_pv_sufficiency_50m_pln_r12_pct": 95.3,
+      "top8_pv_sufficiency_50m_pln_r12_p": 1.16e-10,
+      "top8_pv_sufficiency_50m_r8_pct": 91.5,
+      "top8_pv_sufficiency_1m_r8_pct": 84.8,
+      "disjoint_puzzle_error_auroc_range": [0.869, 0.91],
+      "loop1m_bench200_100cp_oof_delta_auroc": 0.1525,
+      "loop1m_bench200_100cp_oof_p": 0.0175,
+      "ouro_cdf_100pct_peak_true_gflop_savings_pct": 32.9
+    },
+    "latent_oversight_circuit_breaker": {
+      "trigger": "wdl_value_swing |V_8 - V_1|",
+      "budget_pct": 30,
+      "mean_gflops": 3.381,
+      "always_mcts16_gflops": 9.978,
+      "bench200_fast_cp": 37.135,
+      "bench200_cb_cp": 22.45,
+      "bench200_always_mcts16_cp": 26.425,
+      "bench200_cp_reduction_pct": 39.5,
+      "bench200_cp_perm_p": 0.0002,
+      "bench200_fast_blunders_100cp": 22,
+      "bench200_cb_blunders_100cp": 13,
+      "bench200_always_mcts16_blunders_100cp": 15,
+      "bench200_blunder_reduction_pct": 40.9,
+      "bench200_blunder_perm_p": 0.0016,
+      "online_5fold_cv_cp": 21.865,
+      "online_5fold_cv_blunder_reduction_pct": 45.5,
+      "static_entropy_blunder_reduction_pct": 0.0
+    },
+    "frozen_platonic_map_50m_to_1m": {
+      "shape": [8, 128, 512],
+      "overlap_pct": 0.0,
+      "max_ortho_error_fro": 3.36e-14,
+      "overlap_r7_r8": 0.9986,
+      "mean_held_out_r2": 0.3913,
+      "zero_training_r8_coda_graft_unmasked_pct": 31.64,
+      "random_ortho_unmasked_pct": 0.39,
+      "ratio_vs_random": 81.0
     },
     "interp10_wsp_vs_pln": {
       "device": "cpu",

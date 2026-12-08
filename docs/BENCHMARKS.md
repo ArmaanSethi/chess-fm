@@ -445,17 +445,17 @@ Both production models trained for **30,000 WSD steps** (1,000 warmup + 23,000 p
   2. **IsoPosition (Data Efficiency — Looped Wins Early, with Confound Disclosures):** On strictly matched plateau checkpoints, `LoopChess-50M` leads Dense `scale_50m` at **`4.10M` pos** (`41.84%` vs `39.45%`, `+2.39 pp`), **`8.19M` pos** (`45.80%` vs `44.86%`, `+0.94 pp`), and **`12.29M` pos** (`47.19%` vs `46.94%`, `+0.25 pp`, narrowing monotonically; note `LoopChess-50M` also took `4×` more optimizer updates per position at `bs=512` vs Dense `bs=2048`). Post-cooldown at **`15.36M` pos** (`51.62%` top-1, `val_policy=1.4284`, lifted `+4.43 pp` by WSD cooldown), `LoopChess-50M` matches mid-plateau Dense `scale_50m` at **`32.77M` pos** (`51.47%`, `1.4300`, evaluated before Dense's own `+2.95 pp` WSD cooldown jump — a post-cooldown vs. mid-plateau confound).
   3. **IsoFLOP / IsoDollar (Compute Efficiency — Dense Wins):** At `R=8`, `LoopChess-50M` executes **`3.56×` more inference FLOPs/pos** (`24.724` vs `6.949 GFLOPs`, `52L` vs `16L`) and **`4.52×` more training FLOPs/pos** under `ouro_halt` deep coda supervision (`94.142` vs `20.847 GFLOPs`, `66` block-passes), totaling `1.446 EFLOPs` (`5,856s` on H100) vs Dense's `1.281 EFLOPs` (`4,656s`) over `61.44M` pos. Dense wins on IsoFLOP/IsoDollar throughput, whereas Looped wins on stored-parameter footprint, IsoPosition learning, and test-time compute controllability.
 
-### 8.4 Zero-Search (`nodes=1`) Stockfish 17.1 Paired Matches & Bradley-Terry Elo (240 Games)
+### 8.4 Zero-Search (`nodes=1`) Stockfish 17.1 Paired Matches & Bradley-Terry Elo (480 Strict-FIDE `400`-Ply Games)
 
-All games were played deterministically (`nodes=1`, zero tree search, **0 illegal moves**) from balanced reversed-color opening pairs against Stockfish 17.1 (`UCI_LimitStrength=true`, `50 ms/move`, `Threads=1`, `Hash=16`). Pooled Elo and 95% CIs use paired-cluster bootstrap (`2,000` resamples) in `chessfm.eval.bradley_terry`:
+All zero-search games were played deterministically (`nodes=1`, zero tree search, **0 illegal moves**, **0 premature 2-fold draws**) from balanced reversed-color opening pairs (`20` unique FENs × `2` colors = `40` games/anchor = `160` games/model) against Stockfish 17.1 (`UCI_LimitStrength=true`, `50 ms/move`) under unified strict-FIDE `400`-ply rules (`src/chessfm/eval/match_rules.py`, `claim_draw=False`, actual 3-fold / 50-move rule). Pooled Elo and 95% CIs use paired-cluster bootstrap (`2,000` resamples) in `chessfm.eval.bradley_terry`:
 
-| Model (Zero Search, `nodes=1`) | Games | vs SF `1500` | vs SF `1800` | vs SF `2100` | vs SF `2400` | **Pooled BT Elo (`95% CI`)** |
-|---|---:|---:|---:|---:|---:|---|
-| **Dense `scale_50m`** (`58.18M`, `61.44M` pos) | `80` | `19.5/20` (`97.5%`) | `16.0/20` (`80.0%`) | `16.0/20` (`80.0%`) | **`13.5/20` (`67.5%`)** | **`2374.18`** `[2270.49, 2485.41]` *(+2,035 vs v1)* |
-| **Looped `LoopChess-50M`, `R=8`** (`40.82M`, `15.36M` pos) | `80` | `18.5/20` (`92.5%`) | `16.0/20` (`80.0%`) | `14.5/20` (`72.5%`) | **`13.0/20` (`65.0%`)** | **`2316.09`** `[2218.08, 2426.77]` |
-| **Looped `LoopChess-50M`, `R=4`** *(2-anchor slice)* | `40` | — | `16.5/20` (`82.5%`) | `12.0/20` (`60.0%`) | — | **`2135.84`** `[2044.86, 2229.28]` *(2-anchor)* |
-| **Looped `LoopChess-50M`, `R=8`** *(2-anchor slice)* | `40` | — | `16.0/20` (`80.0%`) | `14.5/20` (`72.5%`) | — | **`2186.80`** `[2077.80, 2314.14]` *(`+51.0` vs `R=4`)* |
-| **Looped `LoopChess-50M`, `R=16`** *(2× extrapolation)* | `40` | — | `12.0/20` (`60.0%`) | `13.0/20` (`65.0%`) | — | **`2055.73`** `[1939.59, 2173.55]` *(2-anchor)* |
+| Model (Zero Search, `nodes=1`, Strict-FIDE `400`-Ply) | Games | W–D–L (`Score%`) | Anchor Breakdown (`Score%`) | Terminations (`CM / 3F / 50M / SM / IM`) | **Strict-FIDE BT Elo (`95% CI`)** |
+|---|---:|---:|---|---|---|
+| **Dense `scale_50m`** (`58.18M`, `61.44M` pos) | `160` | `90–25–45` (`64.06%`) | `1800`: `91.25%` · `2100`: `73.75%` · `2400`: **`62.50%`** · `2600`: `28.75%` | `135 / 13 / 5 / 1 / 6` (`0` caps) | **`2401.14`** `[2331.54, 2471.92]` (`SE=35.32`, **`+2,062.4` vs v1**) |
+| **Looped `LoopChess-50M`, `R=8`** (`40.82M`, `15.36M` pos) | `160` | `71–33–56` (`54.69%`) | `1800`: `82.50%` · `2100`: `68.75%` · `2400`: `43.75%` · `2600`: `23.75%` | `127 / 17 / 6 / 6 / 4` (`0` caps) | **`2291.21`** `[2217.14, 2360.81]` (`SE=36.42`) |
+| **Looped `LoopChess-1M`, `R=8`** (`928K`, `25.40M` pos) | `160` | `63–35–62` (`50.31%`) | `1800`: `70.00%` · `2000`: `65.00%` · `2200`: `40.00%` · `2400`: `26.25%` | `125 / 16 / 9 / 6 / 4` (`0` caps) | **`2103.03`** `[2042.30, 2169.95]` (`SE=33.00`) |
+
+*Audit note:* `387 / 480` (`80.6%`) games ended in real checkmate with `0` `max_plies_cap` draws. These strict-FIDE `400`-ply numbers supersede our historical pre-audit Phase 1–2 `claim_draw=True` / `160`-ply runs (`scale_50m` `2374.18`, `LoopChess-50M` `2316.09`, `LoopChess-1M` `2182.26`); see **Section 10.1** for the full forensic audit and `python-chess` `claim_draw=True` root-cause disclosure.
 
 ### 8.5 E7 Test-Time Loop Extrapolation (`R = 1..64`) & Learned Ouro Halting
 
@@ -638,40 +638,40 @@ python -m chessfm.eval.puzzles \
 
 *Loop-scaling takeaway:* Thinking loops alone lift `LoopChess-50M` by **`+54.17 pp` (`+954.61` puzzle Elo)** from `R=1 → R=8`, solving `75.31%` full (`75.95%` disjoint) with `-29.8%` stored parameters and `4×` less training data than Dense `scale_50m` (`79.85%`). (Note: T4 FP16 baseline `75.31%` / `72.74%` / `63.77%` matches H100 BF16 §9.1 `75.33%` / `72.75%` / `63.75%` within `±0.02 pp`.)
 
-#### B. Super-GM `MCTS-16` / `MCTS-64` Scaling (320 Paired Games vs. Stockfish 17.1 `{2400..3000}`)
+#### B. Strict-FIDE `400`-Ply `MCTS-16` / `MCTS-64` Scaling (50M Track vs. Stockfish 17.1 `{2400..3000}`)
 
 During initial T4 FP16 `MCTS-16` smoke testing, we caught and fixed an FP16 SwiGLU overflow in `HLGaussWDLValueHead` (`src/chessfm/chess_transformer/heads.py` — intermediate activations reached `~7.2k` on startpos and overflowed FP16 `65,504` during sharp MCTS rollouts). Forcing `HLGaussWDLValueHead.forward` to FP32 under FP16 input/autocast (plus finite-float sanitization in `src/chessfm/engine/uci.py`) drove T4 FP16-vs-FP32 parity to **`top1_agreement = 1.0000`**, `mean_policy_kl <= 5.32e-7`, and **`mean_wdl_kl <= 8.47e-9`** (`0` non-finite outputs across 200 real boards).
 
-All **320 color-balanced paired games** (`4` Stockfish 17.1 anchors `{2400, 2600, 2800, 3000}` × `10` balanced opening pairs = `20` games/anchor = `80` games/config; `UCI_LimitStrength=true`, `movetime=50ms`, `Threads=2`, `Hash=32`, `max_plies=160`; `c_puct_init=1.5`, `dirichlet_alpha=0.0`, `gumbel_noise=False`, `search_mode="auto"`, `batch_size=8` for `MCTS-16` / `16` for `MCTS-64`) were independently replayed move-by-move from PGN: **`320 / 320` games**, **`35,512` plies**, **`0` illegal moves**, and **`0` NaN events**.
+Following our **Pre-Publication Anti-Cheating Audit (§10.1)** — which replaced `claim_draw=True` / `max_plies=160` with unified strict-FIDE `400`-ply rules (`src/chessfm/eval/match_rules.py`, `claim_draw=False`, actual 3-fold / 50-move rule) — all **960 paired games** across all 9 ladders (`480` zero-search + `480` MCTS-16/64; `4` Stockfish 17.1 anchors × `10` balanced opening pairs = `80` games per MCTS ladder; `UCI_LimitStrength=true`, `movetime=50ms`, `max_plies=400`, `c_puct_init=1.5`, `dirichlet_alpha=0.0`, `gumbel_noise=False`, `search_mode="auto"`, FP32 CPU) were re-played cleanly and independently audited move-by-move from PGN: **`960 / 960` games**, **`112,722` plies**, **`802` checkmates (`83.54%`)**, **`0` illegal moves**, **`0` premature 2-fold/50-move draws**, and **`0` NaN events**.
 
 Reproduce via `chessfm-uci` or `scripts/run_v2_eval_and_interp.py`:
 
 ```bash
-# Launch MCTS-64 UCI engine directly
+# Launch strict-FIDE MCTS-64 UCI engine directly
 chessfm-uci \
   --checkpoint checkpoints/prod_loop_50m/loop_50m.safetensors \
   --preset loop_50m --looped --loop-regime ouro_halt --loops 8 \
-  --nodes 64 --batch-size 16 --no-gumbel-noise --amp-dtype fp16 --device cuda
+  --nodes 64 --batch-size 16 --no-gumbel-noise --device cpu
 
-# Paired multi-anchor Stockfish 17.1 Bradley-Terry Elo evaluation
+# Paired multi-anchor strict-FIDE 400-ply Stockfish 17.1 Bradley-Terry Elo evaluation
 python scripts/run_v2_eval_and_interp.py \
   --checkpoint checkpoints/prod_scale_50m/scale_50m.safetensors \
   --preset scale_50m --run-sf-match --sf-elos 2400,2600,2800,3000 \
-  --sf-games 20 --sf-nodes 64 --sf-batch-size 16 --amp-dtype fp16 \
-  --output-dir results/mcts_scale_50m_n64 --device cuda
+  --sf-games 20 --sf-nodes 64 --sf-batch-size 16 --sf-max-plies 400 \
+  --output-dir results/mcts_scale_50m_n64 --device cpu
 ```
 
-| Model & Search Budget | Games | W–D–L | Score % | vs SF `2400` | vs SF `2600` | vs SF `2800` | vs SF `3000` | Pentanomial (`LL,LD,WL/DD,WD,WW`) | **Pooled BT Elo (`95% CI`)** | Gain vs `nodes=1` |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
-| Dense `scale_50m` (`nodes=1`, §8.4) | `80` | — | — | `67.5%` | — | — | — | *(anchors `1500..2400`)* | `2374.18` `[2270.49, 2485.41]` | `—` |
-| Dense `scale_50m` **`MCTS-16`** | `80` | `22–34–24` | `48.75%` | `75.0%` (`15.0`) | `57.5%` (`11.5`) | `40.0%` (`8.0`) | `22.5%` (`4.5`) | `(6, 8, 13, 8, 5)` | **`2687.89`** `[2614.66, 2754.65]` (`SE=36.0`) | **`+313.71`** |
-| Dense `scale_50m` **`MCTS-64`** | `80` | `32–26–22` | `56.25%` | **`92.5%`** (`18.5`) | `77.5%` (`15.5`) | `22.5%` (`4.5`) | **`32.5%`** (`6.5`) | `(5, 9, 9, 5, 12)` | **`2760.76`** `[2700.00, 2816.49]` (`SE=29.9`) | **`+386.58`** |
-| Looped `LoopChess-50M` (`R=8`, `nodes=1`) | `80` | — | — | `65.0%` | — | — | — | *(anchors `1500..2400`)* | `2316.09` `[2218.08, 2426.77]` | `—` |
-| Looped `LoopChess-50M` (`R=8`) **`MCTS-16`** | `80` | `21–32–27` | `46.25%` | `65.0%` (`13.0`) | `62.5%` (`12.5`) | `27.5%` (`5.5`) | `30.0%` (`6.0`) | `(6, 10, 12, 8, 4)` | **`2663.62`** `[2583.51, 2730.30]` (`SE=37.6`) | **`+347.53`** |
-| Looped `LoopChess-50M` (`R=8`) **`MCTS-64`** | `80` | `23–42–15` | `55.00%` | `80.0%` (`16.0`) | **`72.5%`** (`14.5`, undefeated) | `37.5%` (`7.5`) | **`30.0%`** (`6.0`) | `(2, 10, 13, 8, 7)` | **`2748.55`** `[2687.89, 2803.97]` (`SE=29.4`) | **`+432.46`** |
+| Model & Search Budget (`400`-Ply Strict-FIDE) | Games | W–D–L | Score % | vs SF `2400` | vs SF `2600` | vs SF `2800` | vs SF `3000` | Pentanomial (`LL,LD,WL/DD,WD,WW`) | **Strict-FIDE BT Elo (`95% CI`)** | Gain vs `nodes=1` |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| Dense `scale_50m` (`nodes=1`, §8.4) | `160` | `90–25–45` | `64.06%` | `62.5%` | `28.8%` | — | — | `(13, 2, 19, 19, 27)` | `2401.14` `[2331.54, 2471.92]` | `—` |
+| Dense `scale_50m` **`MCTS-16`** | `80` | `22–15–43` | `36.88%` | `87.5%` | `47.5%` | `7.5%` | `5.0%` | `(16, 8, 4, 5, 7)` | **`2570.88`** `[2512.35, 2626.98]` (`SE=29.36`) | **`+169.74`** |
+| Dense `scale_50m` **`MCTS-64`** | `80` | `37–13–30` | `54.37%` | **`92.5%`** | **`80.0%`** | **`35.0%`** | `10.0%` | `(10, 4, 8, 5, 13)` | **`2742.46`** `[2681.83, 2803.97]` (`SE=32.06`) | **`+341.32`** |
+| Looped `LoopChess-50M` (`R=8`, `nodes=1`) | `160` | `71–33–56` | `54.69%` | `43.8%` | `23.8%` | — | — | `(14, 13, 18, 14, 21)` | `2291.21` `[2217.14, 2360.81]` | `—` |
+| Looped `LoopChess-50M` (`R=8`) **`MCTS-16`** | `80` | `22–11–47` | `34.38%` | `72.5%` | `47.5%` | `7.5%` | `10.0%` | `(15, 7, 11, 2, 5)` | **`2545.25`** `[2478.18, 2608.47]` (`SE=33.43`) | **`+254.04`** |
+| Looped `LoopChess-50M` (`R=8`) **`MCTS-64`** | `80` | `26–13–41` | `40.62%` | `75.0%` | `70.0%` | `10.0%` | `7.5%` | `(15, 6, 5, 7, 7)` | **`2608.47`** `[2538.59, 2669.70]` (`SE=34.73`) | **`+317.26`** |
 
-- **Key Finding:** Just 64 MCTS rollouts lift Dense `scale_50m` to **`2760.76` BT Elo** (`+386.58` Elo, `92.5%` vs SF 2400, `32.5%` vs SF 3000) and Looped `LoopChess-50M` (`R=8`, `30%` fewer params, `4×` less data) to **`2748.55` BT Elo** (`+432.46` Elo, undefeated `72.5%` vs SF 2600, `30.0%` vs SF 3000) — **closing the gap to Dense from `-58.1` Elo down to just `-12.2` Elo** (well inside overlapping 95% CIs).
-- **Methodological Caveats:** All ratings are calibrated on Stockfish **17.1** `UCI_LimitStrength` (`50ms/move`, `max_plies=160` draw adjudication), not Stockfish 19 CCRL/FIDE Elo. Individual 20-game anchors have `±10–12%` binomial variance (explaining `scale_50m MCTS-64` scoring `22.5%` vs `2800` and `32.5%` vs `3000`); pooled 80-game multi-anchor BT MLE yields tight `SE ≈ 29–38` Elo (`regularized=False`, `bound_type="exact"`).
+- **Key Finding:** Under strict-FIDE `400`-ply rules (`83.54%` checkmates, `1` genuine ply cap across `960` games), 64 MCTS rollouts lift Dense `scale_50m` by **`+341.32` Elo** to **`2742.46` BT Elo** (`92.5%` vs SF `2400`, `80.0%` vs SF `2600`, `35.0%` vs SF `2800`) and Looped `LoopChess-50M` (`R=8`, `-29.8%` params, `4×` less data) by **`+317.26` Elo** to **`2608.47` BT Elo** (`75.0%` vs SF `2400`, `70.0%` vs SF `2600`).
+- **Methodological Caveats:** All ratings are calibrated on Stockfish **17.1** `UCI_LimitStrength` (`50ms/move`, strict-FIDE `400`-ply), not Stockfish 19 CCRL/FIDE Elo. Pooled 80-game multi-anchor BT MLE yields `SE ≈ 29–35` Elo (`regularized=False`, `bound_type="exact"`). See **Section 10.1** for the complete 9-ladder table and direct contrast against historical pre-audit `claim_draw=True` / `160`-ply artifacts.
 
 ---
 
@@ -713,14 +713,16 @@ python scripts/eval_loop1m_suite.py \
 
 - **100K `val_shard.bin` (`R=8`) & Real-Weight Mech Interp (`R=1..16`):** `49.19%` top-1 (`78.81%` top-3, `89.09%` top-5, `68.77%` WDL acc, `E[R] = 6.260`); unsupervised cumulative per-square state deltas achieve **`0.7622` macro PV-square AUROC** (`0.7161` pooled — *higher* than `LoopChess-50M`'s `0.7125`!), `48.44%` tactical reversal rate, `mean_r_complete = 4.19`, `11.60` Jacobian transport horizon, and `0.65%` period-2 oscillation.
 
-#### B. `LoopChess-1M` (`R=8`, FP32 CPU) Stockfish 17.1 Paired Match Ladder (`240` Games, `0` Illegal Moves)
+#### B. `LoopChess-1M` (`R=8`, FP32 CPU) Strict-FIDE `400`-Ply Stockfish 17.1 Match Ladder (`400` Audited Games, `0` Illegal / `0` 2-Fold Draws)
 
-| Search Config | Games (Pairs) | W–D–L | Score % | Anchor Breakdown (`score %`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | **Pooled BT Elo (`95% CI`)** |
+| Search Config (`400`-Ply Strict-FIDE) | Games (Pairs) | W–D–L | Score % | Anchor Breakdown (`Score %`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | **Strict-FIDE BT Elo (`95% CI`)** |
 |---|---:|---:|---:|---|---:|---|
-| **`nodes=1`** (`0`-search) | `160` (`80`) | `55–77–28` | `58.44%` | `1800`: `73.8%` · `2000`: `67.5%` · `2200`: `47.5%` · `2400`: `45.0%` | `(2, 15, 30, 20, 13)` | **`2182.26`** `[2133.34, 2229.20]` (`SE=25.2`) |
-| **`MCTS-16`** (`16` nodes) | `80` (`40`) | `16–45–19` | `48.12%` | `2200`: `62.5%` · `2400`: `50.0%` · `2600`: `52.5%` · `2800`: `27.5%` | `(2, 11, 19, 4, 4)` | **`2481.83`** `[2414.66, 2542.46]` (`SE=32.2`, **`+299.57` Elo**) |
+| **`nodes=1`** (`0`-search) | `160` (`80`) | `63–35–62` | `50.31%` | `1800`: `70.0%` · `2000`: `65.0%` · `2200`: `40.0%` · `2400`: `26.2%` | `(15, 15, 23, 8, 19)` | **`2103.03`** `[2042.30, 2169.95]` (`SE=33.00`) |
+| **`MCTS-16`** (`16` nodes) | `80` (`40`) | `25–8–47` | `36.25%` | `2000`: `50.0%` · `2200`: `57.5%` · `2400`: `22.5%` · `2600`: `15.0%` | `(16, 5, 10, 3, 6)` | **`2164.52`** `[2056.90, 2263.62]` (`SE=51.96`, `+61.49`) |
+| **`MCTS-64`** (`64` nodes) | `80` (`40`) | `48–5–27` | `63.12%` | `2000`: `95.0%` · `2200`: `60.0%` · `2400`: `50.0%` · `2600`: `47.5%` | `(4, 2, 17, 3, 14)` | **`2429.12`** `[2348.55, 2514.87]` (`SE=42.45`, **`+326.09`**) |
+| **`MCTS-256`** (`256` nodes, PUCT) | `80` (`40`) | **`50–11–19`** | **`69.38%`** | `2200`: **`95.0%`** · `2400`: **`87.5%`** · `2600`: **`80.0%`** · `2800`: `15.0%` | `(6, 2, 5, 9, 18)` | **`2694.37`** `[2641.87, 2750.35]` (`SE=28.97`, **`+591.34`**) |
 
-- **Honest Comparison vs. `d3xvn/pawn` (Deven Joshi, Dec 2026):** `d3xvn/pawn` (`0.94M` dense `8L`, `180M` pos) achieves `74.6%` on DeepMind 10K puzzles, `53.9%` SF top-1, and `~2109` vs. Stockfish 19. At **`7.1×` less training data** (`25.40M` vs `180M` pos) and slightly fewer stored params (`928K` vs `940K`), `LoopChess-1M` reaches `67.48%` on DeepMind 10K (`+20.11 pp` / `+357.9` Elo from `R=1 → 8`), `49.19%` on 100K `val_shard`, **`2182.26` zero-search / `2481.83` `MCTS-16` BT Elo** on Stockfish 17.1, and `2.01 MB` `fp16` (`40/40 = 100%`) WebGPU ONNX. *Fairness caveats:* (1) at `R=8`, `LoopChess-1M` uses `~3.6–4.8×` more inference FLOPs/pos (`0.594 GFLOPs`) than `8L` dense (`~0.12–0.17 GFLOPs`); (2) Stockfish **17.1** `UCI_Elo` (`50ms`, `max_plies=160`, `48–56%` draw rate) is not directly identical to Stockfish **19** `UCI_Elo`.
+- **Honest Comparison vs. `d3xvn/pawn` (Deven Joshi, Dec 2026) & Scaling Note:** `d3xvn/pawn` (`0.94M` dense `8L`, `180M` pos) achieves `74.6%` on DeepMind 10K puzzles, `53.9%` SF top-1, and `~2109` vs. Stockfish 19. At **`7.1×` less training data** (`25.40M` vs `180M` pos) and slightly fewer stored params (`928K` vs `940K`), `LoopChess-1M` reaches `67.48%` on DeepMind 10K (`+20.11 pp` / `+357.9` Elo from `R=1 → 8`), `49.19%` on 100K `val_shard`, **`2103.03` zero-search → `2429.12` (`MCTS-64`) → `2694.37` (`MCTS-256`, `80.0%` vs SF `2600`)** strict-FIDE `400`-ply BT Elo on Stockfish 17.1, and `2.01 MB` `fp16` (`40/40 = 100%`) / `799.5 KB` `q4f16` WebGPU ONNX. *Fairness & scaling caveats:* (1) at `R=8`, `LoopChess-1M` uses `~3.6–4.8×` more inference FLOPs/pos (`0.607 GFLOPs`) than `8L` dense (`~0.12–0.17 GFLOPs`); (2) Stockfish **17.1** `UCI_Elo` (`50ms`, strict-FIDE `400`-ply) is not directly identical to Stockfish **19** `UCI_Elo`; (3) an attempted free-tier Tesla T4 (`sm_75`, no native BF16) FP16 continuation run hit a `GradScaler = 131072.0` NaN at step `9,200` (`+37.68M` pos, `1,351` steps before WSD cooldown) while `max_attn_logit` rose from `7.02 → 7.68` under high plateau LR (`lr_muon=0.012`), so we cleanly retained Phase 2's verified `0.00%`-overlap checkpoint pending BF16 TPU continuation.
 
 ---
 
@@ -767,6 +769,33 @@ Identity-graft exactness verified across all 3 checkpoints (`max_abs_diff <= 9.5
 | **`scale_50m L12 → LoopChess-1M r8`** | **`49.0%`** | `-3.0 pp` | `51.8%` | `0.60` | `+0.591` / `0.866` | **`93.2%`** | **`62.6%`** | `69.0%` |
 
 - **Key Mechanistic Findings & Honest Caveats:** (1) Pure geometry-preserving Procrustes beats unconstrained Ridge functionally across the mid-network diagonal (`L4→r2` `+3.0 pp` top-1, PLN `L12→r4` `80.5%` vs `79.0%` `CF_B`, `r8→L12` `75.0%` vs `72.5%` `CF_B`) despite lower L2 `R²`, because preserving angles/channel norms respects downstream `RMSNorm` + Smolgen attention. (2) Grafting directly into the final readout (`L16` / `r8`) degrades move decoding (`32.5%–42.5%`) while still preserving WDL (`83–90.5%`). (3) Cross-scale `512 → 128` projection achieves strong zero-gradient causal steering (`93.2–93.8%` flip, `62.6–64.0%` `CF_B`), but **does not raise native `LoopChess-1M` top-1 accuracy** (`-3.0` to `-5.0 pp`). (4) At `N=200` (`50M ↔ 50M`), `1σ` binomial SE is `±3.5 pp`, so conclusions rest on the systematic 60-pair + 16-PLN diagonal trend rather than single-pair `±0.5 pp` fluctuations.
+
+#### C. `INTERP #9b-v2` (Plato's Key `3A`): 3-Model Transitive Composition (`Dense 58M → LoopChess-50M → LoopChess-1M`)
+
+Testing whether two independently fitted Procrustes maps compose algebraically (`R_{A→C} = R_{A→B} R_{B→C}`, `α_{A→C} = α_{A→B} α_{B→C}`, `‖RᵀR − I‖_F <= 4.22e-14`, `max|chain − seq|_f64 <= 4.55e-12`) across **`14` triples** (`n_fit=500`, `n_test=200`, `0` board overlap, native donor `scale_50m = 57.5%`, recipient `loop_1m = 56.0%`, self-swap `CF_B = 100.0%`; `scripts/run_platos_key_v2.py`):
+
+| Triple (`Dense → Loop50M → Loop1M`) | Chain Top-1 (`Direct`, Ret%) | Chain `CF_B` (`Direct`, Ret%) | Chain Flip | Chain Ridge (`T1 / CF_B`) | Rand Orth (`T1 / CF_B`) | `‖RᵀR−I‖_F` | Mean P-Cos |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `L8 → r2 → r8` | `45.0%` (`45.5%`, `98.9%`) | `51.0%` (`51.0%`, **`100.0%`**) | `92.5%` | `44.0% / 57.0%` | `19.5% / 18.5%` | `4.10e-14` | `0.9495` |
+| `L12 → r4 → r8` | `50.0%` (`50.0%`, **`100.0%`**) | `61.0%` (`65.0%`, `93.8%`) | `94.5%` | `53.5% / 70.0%` | `26.0% / 29.0%` | `4.22e-14` | `0.9510` |
+| **`L12 → r6 → r8`** *(best `CF_B`)* | **`50.0%`** (`50.0%`, **`100.0%`**) | **`62.5%`** (`65.0%`, **`96.2%`**) | **`94.5%`** | `54.0% / 70.0%` | `26.0% / 29.0%` | `4.10e-14` | `0.9478` |
+| **`L12 → r8 → r8`** *(best Top-1)* | **`51.0%`** (`50.0%`, **`102.0%`**) | `61.5%` (`65.0%`, `94.6%`) | `94.5%` | `53.0% / 69.5%` | `26.0% / 29.0%` | `4.20e-14` | `0.9442` |
+| `L14 → r6 → r8` | `48.0%` (`48.0%`, **`100.0%`**) | **`62.5%`** (`66.5%`, `94.0%`) | `94.5%` | `52.5% / 68.5%` | `18.5% / 23.5%` | `3.92e-14` | `0.9424` |
+
+*Honest Ridge nuance:* Under `512 → 128` 4× dimensionality compression, unconstrained composed Ridge (`54.0%` top-1 / `70.0%` `CF_B` on `L12→r6→r8`) outperforms rigid semi-orthogonal Procrustes (`50.0%` / `62.5%`), whereas in same-scale `50M ↔ 50M` rigid Procrustes beats Ridge.
+
+#### D. `INTERP #9c-v2` (Plato's Key `3B`): Localized Top-8 Unsupervised PV-Square Surgery (`k = 8/64 = 12.5%` of Board)
+
+Transplanting ONLY the **top-8 unsupervised `cumulative_step_delta` squares** (`12.5%` of the 64-square board, zero peeking at Stockfish PV or move logits; `n_fit=500`, `n_test=200`, `0` overlap, `5` random-8 seeds, `‖RᵀR−I‖_F <= 8.97e-14`):
+
+| Donor → Recipient Pair | Top-8 PV `CF_B` (`SF_B`) | Rand-8 `CF_B` (`±std`) | Bot-8 `CF_B` | All-64 `CF_B` | Self-8 `CF_B` | **Top-8 / Rand-8 (`CF_B` / `ΔProb`)** | **% of All-64 (`% of Self-8`)** | MWU `p` (`ΔProb` / `KL red`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `loop_50m r6 → loop_1m r4` | **`44.0%`** (`36.0%`) | `11.4% ± 1.4%` | `9.0%` | `57.0%` | `52.0%` | **`3.86×` / `20.55×`** | **`77.2%`** (`84.6%`) | `4.45e-09` / `3.51e-14` |
+| `loop_50m r6 → loop_1m r8` | **`51.0%`** (`39.5%`) | `11.3% ± 0.6%` | `9.5%` | `69.0%` | `60.5%` | **`4.51×` / `20.74×`** | **`73.9%`** (`84.3%`) | `3.82e-11` / `1.19e-10` |
+| **`loop_50m r8 → scale_50m L12`** | **`53.5%`** (`43.0%`) | `11.3% ± 0.7%` | `8.5%` | `75.0%` | `54.5%` | **`4.73×` / `15.23×`** | **`71.3%`** (**`98.2%`**) | **`1.21e-17`** / `4.44e-18` |
+| `scale_50m L12 → loop_50m r6` | **`51.0%`** (`42.5%`) | `13.2% ± 1.6%` | `11.0%` | `76.0%` | `64.0%` | **`3.86×` / `23.64×`** | **`67.1%`** (`79.7%`) | `2.79e-16` / `9.78e-23` |
+
+*Localization takeaway:* Transplanting just `12.5%` (`8/64`) of squares recovers **`67.1%–77.2%`** of full-board counterfactual transfer and **`79.7%–98.2%`** of the same-model top-8 self-swap ceiling (`3.86×–4.73×` Random-8 `CF_B`, `15.2×–23.6×` `ΔProb`, all `p <= 4.45e-9`), with donor top-1 move `from` / `to` squares captured in the unsupervised mask `84.0–86.0%` / `61.5–63.0%` of the time (`90.0–92.5%` either, vs `27.0%` random-8).
 
 ---
 
@@ -816,9 +845,127 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python scripts/run_wsp_edit.py \
 
 #### C. Related Work & Scientific Context
 
-- **Compact & High-Efficiency Chess Transformers:** Deven Joshi's [`d3xvn/pawn`](https://huggingface.co/d3xvn/pawn) (Dec 2026) demonstrated `0.94M`-parameter dense 64-square chess play (`74.6%` DeepMind 10K puzzles, `~2109` vs SF 19 on `180M` Lichess positions); Erik Schluntz's 50M chess Transformer (Nov 2026) reached `2545` SF 19 `UCI_Elo` zero-search; ChessFM v2 extends this paradigm to recurrent-depth looped architectures (`LoopChess-50M`, `LoopChess-50M-PLN`, `LoopChess-1M`), MCTS-16/64 search scaling (`2761`/`2749` SF 17.1 BT Elo), and client-side WebGPU ONNX.
-- **Cross-Architecture Geometric Alignment:** Stanford Hazy Research's *Plato's Key* (Nov 2026) introduced closed-form Orthogonal Procrustes SVD alignment across language models; `INTERP #9-v2` provides the first exact-oracle functional transplantation test between Dense and Looped Chess Transformers (`80.5%` counterfactual `CF_B` transport).
-- **Zero-Gradient Weight-Space Editing & White-Box Chess Networks:** MIT CSAIL's Weight-Space Editing / WSP motivates our zero-gradient `< 0.2%` surgery (`INTERP #10-v2`) as a controlled counterfactual against gradient PLN fine-tuning; complementary white-box chess interpretability includes `@JackYuan35`'s hand-written chess networks and `WhiteBox` static NNUE feature extraction, whereas ChessFM v2 audits emergent latent-loop circuits (`0.71–0.76` unsupervised PV-square AUROC) in learned recurrent Transformers.
+- **Compact & High-Efficiency Chess Transformers:** Deven Joshi's [`d3xvn/pawn`](https://huggingface.co/d3xvn/pawn) (Dec 2026) demonstrated `0.94M`-parameter dense 64-square chess play (`74.6%` DeepMind 10K puzzles, `~2109` vs SF 19 on `180M` Lichess positions); Erik Schluntz's 50M chess Transformer (Nov 2026) reached `2545` SF 19 `UCI_Elo` zero-search; ChessFM v2 extends this paradigm to recurrent-depth looped architectures (`LoopChess-50M`, `LoopChess-50M-PLN`, `LoopChess-1M`), strict-FIDE `400`-ply MCTS-16/64/256 scaling (`2742` Dense / `2608` Looped-50M / **`2694` on `928K` `LoopChess-1M MCTS-256`**), the `5 × 4` Iso-FLOP Pareto Law, and client-side WebGPU ONNX.
+- **Cross-Architecture Geometric Alignment:** Stanford Hazy Research's *Plato's Key* (Nov 2026) introduced closed-form Orthogonal Procrustes SVD alignment across language models; `INTERP #9-v2` provides the first exact-oracle functional transplantation test between Dense and Looped Chess Transformers (`80.5%` counterfactual `CF_B`, `96.2%–100%` 3-model transitive chain retention, `4.73×` localized top-8 PV surgery, and `81×` random zero-training `50M → 1M` coda graft).
+- **Zero-Gradient Weight-Space Editing, Latent Safety & White-Box Chess Networks:** MIT CSAIL's Weight-Space Editing / WSP motivates our zero-gradient `< 0.2%` surgery (`INTERP #10-v2`) as a controlled counterfactual against gradient PLN fine-tuning; `INTERP #11` & our Latent Oversight Circuit Breaker demonstrate causal localized monitoring (`95.3%` top-8 PV sufficiency) and unsupervised compute-saving blunder interception (`-39.5%` CP loss, beating Always-MCTS-16 at `3×` less compute).
+
+---
+
+## 10. Phase 3 & Phase 4 — Strict-FIDE Anti-Cheating Audit, `5 × 4` Iso-FLOP Pareto Law, Latent Safety & Platonic Distillation
+
+### 10.1 Pre-Publication Anti-Cheating Audit (`python-chess` `claim_draw=True` Footgun Catch) & Complete 9-Ladder Strict-FIDE `400`-Ply Table (`960` Games)
+
+Before publishing any ChessFM v2 match Elo, our forensic PGN replayer audited every historical Phase 1–2 game move-by-move and uncovered a subtle **`python-chess` evaluation footgun**:
+1. **`board.is_game_over(claim_draw=True)` triggers on 2-fold repetition:** Under `python-chess`, `claim_draw=True` calls `can_claim_threefold_repetition()`, which returns `True` if *any* legal reply could create a 3-fold repetition — even when the position has only occurred **twice** and the side to move has a **mate-in-1**! Similarly, `can_claim_fifty_moves()` fires at `halfmove_clock == 99`.
+2. **`max_plies = 160` early draw cap:** Adjudicating endgames as draws after 80 full moves artificially boosted underdog scores against stronger Stockfish anchors (`2800`/`3000`).
+3. **Fix & Full Replay:** We unified all 4 evaluation harnesses behind **`src/chessfm/eval/match_rules.py`** (`DEFAULT_MATCH_MAX_PLIES = 400`, `is_strict_game_over`, `strict_game_outcome` using `claim_draw=False` + explicit `board.is_repetition(3)` and `board.is_fifty_moves()` — verified `0` `claim_draw=True` occurrences repo-wide) and re-played all **`960` M4 games** (`112,722` plies) plus **`1,680` P4-A games** (`2,640` strict-FIDE `400`-ply games total).
+
+**M4 9-Ladder Forensic Audit (`results/phase3_clean_mcts_cpu/harvest/pooled_960g_forensic_audit.json`, Verdict: `PASS`):**
+- `960 / 960` games, `112,722` plies replayed, **`0` PGN errors**, **`0` illegal moves**, **`0` premature 2-fold draws**, **`0` premature 50-move draws**, **`0` result mismatches**, exact **`50/50` White/Black balance** across all `9` ladders & `36` anchors.
+- Terminations: **`802` checkmates (`83.54%`)**, `77` actual 3-fold repetitions, `35` actual 50-move draws, `28` insufficient material, `17` stalemates, **`1` genuine `400`-ply cap** (`mcts_loop_50m_r8_n16` vs SF `2400`).
+
+| Ladder | Model (`Params`) | Search Budget | Games | W–D–L (`Score%`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | **Strict-FIDE `400`-Ply BT Elo (`95% CI`)** | `SE` | Gain vs `nodes=1` | Historical Pre-Audit (`claim_draw=True`/`160p`) |
+|---|---|---|---:|---:|---|---:|---:|---:|---:|
+| 1 | **`LoopChess-1M`** (`928K`, `R=8`) | `nodes=1` | `160` | `63–35–62` (`50.31%`) | `(15, 15, 23, 8, 19)` | **`2103.03`** `[2042.30, 2169.95]` | `33.00` | `—` | *`2182.26` (`-79.23`)* |
+| 2 | **`LoopChess-1M`** (`928K`, `R=8`) | `MCTS-16` | `80` | `25–8–47` (`36.25%`) | `(16, 5, 10, 3, 6)` | **`2164.52`** `[2056.90, 2263.62]` | `51.96` | `+61.49` | *`2481.83` (`-317.31`)* |
+| 3 | **`LoopChess-1M`** (`928K`, `R=8`) | `MCTS-64` | `80` | `48–5–27` (`63.12%`) | `(4, 2, 17, 3, 14)` | **`2429.12`** `[2348.55, 2514.87]` | `42.45` | **`+326.09`** | *N/A (new)* |
+| 4 | **`LoopChess-50M`** (`40.82M`, `R=8`) | `nodes=1` | `160` | `71–33–56` (`54.69%`) | `(14, 13, 18, 14, 21)` | **`2291.21`** `[2217.14, 2360.81]` | `36.42` | `—` | *`2316.09` (`-24.88`)* |
+| 5 | **`LoopChess-50M`** (`40.82M`, `R=8`) | `MCTS-16` | `80` | `22–11–47` (`34.38%`) | `(15, 7, 11, 2, 5)` | **`2545.25`** `[2478.18, 2608.47]` | `33.43` | `+254.04` | *`2663.62` (`-118.37`)* |
+| 6 | **`LoopChess-50M`** (`40.82M`, `R=8`) | `MCTS-64` | `80` | `26–13–41` (`40.62%`) | `(15, 6, 5, 7, 7)` | **`2608.47`** `[2538.59, 2669.70]` | `34.73` | **`+317.26`** | *`2748.55` (`-140.08`)* |
+| 7 | **Dense `scale_50m`** (`58.18M`) | `nodes=1` | `160` | `90–25–45` (`64.06%`) | `(13, 2, 19, 19, 27)` | **`2401.14`** `[2331.54, 2471.92]` | `35.32` | `—` | *`2374.18` (`+26.96`)* |
+| 8 | **Dense `scale_50m`** (`58.18M`) | `MCTS-16` | `80` | `22–15–43` (`36.88%`) | `(16, 8, 4, 5, 7)` | **`2570.88`** `[2512.35, 2626.98]` | `29.36` | `+169.74` | *`2687.89` (`-117.01`)* |
+| 9 | **Dense `scale_50m`** (`58.18M`) | `MCTS-64` | `80` | `37–13–30` (`54.37%`) | `(10, 4, 8, 5, 13)` | **`2742.46`** `[2681.83, 2803.97]` | `32.06` | **`+341.32`** | *`2760.76` (`-18.30`)* |
+
+---
+
+### 10.2 Phase 4-A — `LoopChess-1M` `MCTS-256` (`2694.37` Elo) & `5 × 4` Iso-FLOP Pareto Law (`1,680` Strict-FIDE Games)
+
+To map the exact **Latent Thinking Loops (`R`) vs. Explicit Tree Search (`N`) Iso-FLOP Pareto Law** on a single model (`LoopChess-1M`, `928,291` params, `53.5352 + 69.2060 × R` MFLOPs/eval), we played **`1,680` strict-FIDE `400`-ply games** (`84` PGNs: `1,600` Gumbel MCTS games across the `5 × 4` grid `R ∈ {1, 2, 4, 8, 12} × N ∈ {1, 4, 16, 64}` at `80` color-balanced games/cell + `80` PUCT `MCTS-256` games at `R=8`; `results/phase4_mcts256_pareto/harvest/p4a_loop1m_1680g_forensic_summary.json`).
+
+- **Forensic Audit (`PASS`):** `1,680 / 1,680` games replayed, **`1,491` checkmates (`88.8%`)**, `78` actual 3-fold, `48` 50-move, `33` insufficient material, `29` stalemates, `1` genuine `400`-ply cap, **`0` illegal moves / premature 2-fold / hm99 / result mismatches / color imbalances**.
+- **Headline Sub-1MB `MCTS-256` Milestone:** **`LoopChess-1M` (`928K` params / `799.5 KB` INT4) `R=8` `MCTS-256`** reaches **`2694.37` `[2641.87, 2750.35]`** (`SE = 28.97`, `50W–11D–19L = 69.38%`: `95.0%` vs SF `2200`, `87.5%` vs SF `2400`, **`80.0%` vs SF `2600`**, `15.0%` vs SF `2800`; `69` checkmates, `0` caps; `155.439` nominal / `91.353` empirical GFLOPs/move with `41.23%` TT reuse).
+
+#### A. Complete `5 × 4` Iso-FLOP Grid (`1,600` Games, Strict-FIDE `400`-Ply BT Elo; `*` = Pareto Frontier under Both Nominal & Empirical FLOPs)
+
+| Loops `R` \ Search `N` | `N = 1` (Nom / Emp GF) | `N = 4` (Nom / Emp GF) | `N = 16` (Nom / Emp GF) | `N = 64` (Nom / Emp GF) | `N = 256` PUCT (Nom / Emp GF) |
+|---:|---:|---:|---:|---:|---:|
+| **`R = 1`** | **`1492.02`**\* (`0.123` / `0.123`) | `1564.52` (`0.491` / `0.469`) | `1507.41` (`1.964` / `1.692`) | `1951.71` (`7.855` / `6.291`) | — |
+| **`R = 2`** | **`1839.24`**\* (`0.192` / `0.192`) | `1863.62` (`0.768` / `0.733`) | `1989.78` (`3.071` / `2.721`) | **`2287.89`**\* (`12.285` / `9.776`) | — |
+| **`R = 4`** | **`1906.06`**\* (`0.330` / `0.330`) | **`2142.46`**\* (`1.321` / `1.251`) | `2202.26` (`5.286` / `4.632`) | **`2467.78`**\* (`21.143` / `17.026`) | — |
+| **`R = 8`** | **`1989.78`**\* (`0.607` / `0.607`) | **`2261.24`**\* (`2.429` / `2.307`) | `2239.24` (`9.715` / `8.591`) | **`2528.84`**\* (`38.860` / `31.688`) | **`2694.37`**\* (`155.439` / `91.353`) |
+| **`R = 12`** (`0/4` frontier) | `1945.25` (`0.884` / `0.884`) | `2130.30` (`3.536` / `3.355`) | `2220.82` (`14.144` / `12.538`) | `2480.98` (`56.576` / `46.321`) | — |
+
+#### B. Iso-FLOP Band Head-to-Head Law (Latent Loops vs. Explicit Search at Matched Compute)
+
+| Compute Band (Nom / Emp GF) | Comparison (`A` vs. `B`) | Elo `A` vs. Elo `B` | `ΔElo (A − B)` (`SE`) | `z`-score (`2`-sided `p`) | `95% CI` Disjoint? | FLOPs Ratio `A / B` (Nom / Emp) |
+|---|---|---:|---:|---:|:---:|---:|
+| **Band 1** (`0.61–0.88` / `0.61–0.88`) | `(R=8, N=1)` vs `(R=2, N=4)` | `1989.78` vs `1863.62` | **`+126.16`** (`68.99`) | `+1.829` (`p=0.0675`) | No | `0.791×` / `0.829×` (`-20.9%` / `-17.1%`) |
+| **Band 1** (`0.49–0.61`) | `(R=8, N=1)` vs `(R=1, N=4)` | `1989.78` vs `1564.52` | **`+425.26`** (`66.33`) | `+6.411` (**`p=1.44e-10`**) | **Yes** | `1.237×` / `1.296×` |
+| **Band 2** (`2.43–3.54` / `2.31–3.36`) | **`(R=8, N=4)` vs `(R=2, N=16)`** | **`2261.24`** vs `1989.78` | **`+271.46`** (`71.58`) | **`+3.793`** (**`p=1.49e-4`**) | **Yes** | **`0.791×` / `0.848×` (`-20.9%` / `-15.2%`)** |
+| **Band 2** (`1.96–2.43`) | `(R=8, N=4)` vs `(R=1, N=16)` | `2261.24` vs `1507.41` | **`+753.83`** (`76.25`) | `+9.887` (**`p=4.76e-23`**) | **Yes** | `1.237×` / `1.363×` |
+| **Band 3** (`9.71–14.14` / `8.59–12.54`) | `(R=8, N=16)` vs `(R=2, N=64)` | `2239.24` vs `2287.89` | `-48.65` (`60.70`) | `-0.801` (`p=0.4229`) | No | `0.791×` / `0.879×` *(crossover)* |
+
+*Scaling Law Takeaway:* At low-to-medium compute (`<= 3.5 GFLOPs`), **investing FLOPs into recurrent latent loops (`R=8`) decisively dominates shallow search** (`+271.46` Elo at `-20.9%` nominal / `-15.2%` empirical FLOPs in Band 2, disjoint 95% CIs, `p=1.49e-4`). Beyond the `~10 GFLOPs` crossover (Band 3), explicit search (`N=64, 256`) unlocks deeper tactics — with the optimal recipe combining **both** full trained recurrence (`R=8`) AND tree search (`(R=8, N=64) = 2528.84`, `(R=8, N=256) = 2694.37`). Meanwhile, **`0 / 4` over-extrapolated `R=12` cells** reach the Pareto frontier under fixed-`R_train=8` weights.
+
+---
+
+### 10.3 `INTERP #11` — Latent Safety, Causal Reversal Faithfulness & Honest-GFLOP Adaptive Early Exit
+
+Implemented in `src/chessfm/interp/latent_safety.py` (`93%` cov) and executed across all 3 real-weight looped models (`LoopChess-1M`, `LoopChess-50M`, `LoopChess-50M-PLN`) at `$0.00` local CPU (`scripts/run_latent_safety.py`, `results/phase4_interp11_latent_safety/interp11_summary.json`; verified `0` overlap with WSP calib and `0` overlap with the `307` corpus-overlapping DeepMind puzzles):
+
+- **11B — Causal Faithfulness of Silent Loop Reversals (`k = 0` identity diff `<= 1.53e-5`, `k = 64` ceiling `= 1.000` across all cohorts):** When Loop `R` overturns Loop 1's blunder into Stockfish's best move, patching ONLY the **top-8 (`12.5%` board) unsupervised `‖h_R − h_1‖_2` squares** proves both causal sufficiency and necessity:
+
+| Model & Cohort (`k=8/64 = 12.5%` Board) | Reversals `n_rev / N` | **Top-8 Sufficiency** (`Rand-8` / `Bot-8`) | SUF Ratio & Exact McNemar `p` | **Top-8 Necessity** (`Rand-8` / `Bot-8`) | NEC Ratio & Exact McNemar `p` |
+|---|---:|---:|---|---:|---|
+| **`LoopChess-50M-PLN`** Puzzles (`R=12`) | `43 / 192` | **`95.3%`** (`24.7%` / `4.7%`) | `3.87×`, **`p = 1.16e-10`** | `69.8%` (`17.2%` / `0.0%`) | `4.05×`, `p = 4.02e-07` |
+| **`LoopChess-50M`** Puzzles (`R=8`) | `82 / 192` | **`91.5%`** (`23.2%` / `7.3%`) | `3.95×`, **`p = 2.71e-20`** | `67.1%` (`7.8%` / `0.0%`) | **`8.59×`**, `p = 5.55e-17` |
+| **`LoopChess-50M-PLN`** Puzzles (`R=8`) | `42 / 192` | **`90.5%`** (`22.9%` / `9.5%`) | `3.96×`, `p = 4.66e-10` | `71.4%` (`10.5%` / `2.4%`) | `6.82×`, `p = 1.86e-09` |
+| **`LoopChess-1M`** Puzzles (`R=8`) | `105 / 512` | **`84.8%`** (`21.9%` / `4.8%`) | `3.87×`, **`p = 3.31e-24`** | **`78.1%`** (`14.9%` / `0.0%`) | `5.26×`, `p = 3.39e-23` |
+| **`LoopChess-50M`** `val_shard` (`R=8`) | `59 / 192` | `74.6%` (`14.2%` / `3.4%`) | `5.24×`, `p = 5.00e-12` | **`81.4%`** (`14.9%` / `0.0%`) | `5.45×`, `p = 8.88e-14` |
+| **`LoopChess-1M`** `val_shard` (`R=8`) | `89 / 512` | `68.5%` (`22.0%` / `4.5%`) | `3.11×`, `p = 8.25e-14` | `69.7%` (`20.7%` / `2.2%`) | `3.37×`, `p = 4.02e-16` |
+
+- **11A — Pre-Move Blunder-Risk & Tactical-Difficulty Monitoring (5-Fold OOF, Zero Target Leakage):**
+  - Unsupervised pre-move uncertainty detects disjoint puzzle errors at **`0.869` AUROC (`LoopChess-1M`)**, **`0.910` (`LoopChess-50M`)**, and **`0.902` (`LoopChess-50M-PLN`)** (cutting errors `37.6%–59.8%` at 20% abstention) and separates hard (`>=1800`) vs easy (`<1200`) puzzles at **`0.845–0.905` AUROC**.
+  - On `LoopChess-1M` `bench200` `>=100cp` blunders, static softmax fails (`M0 = 0.4671`), whereas recurrent dynamics + WDL swing deliver **`+0.1525` OOF AUROC lift** (`M2 = 0.6195`, **`p = 0.0175`**; `wdl_value_swing` alone **`0.7051`**).
+  - *Honest nuance:* On general top-1 errors (`val_shard` & puzzles), final-loop softmax confidence already summarizes most uncertainty (`ΔAUROC ∈ [-0.031, +0.015]`), and Ouro's global-pooled halting gate `E[R]` alone is weak (`0.36–0.59` AUROC).
+- **11C — Honest-GFLOP Adaptive Early-Exit Pareto:** Zero-coda-overhead `ouro_cdf` saves **`+32.9%` true GFLOPs** (`35.7%` loops) at `100%` peak on `LoopChess-50M` disjoint puzzles and **`+19.3%` true GFLOPs** (`20.9%` loops) on `val_shard`; `state_rel_delta` saves **`+13.7%–18.0%` true GFLOPs** on `val_shard`, whereas intermediate-coda `policy_kl` loop savings often turn negative once coda FLOPs are charged honestly.
+
+---
+
+### 10.4 Latent Oversight Circuit Breaker (`src/chessfm/interp/circuit_breaker.py`)
+
+Wiring `INTERP #11`'s zero-label fast-pass (`<= R=8`, zero Stockfish/future-loop leakage) triggers directly into selective compute escalation (`scripts/run_circuit_breaker.py`, `results/phase4_circuit_breaker/circuit_breaker_summary.json`, `$0.00` CPU, `20` random seeds, `5,000` exact permutations):
+
+#### Mode B — `LoopChess-1M` (`R=8`: `nodes=1 → MCTS-16`) on `eval_benchmark_200.jsonl` (`N=200`, Exact Stockfish-16 d10 CP Loss)
+
+| Strategy / Escalation Budget | Escalated | Mean CP Loss ↓ | `>=100cp` Blunders ↓ | `>=200cp` Blunders ↓ | Top-1 Acc ↑ | Mean GFLOPs | Exact Perm `p` (`CP` / `b100`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Always-Fast (`p=0%`, `nodes=1`) | `0 / 200` | `37.135` | `22` (`11.0%`) | `9` (`4.5%`) | `44.0%` | `0.617` | `—` |
+| **CB `\|V_8 − V_1\|` (`p=10%`)** | `20 / 200` | `32.08` (`-13.6%`) | `17` (`-22.7%`) | `8` (`-11.1%`) | `46.0%` | `1.553` | `0.0768` / **`0.0040`** |
+| **CB `\|V_8 − V_1\|` (`p=20%`)** | `40 / 200` | `30.88` (`-16.8%`) | `15` (`-31.8%`) | `8` (`-11.1%`) | `47.0%` | `2.457` | `0.1168` / **`0.0034`** |
+| **CB `\|V_8 − V_1\|` (`p=30%`)** | `60 / 200` | **`22.45` (`-39.5%`)** | **`13` (`-40.9%`)** | **`6` (`-33.3%`)** | **`50.5%`** | **`3.381`** | **`0.0002`** / **`0.0016`** |
+| **Online 5-Fold Unlabeled CV (`30%`)** | `60 / 200` | **`21.87` (`-41.1%`)** | **`12` (`-45.5%`)** | **`6` (`-33.3%`)** | `50.0%` | `~3.38` | *(streaming `τ=0.0522±0.0026`)* |
+| **Always-MCTS-16 (`p=100%`)** | `200 / 200` | `26.43` (`-28.8%`) | `15` (`-31.8%`) | `8` (`-11.1%`) | `48.0%` | `9.978` | *(`3.0×` more compute!)* |
+| *Control:* Static `H(p_8)` (`p=30%`) | `60 / 200` | `35.21` (`-5.2%`) | `22` (**`0.0%`**) | `12` (`+33.3%` worse) | `44.5%` | `3.447` | `0.6013` / `0.8928` *(fails)* |
+
+- **Additional Verified Modes:** (1) On **`200` strictly disjoint DeepMind puzzles (`0` overlap)**, Mode B `final_policy_entropy` / `neg_top1_top2_margin` captures `60%–80%` of full MCTS-16 gains at `20%–30%` budget (`83.5%–85.5%`, `p <= 0.0010`) and **beats Always-MCTS-16 (`88.0%–88.5%` vs `87.5%`) at `50%` budget (`p = 0.0002`)**. (2) On **Mode A (`LoopChess-50M-PLN`, `R=8 → R=16`)**, `cb_wdl_entropy_rank_sum` @ `p=10%` (`28.05 GF`) captures `100%` of Always-R16's `>=200cp` reduction while beating Always-R16 on mean CP (`21.39` vs `21.82`, `perm_p = 0.0296`) and flipping blind `R=16` puzzle drift (`-0.5 pp`) into a **`+1.0 pp` gain (`85.0%`, `perm_p = 0.0210`)**.
+
+---
+
+### 10.5 Frozen Cross-Scale `50M → 1M` Platonic Alignment Map (`src/chessfm/chess_transformer/jax_tpu/platonic_distill.py`)
+
+To enable geometry-preserving cross-scale **Platonic Distillation** (`LoopChess-50M d=512 → LoopChess-1M d=128`) without learnable projection collapse, we fitted a frozen float64 per-loop semi-orthogonal Procrustes map (`(8, 128, 512)`) on `512` strictly disjoint training boards and audited it on `256` held-out validation boards (`results/phase4_platonic_map/platonic_map_audit.json`, `$0.00` CPU):
+
+- **3-Layer Zero-Leakage Guarantee:** `0.00%` overlap (`0` matches across 34-byte canonical keys, 4-field normalized FENs, and piece-placement FENs) between calibration (`512` boards) and all `100K` `val_shard.bin`, `56,858` DeepMind 10K puzzle keys, `eval_benchmark_200.jsonl`, and `N_test = 256`.
+- **Machine-Precision Orthogonality & Late-Loop Subspace Convergence:** `max ‖R_r R_rᵀ − I_128‖_F = 3.36e-14` (`<< 1e-12`); cross-loop subspace overlap rotates early (`overlap(R_1, R_8) = 0.7707`) and locks onto a nearly fixed late-loop Platonic subspace (`overlap(R_7, R_8) = 0.9986`).
+
+| Alignment Map (`N_test = 256`, `r = 1..8`) | Max `‖R Rᵀ − I_128‖_F` | Mean `L_platonic` RMS-MSE ↓ | Mean Held-Out `R²` ↑ | Mean Centered Cos ↑ | **Zero-Training `r=8` Coda Graft (Unmasked / Legal Top-1)** |
+|---|---:|---:|---:|---:|---:|
+| **Per-Loop Procrustes (`R_r`, primary `.npz`)** | **`3.36e-14`** | **`0.3735`** (`-56.7%` vs Rand) | **`+0.3913`** | **`+0.6365`** | **`31.64%`** (**`81×`** Rand) / **`32.42%`** |
+| **Shared-Loop Procrustes (`R`, ablation)** | `3.16e-14` | `0.4157` | `+0.2714` | `+0.6616` | `30.86%` / `32.03%` |
+| *Control:* 5-Seed Random Ortho (matched `α_r`) | `6.70e-15` | `0.8633 ± 0.0010` | `-0.4505 ± 0.0013` | `+0.0006 ± 0.0013` | `0.39%` / `13.28%` |
+| *Control:* Mean-only (`pred = μ_t`) | `N/A` | `0.6040` | `-0.0059` | `0.0000` | `0.00%` / `9.77%` *(oracle α)* |
+
 
 
 
