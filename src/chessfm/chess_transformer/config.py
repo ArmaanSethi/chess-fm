@@ -9,7 +9,17 @@ VALID_BIAS_TYPES = frozenset({"smolgen", "smolgen_gab", "gab", "bias64"})
 VALID_POLICY_HEAD_TYPES = frozenset({"spatial_unshared", "lc0_attn"})
 VALID_HISTORY_PLIES = frozenset({1, 8})
 VALID_LOOP_REGIMES = frozenset(
-    {"none", "ouro_halt", "huginn_dory", "mor_expert_choice", "uploop_loopres"}
+    {
+        "none",
+        "ouro_halt",
+        "huginn_dory",
+        "mor_expert_choice",
+        "uploop_loopres",
+        "gram_schmidt",
+        "loop_mup",
+        "arloop",
+        "mhc_loop",
+    }
 )
 VALID_INJECTION_TYPES = frozenset({"concat", "ortho_inj", "dory_ngpt"})
 
@@ -60,6 +70,12 @@ class ChessTransformerConfig:
     bptt_k: int = 4
     injection_type: str = "concat"
     mor_schedule: tuple[int, ...] = (64, 64, 32, 32, 16, 16, 8, 8)
+    # 2026 Architecture Shootout v2 regime hyperparameters (strictly flag-gated)
+    gs_alpha_init: float = 0.0
+    loop_mup_alpha: float | None = None
+    arloop_window: int = 4
+    mhc_streams: int = 2
+    mhc_sinkhorn_iters: int = 10
 
     def __post_init__(self) -> None:
         if self.d_model <= 0:
@@ -132,6 +148,14 @@ class ChessTransformerConfig:
             raise ValueError(
                 f"mor_schedule must be non-empty with values in [1, 64], got {self.mor_schedule}"
             )
+        if self.loop_mup_alpha is not None and self.loop_mup_alpha <= 0.0:
+            raise ValueError(f"loop_mup_alpha must be positive, got {self.loop_mup_alpha}")
+        if self.arloop_window < 1:
+            raise ValueError(f"arloop_window must be >= 1, got {self.arloop_window}")
+        if self.mhc_streams < 2:
+            raise ValueError(f"mhc_streams must be >= 2, got {self.mhc_streams}")
+        if self.mhc_sinkhorn_iters < 1:
+            raise ValueError(f"mhc_sinkhorn_iters must be >= 1, got {self.mhc_sinkhorn_iters}")
 
     @property
     def d_head(self) -> int:

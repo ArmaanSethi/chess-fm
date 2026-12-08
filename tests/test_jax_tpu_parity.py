@@ -2007,7 +2007,7 @@ class TestPhase2TPUHardeningAndLoop1M:
             )
             assert max(diffs) < 1e-5
 
-        # 2. Verify Gate K6 FP32 parity on loop_1m (PyTorch <-> Flax)
+        # 2. Verify Gate K6 FP32 parity on loop_1m (PyTorch <-> Flax) across all 5 heads + halt_probs
         torch.manual_seed(42)
         cfg_1m = get_config("loop_1m")
         pt_1m = LoopChessTransformer(cfg_1m).eval()
@@ -2026,9 +2026,23 @@ class TestPhase2TPUHardeningAndLoop1M:
         )
         with torch.no_grad():
             pt_out = pt_1m(torch.from_numpy(x_np), num_loops=cfg_1m.default_loops)
-        pt_pol = pt_out["policy_logits"].numpy()
-        fx_pol = np.asarray(flax_out["policy_logits"], dtype=np.float32)
-        assert float(np.max(np.abs(pt_pol - fx_pol))) < 1e-3
+        for head_key in (
+            "policy_logits",
+            "wdl_logits",
+            "hl_gauss_logits",
+            "mlh",
+            "pv_logits",
+            "halt_probs",
+        ):
+            pt_arr = pt_out[head_key].numpy()
+            fx_arr = np.asarray(flax_out[head_key], dtype=np.float32)
+            assert float(np.max(np.abs(pt_arr - fx_arr))) < 1e-3, f"Mismatch on {head_key}"
+        pt_pol = torch.from_numpy(pt_out["policy_logits"].numpy())
+        fx_pol = torch.from_numpy(np.asarray(flax_out["policy_logits"], dtype=np.float32))
+        log_p = torch.log_softmax(pt_pol, dim=-1)
+        log_q = torch.log_softmax(fx_pol, dim=-1)
+        mean_kl = float((log_p.exp() * (log_p - log_q)).sum(dim=-1).mean().item())
+        assert mean_kl < 1e-5
 
         # 3. Verify grad_accum_steps=2 matches grad_accum_steps=1 in make_sharded_train_step
         cfg_t = get_config("loop_tiny_test")
@@ -2041,10 +2055,24 @@ class TestPhase2TPUHardeningAndLoop1M:
         tx = build_jax_optimizer(tx_cfg, params0)
         opt0 = tx.init(params0)
         step1 = make_sharded_train_step(
-            mdl_t, tx, mesh, model_cfg=cfg_t, compute_dtype=jnp.float32, grad_accum_steps=1
+            mdl_t,
+            tx,
+            mesh,
+            model_cfg=cfg_t,
+            compute_dtype=jnp.float32,
+            grad_accum_steps=1,
+            ouro_beta=0.05,
+            deep_sup_weight=0.5,
         )
         step2 = make_sharded_train_step(
-            mdl_t, tx, mesh, model_cfg=cfg_t, compute_dtype=jnp.float32, grad_accum_steps=2
+            mdl_t,
+            tx,
+            mesh,
+            model_cfg=cfg_t,
+            compute_dtype=jnp.float32,
+            grad_accum_steps=2,
+            ouro_beta=0.05,
+            deep_sup_weight=0.5,
         )
         recs = np.zeros(4, dtype=train_jax.CHESSPOS64_DTYPE)
         recs["target_move"] = np.array([1, 2, 3, 4], dtype=np.uint16)
@@ -2058,3 +2086,1123 @@ class TestPhase2TPUHardeningAndLoop1M:
             jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), p1, p2)
         )
         assert max(p_diffs) < 1e-4
+
+        # 4. Real-JAX static-scan masked PLN (scan_loops=6, active_loops=4) matches fixed scan_loops=4
+        mdl_pln = build_flax_chess_transformer(
+            cfg_t, looped_mode=True, compute_dtype=jnp.float32, use_remat=True, scan_loops=6
+        )
+        mdl_fix4 = build_flax_chess_transformer(
+            cfg_t, looped_mode=True, compute_dtype=jnp.float32, use_remat=True, scan_loops=4
+        )
+        pln_step = make_sharded_train_step(
+            mdl_pln,
+            tx,
+            mesh,
+            model_cfg=cfg_t,
+            compute_dtype=jnp.float32,
+            grad_accum_steps=1,
+            ouro_beta=0.02,
+            deep_sup_weight=0.5,
+            dynamic_active_loops=True,
+        )
+        fix4_step = make_sharded_train_step(
+            mdl_fix4,
+            tx,
+            mesh,
+            model_cfg=cfg_t,
+            compute_dtype=jnp.float32,
+            grad_accum_steps=1,
+            ouro_beta=0.02,
+            deep_sup_weight=0.5,
+            dynamic_active_loops=False,
+        )
+        p_pln, _, m_pln = pln_step(params0, opt0, batch, jnp.asarray(4, dtype=jnp.int32))
+        p_fix4, _, m_fix4 = fix4_step(params0, opt0, batch)
+        assert abs(float(m_pln["loss"]) - float(m_fix4["loss"])) < 1e-4
+        assert abs(float(m_pln["mean_loops"]) - float(m_fix4["mean_loops"])) < 1e-4
+        pln_diffs = jax.tree_util.tree_leaves(
+            jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), p_pln, p_fix4)
+        )
+        assert max(pln_diffs) < 1e-4
+        # Exercise multiple active_loops values on the SAME compiled JIT step (zero recompilation)
+        p_cur, opt_cur = p_pln, opt0
+        for act_r in (3, 6, 5):
+            p_cur, opt_cur, m_cur = pln_step(
+                p_cur, opt_cur, batch, jnp.asarray(act_r, dtype=jnp.int32)
+            )
+            assert np.isfinite(float(m_cur["loss"]))
+            assert float(m_cur["mean_loops"]) <= float(act_r) + 1e-4
+
+
+# ===========================================================================
+# 7. Phase 4: Deep Supervision, Configurable Ouro Beta & Static-Scan PLN Parity
+# ===========================================================================
+
+
+class TestPhase4JaxPlnAndDeepSupParity:
+    def test_pln_deep_sup_ouro_beta_config_cli_and_sampler(self) -> None:
+        # Defaults remain 100% backward compatible
+        default_cfg = JAXTrainConfig()
+        assert default_cfg.ouro_beta == pytest.approx(0.01)
+        assert default_cfg.deep_sup_weight == pytest.approx(0.0)
+        assert default_cfg.horizon_sampling == "fixed"
+        assert default_cfg.pln_min_loops is None
+        assert default_cfg.pln_max_loops is None
+        assert default_cfg.pln_mean_loops is None
+        assert default_cfg.pln_sigma == pytest.approx(0.45)
+
+        # CLI flags parse cleanly and wire into JAXTrainConfig
+        parsed = parse_args(
+            [
+                "--preset",
+                "loop_1m",
+                "--looped",
+                "--deep-sup-weight",
+                "0.5",
+                "--ouro-beta",
+                "0.05",
+                "--pln-min-loops",
+                "4",
+                "--pln-max-loops",
+                "16",
+                "--pln-mean-loops",
+                "11.5",
+                "--pln-sigma",
+                "0.45",
+            ]
+        )
+        assert parsed.deep_sup_weight == pytest.approx(0.5)
+        assert parsed.ouro_beta == pytest.approx(0.05)
+        assert parsed.pln_min_loops == 4
+        assert parsed.pln_max_loops == 16
+        assert parsed.pln_mean_loops == pytest.approx(11.5)
+        assert parsed.pln_sigma == pytest.approx(0.45)
+
+        # Passing pln_min_loops + pln_max_loops auto-enables horizon_sampling='pln'
+        cfg_auto = JAXTrainConfig(
+            model_preset="loop_1m",
+            looped_mode=True,
+            deep_sup_weight=0.5,
+            ouro_beta=0.02,
+            pln_min_loops=4,
+            pln_max_loops=16,
+        )
+        assert cfg_auto.horizon_sampling == "pln"
+        assert cfg_auto.pln_mean_loops == pytest.approx(11.5)
+
+        # Passing horizon_sampling='pln' without explicit bounds defaults to [4..16], mean=11.5
+        cfg_pln_def = JAXTrainConfig(horizon_sampling="pln")
+        assert cfg_pln_def.pln_min_loops == 4
+        assert cfg_pln_def.pln_max_loops == 16
+        assert cfg_pln_def.pln_mean_loops == pytest.approx(11.5)
+
+        # Custom bounds midpoint mean default
+        cfg_mid = JAXTrainConfig(pln_min_loops=2, pln_max_loops=10)
+        assert cfg_mid.pln_mean_loops == pytest.approx(6.0)
+
+        # Validation guards
+        with pytest.raises(ValueError, match="ouro_beta"):
+            JAXTrainConfig(ouro_beta=-0.01)
+        with pytest.raises(ValueError, match="deep_sup_weight"):
+            JAXTrainConfig(deep_sup_weight=-0.1)
+        with pytest.raises(ValueError, match="deep_sup_weight"):
+            JAXTrainConfig(deep_sup_weight=1.1)
+        with pytest.raises(ValueError, match="horizon_sampling"):
+            JAXTrainConfig(horizon_sampling="invalid")
+        with pytest.raises(ValueError, match="must both be specified"):
+            JAXTrainConfig(pln_min_loops=4)
+        with pytest.raises(ValueError, match="Invalid PLN loop bounds"):
+            JAXTrainConfig(pln_min_loops=12, pln_max_loops=4)
+        with pytest.raises(ValueError, match="pln_sigma"):
+            JAXTrainConfig(pln_sigma=-0.1)
+        with pytest.raises(ValueError, match="pln_mean_loops"):
+            JAXTrainConfig(pln_mean_loops=0.0)
+
+        # Pure-NumPy PLN sampler bounds, determinism & empirical distribution
+        rng_a = np.random.default_rng(1234)
+        rng_b = np.random.default_rng(1234)
+        draws_a = [
+            train_jax.sample_pln_loops_np(
+                rng_a, mean_loops=11.5, sigma=0.45, min_loops=4, max_loops=16
+            )
+            for _ in range(1000)
+        ]
+        draws_b = [
+            train_jax.sample_pln_loops_np(
+                rng_b, mean_loops=11.5, sigma=0.45, min_loops=4, max_loops=16
+            )
+            for _ in range(1000)
+        ]
+        assert draws_a == draws_b
+        assert min(draws_a) >= 4
+        assert max(draws_a) <= 16
+        assert len(set(draws_a)) >= 10
+        assert 9.0 <= float(np.mean(draws_a)) <= 13.5
+
+        with pytest.raises(ValueError, match="mean_loops"):
+            train_jax.sample_pln_loops_np(rng_a, mean_loops=0.0)
+        with pytest.raises(ValueError, match="sigma"):
+            train_jax.sample_pln_loops_np(rng_a, sigma=-1.0)
+        with pytest.raises(ValueError, match="Invalid loop bounds"):
+            train_jax.sample_pln_loops_np(rng_a, min_loops=8, max_loops=4)
+
+    def test_deep_sup_weight_ouro_beta_and_masked_pln_loss_autograd_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify _compute_multitask_loss_jax matches PyTorch exact math & autograd across
+        deep_sup_weight, ouro_beta, and masked active_loops (including zero inactive gradients)."""
+        import torch.nn.functional as F
+
+        from chessfm.chess_transformer.heads import ChessMultiTaskLoss
+        from chessfm.chess_transformer.looped_model import compute_ouro_loss
+        from chessfm.chess_transformer.move_vocab import MOVE_FROM_SQ, MOVE_TO_SQ
+
+        def _t(x: Any) -> torch.Tensor:
+            if isinstance(x, _TorchArr):
+                return x.t
+            if isinstance(x, torch.Tensor):
+                return x
+            return torch.as_tensor(x)
+
+        class _TorchArr:
+            def __init__(self, t: torch.Tensor) -> None:
+                self.t = t
+
+            @property
+            def shape(self) -> tuple[int, ...]:
+                return tuple(self.t.shape)
+
+            @property
+            def ndim(self) -> int:
+                return int(self.t.ndim)
+
+            def astype(self, dtype: Any) -> _TorchArr:
+                return _TorchArr(self.t.to(dtype))
+
+            def squeeze(self, axis: int = -1) -> _TorchArr:
+                return _TorchArr(self.t.squeeze(axis))
+
+            def __getitem__(self, idx: Any) -> _TorchArr:
+                if isinstance(idx, _TorchArr):
+                    return _TorchArr(self.t[idx.t.long()])
+                if isinstance(idx, tuple):
+                    conv = tuple(v.t.long() if isinstance(v, _TorchArr) else v for v in idx)
+                    return _TorchArr(self.t[conv])
+                return _TorchArr(self.t[idx])
+
+            def __add__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t + _t(o))
+
+            def __radd__(self, o: Any) -> _TorchArr:
+                return _TorchArr(_t(o) + self.t)
+
+            def __sub__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t - _t(o))
+
+            def __rsub__(self, o: Any) -> _TorchArr:
+                return _TorchArr(_t(o) - self.t)
+
+            def __mul__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t * _t(o))
+
+            def __rmul__(self, o: Any) -> _TorchArr:
+                return _TorchArr(_t(o) * self.t)
+
+            def __truediv__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t / _t(o))
+
+            def __rtruediv__(self, o: Any) -> _TorchArr:
+                return _TorchArr(_t(o) / self.t)
+
+            def __neg__(self) -> _TorchArr:
+                return _TorchArr(-self.t)
+
+            def __lt__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t < _t(o))
+
+            def __gt__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t > _t(o))
+
+            def __ge__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t >= _t(o))
+
+            def __eq__(self, o: Any) -> Any:
+                return _TorchArr(self.t == _t(o))
+
+            def __and__(self, o: Any) -> _TorchArr:
+                return _TorchArr(self.t & _t(o))
+
+        class _TorchJnp:
+            float32 = torch.float32
+            int32 = torch.int32
+
+            @staticmethod
+            def asarray(x: Any, dtype: Any = None) -> _TorchArr:
+                ten = _t(x)
+                return _TorchArr(ten.to(dtype) if dtype is not None else ten)
+
+            @staticmethod
+            def arange(*args: Any, dtype: Any = None) -> _TorchArr:
+                return _TorchArr(torch.arange(*args, dtype=dtype))
+
+            @staticmethod
+            def linspace(start: float, stop: float, num: int, dtype: Any = None) -> _TorchArr:
+                return _TorchArr(torch.linspace(start, stop, num, dtype=dtype))
+
+            @staticmethod
+            def clip(x: Any, lo: Any, hi: Any) -> _TorchArr:
+                return _TorchArr(torch.clamp(_t(x), min=lo, max=hi))
+
+            @staticmethod
+            def stack(xs: Any, axis: int = 0) -> _TorchArr:
+                return _TorchArr(torch.stack([_t(x) for x in xs], dim=axis))
+
+            @staticmethod
+            def maximum(a: Any, b: Any) -> _TorchArr:
+                ta, tb = _t(a), _t(b)
+                if not isinstance(tb, torch.Tensor):
+                    tb = torch.as_tensor(tb, dtype=ta.dtype)
+                return _TorchArr(torch.maximum(ta, tb.to(ta.dtype)))
+
+            @staticmethod
+            def mean(x: Any, axis: Any = None, keepdims: bool = False) -> _TorchArr:
+                ten = _t(x)
+                if axis is None:
+                    return _TorchArr(ten.mean())
+                return _TorchArr(ten.mean(dim=axis, keepdim=keepdims))
+
+            @staticmethod
+            def sum(x: Any, axis: Any = None, keepdims: bool = False) -> _TorchArr:
+                ten = _t(x)
+                if axis is None:
+                    return _TorchArr(ten.sum())
+                return _TorchArr(ten.sum(dim=axis, keepdim=keepdims))
+
+            @staticmethod
+            def abs(x: Any) -> _TorchArr:
+                return _TorchArr(torch.abs(_t(x)))
+
+            @staticmethod
+            def exp(x: Any) -> _TorchArr:
+                return _TorchArr(torch.exp(_t(x)))
+
+            @staticmethod
+            def log(x: Any) -> _TorchArr:
+                return _TorchArr(torch.log(_t(x)))
+
+            @staticmethod
+            def log1p(x: Any) -> _TorchArr:
+                return _TorchArr(torch.log1p(_t(x)))
+
+            @staticmethod
+            def where(cond: Any, a: Any, b: Any) -> _TorchArr:
+                c = _t(cond).bool()
+                ta = _t(a)
+                tb = _t(b)
+                if ta.dtype != tb.dtype:
+                    if ta.is_floating_point() or tb.is_floating_point():
+                        ta = ta.float()
+                        tb = tb.float()
+                    else:
+                        tb = tb.to(ta.dtype)
+                return _TorchArr(torch.where(c, ta, tb))
+
+            @staticmethod
+            def argmax(x: Any, axis: int = -1) -> _TorchArr:
+                return _TorchArr(torch.argmax(_t(x), dim=axis).to(torch.int32))
+
+            @staticmethod
+            def any(x: Any, axis: int = -1) -> _TorchArr:
+                return _TorchArr(torch.any(_t(x).bool(), dim=axis))
+
+        class _TorchJax:
+            class nn:
+                @staticmethod
+                def log_softmax(x: Any, axis: int = -1) -> _TorchArr:
+                    return _TorchArr(F.log_softmax(_t(x), dim=axis))
+
+            class scipy:
+                class special:
+                    @staticmethod
+                    def erf(x: Any) -> _TorchArr:
+                        return _TorchArr(torch.erf(_t(x)))
+
+            class lax:
+                @staticmethod
+                def map(
+                    fn: Any, xs: dict[str, _TorchArr]
+                ) -> tuple[_TorchArr, dict[str, _TorchArr]]:
+                    r_len = next(iter(xs.values())).shape[0]
+                    losses_l = []
+                    comps_l = []
+                    for r in range(r_len):
+                        l_r, c_r = fn({k: _TorchArr(v.t[r]) for k, v in xs.items()})
+                        losses_l.append(l_r.t)
+                        comps_l.append(c_r)
+                    stacked_comps = {
+                        k: _TorchArr(torch.stack([c[k].t for c in comps_l], dim=0))
+                        for k in comps_l[0]
+                    }
+                    return _TorchArr(torch.stack(losses_l, dim=0)), stacked_comps
+
+                @staticmethod
+                def top_k(x: Any, k: int) -> tuple[_TorchArr, _TorchArr]:
+                    vals, idx = torch.topk(_t(x), k=k, dim=-1)
+                    return _TorchArr(vals), _TorchArr(idx.to(torch.int32))
+
+        class _TorchOptax:
+            @staticmethod
+            def softmax_cross_entropy_with_integer_labels(
+                logits: _TorchArr, labels: _TorchArr
+            ) -> _TorchArr:
+                return _TorchArr(F.cross_entropy(logits.t, labels.t.long(), reduction="none"))
+
+        tj, tjnp, toptax = _TorchJax(), _TorchJnp(), _TorchOptax()
+        monkeypatch.setattr(train_jax, "_require_jax_stack", lambda: (tj, tjnp, None, toptax))
+
+        torch.manual_seed(99)
+        cfg = get_config("loop_tiny_test")
+        model = LoopChessTransformer(cfg).eval()
+        bsz = 4
+        r_max = 6
+        x_in = torch.randn(bsz, 64, 112)
+        with torch.no_grad():
+            pt_full = model(x_in, num_loops=r_max, return_loop_outputs=True)
+
+        # Build matching batch targets for both PyTorch and JAX
+        target_move = torch.tensor([5, 19, 102, 333], dtype=torch.long)
+        cp_eval = torch.tensor([120, -45, 0, 410], dtype=torch.int16)
+        w_prob = torch.tensor([0.60, 0.30, 0.45, 0.85], dtype=torch.float32)
+        d_prob = torch.tensor([0.25, 0.30, 0.10, 0.10], dtype=torch.float32)
+        wdl_u16 = torch.stack([(w_prob * 65535.0).round(), (d_prob * 65535.0).round()], dim=-1).to(
+            torch.int32
+        )
+        wdl_pt = torch.stack(
+            [
+                wdl_u16[:, 0].float() / 65535.0,
+                wdl_u16[:, 1].float() / 65535.0,
+                (1.0 - (wdl_u16[:, 0] + wdl_u16[:, 1]).float() / 65535.0).clamp(0.0, 1.0),
+            ],
+            dim=-1,
+        )
+        mlh_plies = torch.tensor([18, 42, 255, 7], dtype=torch.long)
+        pv_moves = torch.tensor(
+            [[12, 34, 56], [78, 65535, 65535], [90, 91, 65535], [100, 101, 102]], dtype=torch.long
+        )
+
+        pt_targets = {
+            "target_move": target_move,
+            "cp_eval": cp_eval.float(),
+            "wdl_targets": wdl_pt,
+            "mlh_plies": mlh_plies,
+            "pv_moves": pv_moves,
+        }
+        jax_batch = {
+            "target_move": _TorchArr(target_move.to(torch.int32)),
+            "cp_eval": _TorchArr(cp_eval.to(torch.float32)),
+            "wdl_wd": _TorchArr(wdl_u16.to(torch.float32)),
+            "mlh_plies": _TorchArr(mlh_plies.to(torch.int32)),
+            "pv_moves": _TorchArr(pv_moves.to(torch.int32)),
+        }
+        pt_loss_fn = ChessMultiTaskLoss(cfg)
+        from_sq = _TorchArr(torch.tensor(MOVE_FROM_SQ, dtype=torch.int32))
+        to_sq = _TorchArr(torch.tensor(MOVE_TO_SQ, dtype=torch.int32))
+
+        def _make_stacked_out(
+            loop_outs: list[dict[str, torch.Tensor]],
+            halt_p: torch.Tensor,
+            *,
+            final_idx: int = -1,
+            requires_grad: bool = False,
+        ) -> tuple[dict[str, Any], list[dict[str, torch.Tensor]], torch.Tensor]:
+            cloned_loops: list[dict[str, torch.Tensor]] = []
+            for lo in loop_outs:
+                d = {}
+                for k in ("policy_logits", "hl_gauss_logits", "wdl_logits", "mlh", "pv_logits"):
+                    t = lo[k].detach().clone().float()
+                    if requires_grad:
+                        t.requires_grad_(True)
+                    d[k] = t
+                cloned_loops.append(d)
+            hp = halt_p.detach().clone().float()
+            if requires_grad:
+                hp.requires_grad_(True)
+            stacked = {
+                k: _TorchArr(torch.stack([d[k] for d in cloned_loops], dim=0))
+                for k in ("policy_logits", "hl_gauss_logits", "wdl_logits", "mlh", "pv_logits")
+            }
+            out_dict: dict[str, Any] = {
+                k: _TorchArr(cloned_loops[final_idx][k])
+                for k in ("policy_logits", "hl_gauss_logits", "wdl_logits", "mlh", "pv_logits")
+            }
+            out_dict["loop_outputs"] = stacked
+            out_dict["halt_probs"] = _TorchArr(hp)
+            return out_dict, cloned_loops, hp
+
+        # 1. Exact parity across deep_sup_weight in {0.0, 0.5, 1.0} and ouro_beta in {0.01, 0.05, 0.02}
+        losses_by_beta: dict[float, float] = {}
+        entropies_by_beta: dict[float, float] = {}
+        for ds_w in (0.0, 0.5, 1.0):
+            for beta in (0.01, 0.05, 0.02):
+                out_jax, cloned_loops, hp = _make_stacked_out(
+                    pt_full["loop_outputs"], pt_full["halt_probs"]
+                )
+                jax_total, jax_m = train_jax._compute_multitask_loss_jax(
+                    out_jax,
+                    jax_batch,
+                    hl_gauss_bins=cfg.hl_gauss_bins,
+                    hl_gauss_sigma=cfg.hl_gauss_sigma,
+                    mlh_max_plies=cfg.mlh_max_plies,
+                    pv_horizon=cfg.pv_horizon,
+                    move_from_sq=from_sq,
+                    move_to_sq=to_sq,
+                    jax=tj,
+                    jnp=tjnp,
+                    optax=toptax,
+                    ouro_beta=beta,
+                    deep_sup_weight=ds_w,
+                )
+                pt_loop_losses = [pt_loss_fn(lo, pt_targets)["loss"] for lo in cloned_loops]
+                pt_ouro, pt_om = compute_ouro_loss(pt_loop_losses, hp, beta=beta)
+                if ds_w > 0.0:
+                    pt_ds = 0.5 * torch.stack(pt_loop_losses).mean() + 0.5 * pt_loop_losses[-1]
+                    pt_total = (1.0 - ds_w) * pt_ouro + ds_w * pt_ds
+                else:
+                    pt_total = pt_ouro
+
+                assert abs(float(jax_total.t.item()) - float(pt_total.item())) < 1e-5
+                assert (
+                    abs(float(jax_m["ouro_entropy"].t.item()) - float(pt_om["entropy"].item()))
+                    < 1e-5
+                )
+                assert (
+                    abs(float(jax_m["mean_loops"].t.item()) - float(pt_om["mean_loops"].item()))
+                    < 1e-5
+                )
+                if ds_w == 0.0:
+                    losses_by_beta[beta] = float(jax_total.t.item())
+                    entropies_by_beta[beta] = float(jax_m["ouro_entropy"].t.item())
+
+        # Exact entropy regularization sensitivity to ouro_beta
+        expected_delta = -(0.05 - 0.01) * entropies_by_beta[0.01]
+        assert abs((losses_by_beta[0.05] - losses_by_beta[0.01]) - expected_delta) < 1e-6
+
+        # 2. deep_sup_weight=0.5 guarantees finite non-zero gradients across ALL loops even when
+        # halting collapses completely onto loop 0 (halt_probs = [1, 0, 0, 0, 0, 0])!
+        collapsed_hp = torch.zeros(bsz, r_max, dtype=torch.float32)
+        collapsed_hp[:, 0] = 1.0
+        out_ds, cloned_ds, hp_ds = _make_stacked_out(
+            pt_full["loop_outputs"], collapsed_hp, requires_grad=True
+        )
+        loss_ds, _ = train_jax._compute_multitask_loss_jax(
+            out_ds,
+            jax_batch,
+            hl_gauss_bins=cfg.hl_gauss_bins,
+            hl_gauss_sigma=cfg.hl_gauss_sigma,
+            mlh_max_plies=cfg.mlh_max_plies,
+            pv_horizon=cfg.pv_horizon,
+            move_from_sq=from_sq,
+            move_to_sq=to_sq,
+            jax=tj,
+            jnp=tjnp,
+            optax=toptax,
+            ouro_beta=0.05,
+            deep_sup_weight=0.5,
+        )
+        loss_ds.t.backward()
+        assert torch.isfinite(hp_ds.grad).all()
+        for r in range(r_max):
+            g_pol = cloned_ds[r]["policy_logits"].grad
+            assert g_pol is not None
+            assert torch.isfinite(g_pol).all()
+            assert float(g_pol.abs().max().item()) > 1e-6, f"Zero grad at loop {r}"
+
+        # 3. Masked active_loops in [1, 3, 4, 6]: exact parity with variable-length PyTorch +
+        # STRICT ZERO gradient into inactive loops r >= active_loops (zero NaN from 0*log(0)!)
+        for act_r in (1, 3, 4, 6):
+            with torch.no_grad():
+                pt_act = model(x_in, num_loops=act_r, return_loop_outputs=True)
+            padded_hp = torch.zeros(bsz, r_max, dtype=torch.float32)
+            padded_hp[:, :act_r] = pt_act["halt_probs"]
+
+            out_mask, cloned_mask, hp_mask = _make_stacked_out(
+                pt_full["loop_outputs"],
+                padded_hp,
+                final_idx=act_r - 1,
+                requires_grad=True,
+            )
+            jax_m_loss, jax_m_metrics = train_jax._compute_multitask_loss_jax(
+                out_mask,
+                jax_batch,
+                hl_gauss_bins=cfg.hl_gauss_bins,
+                hl_gauss_sigma=cfg.hl_gauss_sigma,
+                mlh_max_plies=cfg.mlh_max_plies,
+                pv_horizon=cfg.pv_horizon,
+                move_from_sq=from_sq,
+                move_to_sq=to_sq,
+                jax=tj,
+                jnp=tjnp,
+                optax=toptax,
+                ouro_beta=0.02,
+                deep_sup_weight=0.5,
+                active_loops=_TorchArr(torch.tensor(act_r, dtype=torch.int32)),
+            )
+
+            pt_act_losses = [pt_loss_fn(lo, pt_targets)["loss"] for lo in pt_act["loop_outputs"]]
+            pt_ouro_a, pt_om_a = compute_ouro_loss(pt_act_losses, pt_act["halt_probs"], beta=0.02)
+            pt_ds_a = 0.5 * torch.stack(pt_act_losses).mean() + 0.5 * pt_act_losses[-1]
+            pt_total_a = 0.5 * pt_ouro_a + 0.5 * pt_ds_a
+
+            assert abs(float(jax_m_loss.t.item()) - float(pt_total_a.item())) < 1e-5
+            assert (
+                abs(
+                    float(jax_m_metrics["mean_loops"].t.item())
+                    - float(pt_om_a["mean_loops"].item())
+                )
+                < 1e-5
+            )
+            assert (
+                abs(
+                    float(jax_m_metrics["ouro_entropy"].t.item()) - float(pt_om_a["entropy"].item())
+                )
+                < 1e-5
+            )
+
+            jax_m_loss.t.backward()
+            assert hp_mask.grad is not None and torch.isfinite(hp_mask.grad).all()
+            if act_r < r_max:
+                assert float(hp_mask.grad[:, act_r:].abs().max().item()) == 0.0
+            for r in range(r_max):
+                g_r = cloned_mask[r]["policy_logits"].grad
+                assert g_r is not None and torch.isfinite(g_r).all()
+                if r < act_r:
+                    assert float(g_r.abs().max().item()) > 1e-6
+                else:
+                    assert float(g_r.abs().max().item()) == 0.0, (
+                        f"Inactive loop {r} >= {act_r} received non-zero gradient!"
+                    )
+
+    def test_static_scan_masked_pln_and_loop_1m_gate_k6_cpu_parity(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Execute REAL FlaxLoopChessTransformer on CPU with .safetensors-loaded loop_1m
+        (928,291 params) weights & strict _FakeTracer (raising TracerArrayConversionError on
+        __array__): verifies Gate K6 PyTorch<->Flax logit parity across all 5 heads + halt_probs,
+        static-scan masked PLN parity at R in {4, 8, 12, 16}, and 0.00% puzzle exclusion."""
+        import chess
+
+        from chessfm.chess_transformer.data import encode_position_to_chesspos64, write_shard_atomic
+        from chessfm.chess_transformer.jax_tpu.train_jax import (
+            LocalShardBatchIterator,
+            board_to_chesspos64_key,
+            records_to_chesspos64_keys,
+        )
+
+        def _unwrap(obj: Any) -> Any:
+            if isinstance(obj, _StrictTracer):
+                return obj._arr
+            if isinstance(obj, tuple):
+                return tuple(_unwrap(v) for v in obj)
+            return obj
+
+        class _StrictTracer:
+            def __init__(self, arr: Any, dtype: Any = None) -> None:
+                self._arr = np.asarray(arr, dtype=dtype)
+
+            def __array__(self, *args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError("TracerArrayConversionError: __array__ called on traced array")
+
+            @property
+            def shape(self) -> tuple[int, ...]:
+                return self._arr.shape
+
+            @property
+            def dtype(self) -> Any:
+                return self._arr.dtype
+
+            @property
+            def ndim(self) -> int:
+                return self._arr.ndim
+
+            def astype(self, dtype: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr.astype(dtype))
+
+            def reshape(self, shape: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr.reshape(shape))
+
+            def squeeze(self, axis: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.squeeze(self._arr, axis=axis))
+
+            def __getitem__(self, idx: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr[_unwrap(idx)])
+
+            def __add__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr + _unwrap(o))
+
+            def __radd__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(_unwrap(o) + self._arr)
+
+            def __sub__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr - _unwrap(o))
+
+            def __rsub__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(_unwrap(o) - self._arr)
+
+            def __mul__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr * _unwrap(o))
+
+            def __rmul__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(_unwrap(o) * self._arr)
+
+            def __truediv__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr / _unwrap(o))
+
+            def __lt__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr < _unwrap(o))
+
+            def __le__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr <= _unwrap(o))
+
+            def __ge__(self, o: Any) -> _StrictTracer:
+                return _StrictTracer(self._arr >= _unwrap(o))
+
+            def __eq__(self, o: Any) -> Any:
+                return _StrictTracer(self._arr == _unwrap(o))
+
+        class _StrictJnp:
+            bfloat16 = np.float32
+            float32 = np.float32
+            int32 = np.int32
+
+            @staticmethod
+            def asarray(val: Any, dtype: Any = None) -> _StrictTracer:
+                return _StrictTracer(_unwrap(val), dtype=dtype)
+
+            @staticmethod
+            def arange(*args: Any, dtype: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.arange(*args, dtype=dtype))
+
+            @staticmethod
+            def zeros(shape: Any, dtype: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.zeros(shape, dtype=dtype))
+
+            @staticmethod
+            def ones(shape: Any, dtype: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.ones(shape, dtype=dtype))
+
+            @staticmethod
+            def zeros_like(x: Any) -> _StrictTracer:
+                return _StrictTracer(np.zeros_like(_unwrap(x)))
+
+            @staticmethod
+            def full(shape: Any, fill_value: Any, dtype: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.full(shape, fill_value, dtype=dtype))
+
+            @staticmethod
+            def clip(x: Any, lo: Any, hi: Any) -> _StrictTracer:
+                return _StrictTracer(np.clip(_unwrap(x), lo, hi))
+
+            @staticmethod
+            def mean(x: Any, axis: Any = None, keepdims: bool = False) -> _StrictTracer:
+                return _StrictTracer(np.mean(_unwrap(x), axis=axis, keepdims=keepdims))
+
+            @staticmethod
+            def sum(x: Any, axis: Any = None, keepdims: bool = False) -> _StrictTracer:
+                return _StrictTracer(np.sum(_unwrap(x), axis=axis, keepdims=keepdims))
+
+            @staticmethod
+            def square(x: Any) -> _StrictTracer:
+                return _StrictTracer(np.square(_unwrap(x)))
+
+            @staticmethod
+            def max(x: Any, axis: Any = None) -> _StrictTracer:
+                return _StrictTracer(np.max(_unwrap(x), axis=axis))
+
+            @staticmethod
+            def maximum(a: Any, b: Any) -> _StrictTracer:
+                return _StrictTracer(np.maximum(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def minimum(a: Any, b: Any) -> _StrictTracer:
+                return _StrictTracer(np.minimum(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def swapaxes(x: Any, a: int, b: int) -> _StrictTracer:
+                return _StrictTracer(np.swapaxes(_unwrap(x), a, b))
+
+            @staticmethod
+            def transpose(x: Any, axes: Any) -> _StrictTracer:
+                return _StrictTracer(np.transpose(_unwrap(x), axes))
+
+            @staticmethod
+            def einsum(eq: str, *ops: Any) -> _StrictTracer:
+                return _StrictTracer(np.einsum(eq, *(_unwrap(o) for o in ops)))
+
+            @staticmethod
+            def matmul(a: Any, b: Any) -> _StrictTracer:
+                return _StrictTracer(np.matmul(_unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def where(cond: Any, a: Any, b: Any) -> _StrictTracer:
+                return _StrictTracer(np.where(_unwrap(cond), _unwrap(a), _unwrap(b)))
+
+            @staticmethod
+            def stack(xs: Any, axis: int = 0) -> _StrictTracer:
+                return _StrictTracer(np.stack([_unwrap(x) for x in xs], axis=axis))
+
+            @staticmethod
+            def concatenate(xs: Any, axis: int = -1) -> _StrictTracer:
+                return _StrictTracer(np.concatenate([_unwrap(x) for x in xs], axis=axis))
+
+        class _StrictJax:
+            class lax:
+                @staticmethod
+                def rsqrt(x: Any) -> _StrictTracer:
+                    return _StrictTracer(1.0 / np.sqrt(_unwrap(x)))
+
+                @staticmethod
+                def stop_gradient(x: Any) -> Any:
+                    return x
+
+                @staticmethod
+                def top_k(x: Any, k: int) -> tuple[_StrictTracer, _StrictTracer]:
+                    arr = _unwrap(x)
+                    idx = np.argsort(-arr, axis=-1)[..., :k].astype(np.int32)
+                    vals = np.take_along_axis(arr, idx, axis=-1)
+                    return _StrictTracer(vals), _StrictTracer(idx)
+
+            class nn:
+                @staticmethod
+                def softmax(x: Any, axis: int = -1) -> _StrictTracer:
+                    arr = _unwrap(x).astype(np.float32)
+                    shifted = arr - np.max(arr, axis=axis, keepdims=True)
+                    exp_v = np.exp(shifted)
+                    return _StrictTracer(exp_v / np.sum(exp_v, axis=axis, keepdims=True))
+
+                @staticmethod
+                def sigmoid(x: Any) -> _StrictTracer:
+                    arr = _unwrap(x).astype(np.float32)
+                    return _StrictTracer(1.0 / (1.0 + np.exp(-arr)))
+
+        def _stack_tree(items: list[Any]) -> Any:
+            first = items[0]
+            if isinstance(first, _StrictTracer):
+                return _StrictTracer(np.stack([x._arr for x in items], axis=0))
+            if isinstance(first, tuple):
+                return tuple(_stack_tree([it[i] for it in items]) for i in range(len(first)))
+            if isinstance(first, dict):
+                return {k: _stack_tree([it[k] for it in items]) for k in first}
+            return items
+
+        active_params: dict[str, np.ndarray] = {}
+        scope_stack: list[str] = []
+
+        class _ScopedModule:
+            def __init__(self, *args: Any, name: str | None = None, **kwargs: Any) -> None:
+                self.name = name
+                self._parent_scope = tuple(scope_stack)
+                fields: list[str] = []
+                for cls in reversed(type(self).__mro__):
+                    if cls in (object, _ScopedModule):
+                        continue
+                    for fname in getattr(cls, "__annotations__", {}):
+                        if fname not in fields:
+                            fields.append(fname)
+                for fname, val in zip(fields, args, strict=False):
+                    setattr(self, fname, val)
+                for fname in fields[len(args) :]:
+                    if fname in kwargs:
+                        setattr(self, fname, kwargs.pop(fname))
+                    elif hasattr(type(self), fname):
+                        setattr(self, fname, getattr(type(self), fname))
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+                if hasattr(self, "setup") and callable(self.setup):
+                    if self.name is not None:
+                        scope_stack.append(self.name)
+                    try:
+                        self.setup()
+                    finally:
+                        if self.name is not None:
+                            scope_stack.pop()
+
+            def __init_subclass__(cls, **kwargs: Any) -> None:
+                super().__init_subclass__(**kwargs)
+                if "__call__" in cls.__dict__:
+                    orig_call = cls.__dict__["__call__"]
+
+                    def _wrapped_call(self: Any, *args: Any, **kw: Any) -> Any:
+                        saved = list(scope_stack)
+                        if self.name is not None:
+                            scope_stack[:] = [*self._parent_scope, self.name]
+                        try:
+                            return orig_call(self, *args, **kw)
+                        finally:
+                            scope_stack[:] = saved
+
+                    cls.__call__ = _wrapped_call  # type: ignore[method-assign]
+
+            def is_initializing(self) -> bool:
+                return False
+
+            def param(
+                self,
+                name: str,
+                init_fn: Any,
+                shape: tuple[int, ...],
+                dtype: Any = np.float32,
+            ) -> np.ndarray:
+                del init_fn, dtype
+                key = ".".join((*scope_stack, name))
+                arr = active_params[key]
+                assert arr.shape == shape, f"Shape mismatch on {key}: {arr.shape} != {shape}"
+                # Return raw np.ndarray to catch any tracer-indexing regressions
+                return arr
+
+        class _ScopedDense:
+            def __init__(
+                self,
+                features: int,
+                use_bias: bool = True,
+                name: str | None = None,
+                **kwargs: Any,
+            ) -> None:
+                self.features = features
+                self.use_bias = use_bias
+                self.name = name
+                self.dtype = kwargs.get("dtype", np.float32)
+
+            def __call__(self, x: Any) -> _StrictTracer:
+                arr = _unwrap(x).astype(np.float32)
+                prefix = (*scope_stack, self.name) if self.name is not None else tuple(scope_stack)
+                kernel = active_params[".".join((*prefix, "kernel"))].astype(np.float32)
+                out = arr @ kernel
+                if self.use_bias:
+                    bias = active_params[".".join((*prefix, "bias"))].astype(np.float32)
+                    out = out + bias
+                return _StrictTracer(out.astype(self.dtype))
+
+        class _ScopedEmbed:
+            def __init__(
+                self,
+                num_embeddings: int,
+                features: int,
+                name: str | None = None,
+                **kwargs: Any,
+            ) -> None:
+                del num_embeddings, features
+                self.name = name
+                self.dtype = kwargs.get("dtype", np.float32)
+
+            def __call__(self, idx: Any) -> _StrictTracer:
+                prefix = (*scope_stack, self.name) if self.name is not None else tuple(scope_stack)
+                table = active_params[".".join((*prefix, "embedding"))].astype(np.float32)
+                return _StrictTracer(table[_unwrap(idx)].astype(self.dtype))
+
+        class _FakeInit:
+            ones = staticmethod(lambda *a, **kw: None)
+            zeros = staticmethod(lambda *a, **kw: None)
+            normal = staticmethod(lambda stddev=0.02: lambda *a, **kw: None)
+            lecun_normal = staticmethod(lambda: lambda *a, **kw: None)
+
+        class _ScopedNn:
+            Module = _ScopedModule
+            Dense = _ScopedDense
+            Embed = _ScopedEmbed
+            initializers = _FakeInit()
+
+            @staticmethod
+            def compact(fn: Any) -> Any:
+                return fn
+
+            @staticmethod
+            def silu(x: Any) -> _StrictTracer:
+                arr = _unwrap(x).astype(np.float32)
+                return _StrictTracer(arr / (1.0 + np.exp(-arr)))
+
+            @staticmethod
+            def remat(fn: Any, **kwargs: Any) -> Any:
+                del kwargs
+                return fn
+
+            @staticmethod
+            def scan(fn: Any, **kwargs: Any) -> Any:
+                del kwargs
+
+                def _run(mdl: Any, carry: Any, xs: Any) -> tuple[Any, Any]:
+                    xs_arr = _unwrap(xs)
+                    outs: list[Any] = []
+                    for i in range(xs_arr.shape[0]):
+                        carry, y = fn(
+                            mdl, carry, _StrictTracer(np.asarray(xs_arr[i], dtype=np.int32))
+                        )
+                        outs.append(y)
+                    return carry, _stack_tree(outs)
+
+                return _run
+
+        monkeypatch.setattr(
+            train_jax,
+            "_require_jax_stack",
+            lambda: (_StrictJax(), _StrictJnp(), _ScopedNn(), None),
+        )
+
+        # 1. Warm-start LoopChess-1M (928,291 params) from .safetensors -> Gate K6 parity!
+        torch.manual_seed(2026)
+        cfg_1m = get_config("loop_1m")
+        pt_1m = LoopChessTransformer(cfg_1m).eval()
+        assert pt_1m.parameter_count() == 928_291
+
+        flax_flat = pytorch_to_flax_state_dict(
+            {k: v.detach().cpu().numpy() for k, v in pt_1m.state_dict().items()}
+        )
+        ckpt_path = tmp_path / "loop_1m_warmstart.safetensors"
+        export_flax_to_safetensors(flax_flat, ckpt_path, metadata={"preset": "loop_1m"})
+        loaded_tree = load_safetensors_as_flax_tree(ckpt_path, as_jax=False)
+        loaded_flat = train_jax._flatten_param_tree(loaded_tree["params"])
+        active_params.clear()
+        active_params.update(loaded_flat)
+
+        x_np = np.random.default_rng(17).standard_normal((2, 64, 112)).astype(np.float32)
+        x_traced = _StrictTracer(x_np)
+
+        # Build static-R_max=16 PLN FlaxLoopChessTransformer on loop_1m (ZERO recompilation!)
+        flax_1m_pln = build_flax_chess_transformer(
+            cfg_1m, looped_mode=True, compute_dtype=np.float32, use_remat=True, scan_loops=16
+        )
+
+        for act_r in (4, 8, 12, 16):
+            fx_out = flax_1m_pln(
+                x_traced,
+                return_all_loops=True,
+                train=True,
+                active_loops=_StrictTracer(np.asarray(act_r, dtype=np.int32)),
+            )
+            with torch.no_grad():
+                pt_out = pt_1m(torch.from_numpy(x_np), num_loops=act_r, return_loop_outputs=True)
+
+            # Exact parity across all 5 heads
+            for hkey in ("policy_logits", "wdl_logits", "hl_gauss_logits", "mlh", "pv_logits"):
+                diff = float(np.max(np.abs(fx_out[hkey]._arr - pt_out[hkey].numpy())))
+                assert diff < 1e-4, f"loop_1m R={act_r} {hkey} max_abs_diff={diff}"
+
+            # Tight Gate K6 policy KL < 1e-6
+            pt_pol = pt_out["policy_logits"]
+            fx_pol = torch.from_numpy(fx_out["policy_logits"]._arr)
+            lp = torch.log_softmax(pt_pol, dim=-1)
+            lq = torch.log_softmax(fx_pol, dim=-1)
+            kl = float((lp.exp() * (lp - lq)).sum(dim=-1).mean().item())
+            assert kl < 1e-6, f"loop_1m R={act_r} policy KL={kl}"
+
+            # Exact halt_probs masking: [:act_r] matches PyTorch, [act_r:] is strictly 0.0
+            hp_fx = fx_out["halt_probs"]._arr
+            hp_pt = pt_out["halt_probs"].numpy()
+            assert hp_fx.shape == (2, 16)
+            assert float(np.max(np.abs(hp_fx[:, :act_r] - hp_pt))) < 1e-5
+            if act_r < 16:
+                assert float(np.max(np.abs(hp_fx[:, act_r:]))) == 0.0
+            assert np.allclose(hp_fx.sum(axis=-1), 1.0, atol=1e-5)
+
+        # Also verify eval/no-coda path with active_loops + huginn_dory & uploop_loopres masked scans
+        fx_eval8 = flax_1m_pln(
+            x_traced,
+            return_all_loops=False,
+            train=False,
+            active_loops=_StrictTracer(np.asarray(8, dtype=np.int32)),
+        )
+        with torch.no_grad():
+            pt_eval8 = pt_1m(torch.from_numpy(x_np), num_loops=8)
+        assert (
+            float(
+                np.max(np.abs(fx_eval8["policy_logits"]._arr - pt_eval8["policy_logits"].numpy()))
+            )
+            < 1e-4
+        )
+
+        for alt_regime in ("huginn_dory", "uploop_loopres"):
+            cfg_alt = replace(
+                get_config("loop_tiny_test"),
+                bias_type="gab",
+                loop_regime=alt_regime,
+                default_loops=2,
+                max_loops=8,
+            )
+            pt_alt = LoopChessTransformer(cfg_alt).eval()
+            active_params.clear()
+            active_params.update(
+                pytorch_to_flax_state_dict(
+                    {k: v.detach().cpu().numpy() for k, v in pt_alt.state_dict().items()}
+                )
+            )
+            fx_alt = build_flax_chess_transformer(
+                cfg_alt, looped_mode=True, compute_dtype=np.float32, use_remat=True, scan_loops=6
+            )
+            out_alt = fx_alt(
+                x_traced,
+                return_all_loops=False,
+                train=False,
+                active_loops=_StrictTracer(np.asarray(3, dtype=np.int32)),
+            )
+            with torch.no_grad():
+                pt_alt_out = pt_alt(torch.from_numpy(x_np), num_loops=3)
+            assert (
+                float(
+                    np.max(
+                        np.abs(out_alt["policy_logits"]._arr - pt_alt_out["policy_logits"].numpy())
+                    )
+                )
+                < 1e-4
+            )
+
+        # 2. Verify 0.00% DeepMind puzzle exclusion across multi-shard loop_1m data stream
+        puz_fens = [
+            ("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "e7e5 g1f3"),
+            ("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", "f1b5 a7a6"),
+        ]
+        puz_csv = tmp_path / "deepmind_puzzles.csv"
+        lines = ["PuzzleId,Rating,PGN,Solution,FEN,Moves"]
+        puz_keys_set: set[bytes] = set()
+        puz_recs = []
+        for idx_p, (pfen, pmoves) in enumerate(puz_fens):
+            lines.append(f"dm{idx_p},1800,,,{pfen},{pmoves}")
+            b = chess.Board(pfen)
+            puz_keys_set.add(board_to_chesspos64_key(b, legal_ep_only=False))
+            puz_keys_set.add(board_to_chesspos64_key(b, legal_ep_only=True))
+            mv_list = pmoves.split()
+            puz_recs.append(encode_position_to_chesspos64(pfen, mv_list[0], cp_eval=100))
+            b.push_uci(mv_list[0])
+            puz_keys_set.add(board_to_chesspos64_key(b, legal_ep_only=True))
+            puz_recs.append(encode_position_to_chesspos64(b.fen(), mv_list[1], cp_eval=-100))
+        puz_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        clean_fen = "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1"
+        clean_recs = [
+            encode_position_to_chesspos64(clean_fen, "e7e5", cp_eval=42) for _ in range(12)
+        ]
+        shards_dir = tmp_path / "shards_p4"
+        shards_dir.mkdir()
+        write_shard_atomic(
+            np.concatenate([*puz_recs, *clean_recs[:6]]), shards_dir / "shard_000.bin"
+        )
+        write_shard_atomic(
+            np.concatenate([*puz_recs, *clean_recs[6:]]), shards_dir / "shard_001.bin"
+        )
+
+        it = LocalShardBatchIterator(
+            shards_dir,
+            seed=42,
+            block_records=16,
+            ring_buffer_records=32,
+            exclude_puzzles_csv=puz_csv,
+        )
+        seen_overlap = 0
+        total_seen = 0
+        for batch_recs in it.iter_batches(batch_size=8, num_steps=10):
+            keys = records_to_chesspos64_keys(batch_recs)
+            for k in keys:
+                total_seen += 1
+                if k.tobytes() in puz_keys_set:
+                    seen_overlap += 1
+        assert total_seen == 80
+        assert seen_overlap == 0
+        assert it.excluded_records_dropped >= 8

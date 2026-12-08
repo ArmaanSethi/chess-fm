@@ -182,6 +182,130 @@ class LoopInputInjector(nn.Module):
         return F.normalize(mixed, dim=-1, eps=1e-6).to(h.dtype)
 
 
+OURO_SUPERVISED_REGIMES = frozenset({"ouro_halt", "gram_schmidt", "loop_mup", "arloop", "mhc_loop"})
+
+
+def sinkhorn_knopp(
+    logits: torch.Tensor,
+    n_iters: int = 10,
+    eps: float = 1e-8,
+) -> torch.Tensor:
+    """Project unconstrained ``(..., K, K)`` logits onto doubly-stochastic matrices.
+
+    Performs alternating log-domain row and column normalizations via ``logsumexp``
+    in FP32 onto the Birkhoff polytope so every entry is non-negative and every
+    row/column sums to 1 (spectral norm ``<= 1``; DeepSeek mHC, arXiv:2512.24880),
+    eliminating underflow and NaN gradients even at extreme logit gaps.
+    """
+    del eps  # Retained for signature backward compatibility; log-domain needs no eps.
+    if n_iters < 1:
+        raise ValueError(f"n_iters must be >= 1, got {n_iters}")
+    log_p = logits.float()
+    for _ in range(n_iters):
+        log_p = log_p - torch.logsumexp(log_p, dim=-1, keepdim=True)
+        log_p = log_p - torch.logsumexp(log_p, dim=-2, keepdim=True)
+    return torch.exp(log_p)
+
+
+class ARLoopDepthAttention(nn.Module):
+    """Causal sliding-window depth attention over the last ``W`` loop states (arXiv:2611.05234).
+
+    Uses a static FIFO ring buffer ``history`` of shape ``(B, W, 64, d)`` where slot
+    ``W - 1`` holds the current state ``h_r``, masking slots earlier than loop 0 so
+    there is strictly zero future-loop leakage and 100% static shapes for XLA ``nn.scan``.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        window_size: int = 4,
+        residual_std: float = 0.02,
+    ) -> None:
+        super().__init__()
+        if window_size < 1:
+            raise ValueError(f"window_size must be >= 1, got {window_size}")
+        self.d_model = d_model
+        self.window_size = window_size
+        self.d_attn = max(1, d_model // 4)
+        self.norm = RMSNorm(d_model)
+        self.q_proj = nn.Linear(d_model, self.d_attn, bias=False)
+        self.k_proj = nn.Linear(d_model, self.d_attn, bias=False)
+        self.v_proj = nn.Linear(d_model, self.d_attn, bias=False)
+        self.o_proj = nn.Linear(self.d_attn, d_model, bias=False)
+        nn.init.normal_(self.o_proj.weight, std=residual_std)
+
+    def forward(
+        self,
+        h: torch.Tensor,
+        history: torch.Tensor,
+        loop_idx: int,
+    ) -> torch.Tensor:
+        w = history.shape[1]
+        h_norm = self.norm(h)
+        hist_norm = self.norm(history)
+        q = self.q_proj(h_norm)  # (B, 64, d_attn)
+        k = self.k_proj(hist_norm)  # (B, W, 64, d_attn)
+        v = self.v_proj(hist_norm)  # (B, W, 64, d_attn)
+
+        scores = torch.einsum("bsd,bwsd->bsw", q.float(), k.float()) * (self.d_attn**-0.5)
+        slot_idx = torch.arange(w, device=h.device)
+        valid_mask = slot_idx >= (w - 1 - loop_idx)
+        scores = scores.masked_fill(~valid_mask.view(1, 1, w), -1e9)
+        attn = torch.softmax(scores, dim=-1).to(v.dtype)
+        ctx = torch.einsum("bsw,bwsd->bsd", attn, v)
+        return h + self.o_proj(ctx)
+
+
+class MHCLoopMixer(nn.Module):
+    """Manifold-constrained Hyper-Connection (mHC) multi-stream mixer (arXiv:2512.24880).
+
+    Maintains ``K`` parallel residual streams ``(B, K, 64, d)`` mixed at each loop step
+    by a doubly-stochastic ``K x K`` Sinkhorn-Knopp matrix (spectral norm ``<= 1``),
+    while reading a single convex-combined stream into the shared core blocks to stay
+    iso-FLOP with single-stream looping.
+    """
+
+    def __init__(self, num_streams: int = 2, sinkhorn_iters: int = 10) -> None:
+        super().__init__()
+        if num_streams < 2:
+            raise ValueError(f"num_streams must be >= 2, got {num_streams}")
+        if sinkhorn_iters < 1:
+            raise ValueError(f"sinkhorn_iters must be >= 1, got {sinkhorn_iters}")
+        self.num_streams = num_streams
+        self.sinkhorn_iters = sinkhorn_iters
+        self.res_logits = nn.Parameter(2.0 * torch.eye(num_streams, dtype=torch.float32))
+        self.pre_logits = nn.Parameter(torch.zeros(num_streams, dtype=torch.float32))
+        self.post_logits = nn.Parameter(torch.zeros(num_streams, dtype=torch.float32))
+        self.out_logits = nn.Parameter(torch.zeros(num_streams, dtype=torch.float32))
+
+    def mixing_matrix(self) -> torch.Tensor:
+        """Return the current ``(K, K)`` doubly-stochastic Sinkhorn-Knopp mixing matrix."""
+        return sinkhorn_knopp(self.res_logits, n_iters=self.sinkhorn_iters)
+
+    def mix_and_read(self, streams: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Mix ``K`` streams via doubly-stochastic ``H_res`` and read single-stream core input."""
+        h_res = self.mixing_matrix()
+        w_pre = torch.softmax(self.pre_logits.float(), dim=0)
+        streams_f = streams.float()
+        mixed = torch.einsum("ij,bjsd->bisd", h_res, streams_f).to(streams.dtype)
+        h_in = torch.einsum("k,bksd->bsd", w_pre, streams_f).to(streams.dtype)
+        return mixed, h_in
+
+    def write_and_readout(
+        self,
+        mixed_streams: torch.Tensor,
+        delta: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Write core delta into all ``K`` streams and collapse to a single readout state."""
+        w_post = 2.0 * torch.sigmoid(self.post_logits.float())
+        w_out = torch.softmax(self.out_logits.float(), dim=0)
+        streams_next = (
+            mixed_streams.float() + torch.einsum("k,bsd->bksd", w_post, delta.float())
+        ).to(mixed_streams.dtype)
+        h_out = torch.einsum("k,bksd->bsd", w_out, streams_next.float()).to(mixed_streams.dtype)
+        return streams_next, h_out
+
+
 class LoopChessTransformer(nn.Module):
     """Weight-tied Looped 64-Square Bidirectional Chess Transformer (Track A-Loop)."""
 
@@ -229,7 +353,7 @@ class LoopChessTransformer(nn.Module):
         # Regime-specific modules
         self.halting_gate: LearnedHaltingGate | None = (
             LearnedHaltingGate(config.d_model, fp32_precision=config.fp32_embed_and_heads)
-            if config.loop_regime == "ouro_halt"
+            if config.loop_regime in OURO_SUPERVISED_REGIMES
             else None
         )
         self.input_injector: LoopInputInjector | None = (
@@ -251,6 +375,31 @@ class LoopChessTransformer(nn.Module):
         else:
             self.loop_res_scales = None
             self.loop_embed = None
+
+        # 2026 Architecture Shootout v2 regime modules (strictly flag-gated)
+        self.gs_alpha: nn.Parameter | None = (
+            nn.Parameter(torch.full((1,), float(config.gs_alpha_init), dtype=torch.float32))
+            if config.loop_regime == "gram_schmidt"
+            else None
+        )
+        residual_std = 0.02 / math.sqrt(2.0 * total_depth)
+        self.arloop_attn: ARLoopDepthAttention | None = (
+            ARLoopDepthAttention(
+                config.d_model,
+                window_size=config.arloop_window,
+                residual_std=residual_std,
+            )
+            if config.loop_regime == "arloop"
+            else None
+        )
+        self.mhc_mixer: MHCLoopMixer | None = (
+            MHCLoopMixer(
+                num_streams=config.mhc_streams,
+                sinkhorn_iters=config.mhc_sinkhorn_iters,
+            )
+            if config.loop_regime == "mhc_loop"
+            else None
+        )
 
     def _mor_capacity(self, loop_idx: int) -> int:
         """Return compile-time static Expert-Choice capacity ``k_r`` for ``loop_idx``."""
@@ -301,8 +450,11 @@ class LoopChessTransformer(nn.Module):
         h: torch.Tensor,
         e: torch.Tensor,
         loop_idx: int = 0,
+        total_loops: int | None = None,
     ) -> tuple[torch.Tensor, list[torch.Tensor], torch.Tensor | None, torch.Tensor | None]:
         """Run one recurrent core iteration, returning ``(h_next, core_block_maxes, mor_mask, mor_scores)``."""
+        if total_loops is not None and total_loops < 1:
+            raise ValueError(f"total_loops must be >= 1, got {total_loops}")
         regime = self.config.loop_regime
         mor_mask: torch.Tensor | None = None
         mor_scores: torch.Tensor | None = None
@@ -350,6 +502,17 @@ class LoopChessTransformer(nn.Module):
             h_next = h + (scale * (h_core - h)).to(h.dtype)
             return h_next, block_maxes, None, None
 
+        if regime == "loop_mup":
+            h_core, block_maxes = self._run_core_blocks_with_logits(h)
+            denom = float(self.config.default_loops if total_loops is None else total_loops)
+            scale = (
+                float(self.config.loop_mup_alpha)
+                if self.config.loop_mup_alpha is not None
+                else (1.0 / denom)
+            )
+            h_next = h + ((h_core - h).float() * scale).to(h.dtype)
+            return h_next, block_maxes, None, None
+
         # Default / ouro_halt / none: standard recurrent core iteration
         h_next, block_maxes = self._run_core_blocks_with_logits(h)
         return h_next, block_maxes, None, None
@@ -359,10 +522,11 @@ class LoopChessTransformer(nn.Module):
         h: torch.Tensor,
         e: torch.Tensor,
         loop_idx: int = 0,
+        total_loops: int | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
         """Run one recurrent core iteration, returning ``(h_next, max_attn_logit, mor_mask, mor_scores)``."""
         h_next, block_maxes, mor_mask, mor_scores = self._forward_core_step_full(
-            h, e, loop_idx=loop_idx
+            h, e, loop_idx=loop_idx, total_loops=total_loops
         )
         max_logit = torch.stack(block_maxes).amax() if block_maxes else h.new_zeros(())
         return h_next, max_logit, mor_mask, mor_scores
@@ -372,9 +536,16 @@ class LoopChessTransformer(nn.Module):
         h: torch.Tensor,
         e: torch.Tensor,
         loop_idx: int = 0,
+        total_loops: int | None = None,
     ) -> torch.Tensor:
-        """Run one recurrent core iteration (also used by split ONNX WebGPU export)."""
-        h_next, _, _, _ = self._forward_core_step_full(h, e, loop_idx=loop_idx)
+        """Run one recurrent core iteration (also used by split ONNX WebGPU export).
+
+        For ``loop_mup`` without an explicit ``loop_mup_alpha``, scales the core delta
+        by ``1 / (total_loops or self.config.default_loops)``.
+        """
+        h_next, _, _, _ = self._forward_core_step_full(
+            h, e, loop_idx=loop_idx, total_loops=total_loops
+        )
         return h_next
 
     def _forward_coda_with_logits(
@@ -462,6 +633,7 @@ class LoopChessTransformer(nn.Module):
     ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
         """Run full prelude -> R core loops -> coda and return ``(outputs, trajectory)``."""
         r_total = self._resolve_num_loops(num_loops)
+        regime = self.config.loop_regime
         e, prelude_maxes = self._forward_prelude_with_logits(x)
         h = e
 
@@ -474,19 +646,65 @@ class LoopChessTransformer(nn.Module):
 
         # Truncated BPTT for Huginn/Dory during training: detach first R - k loops.
         detach_before = 0
-        if (
-            self.training
-            and self.config.loop_regime == "huginn_dory"
-            and r_total > self.config.bptt_k
-        ):
+        if self.training and regime == "huginn_dory" and r_total > self.config.bptt_k:
             detach_before = r_total - self.config.bptt_k
 
         eval_each_loop = compute_all_loop_outputs or (
-            self.training and self.config.loop_regime == "ouro_halt"
+            self.training and regime in OURO_SUPERVISED_REGIMES
+        )
+
+        # Regime-specific loop carry states (allocated strictly when active)
+        prev_dh: torch.Tensor | None = torch.zeros_like(h) if regime == "gram_schmidt" else None
+        ar_hist: torch.Tensor | None = None
+        if regime == "arloop":
+            w_ar = self.config.arloop_window
+            ar_hist = h.new_zeros((h.shape[0], w_ar, h.shape[1], h.shape[2]))
+            ar_hist[:, -1] = h
+        mhc_streams: torch.Tensor | None = (
+            h.unsqueeze(1).expand(-1, self.config.mhc_streams, -1, -1).clone()
+            if regime == "mhc_loop"
+            else None
+        )
+        mup_scale = (
+            float(self.config.loop_mup_alpha)
+            if self.config.loop_mup_alpha is not None
+            else (1.0 / float(r_total))
         )
 
         for loop_idx in range(r_total):
-            if detach_before > 0 and loop_idx < detach_before:
+            mask: torch.Tensor | None = None
+            scores: torch.Tensor | None = None
+            if regime == "gram_schmidt":
+                h_raw, step_core_maxes = self._run_core_blocks_with_logits(h)
+                dh = h_raw - h
+                if loop_idx > 0 and self.gs_alpha is not None and prev_dh is not None:
+                    dh_f = dh.float()
+                    prev_f = prev_dh.float()
+                    num = (dh_f * prev_f).sum(dim=-1, keepdim=True)
+                    den = (prev_f * prev_f).sum(dim=-1, keepdim=True).clamp(min=1e-12)
+                    proj = (num / den) * prev_f
+                    gate = torch.sigmoid(self.gs_alpha.float())
+                    dh_orth = (dh_f - gate * proj).to(h.dtype)
+                else:
+                    dh_orth = dh
+                h = h + dh_orth
+                prev_dh = dh_orth
+            elif regime == "loop_mup":
+                h_raw, step_core_maxes = self._run_core_blocks_with_logits(h)
+                h = h + ((h_raw - h).float() * mup_scale).to(h.dtype)
+            elif regime == "arloop" and self.arloop_attn is not None and ar_hist is not None:
+                h_mixed = self.arloop_attn(h, ar_hist, loop_idx=loop_idx)
+                h, step_core_maxes = self._run_core_blocks_with_logits(h_mixed)
+                if ar_hist.shape[1] > 1:
+                    ar_hist = torch.cat((ar_hist[:, 1:], h.unsqueeze(1)), dim=1)
+                else:
+                    ar_hist = h.unsqueeze(1)
+            elif regime == "mhc_loop" and self.mhc_mixer is not None and mhc_streams is not None:
+                mixed_streams, h_in = self.mhc_mixer.mix_and_read(mhc_streams)
+                h_core, step_core_maxes = self._run_core_blocks_with_logits(h_in)
+                delta = h_core - h_in
+                mhc_streams, h = self.mhc_mixer.write_and_readout(mixed_streams, delta)
+            elif detach_before > 0 and loop_idx < detach_before:
                 with torch.no_grad():
                     h, step_core_maxes, mask, scores = self._forward_core_step_full(
                         h, e, loop_idx=loop_idx
@@ -541,7 +759,7 @@ class LoopChessTransformer(nn.Module):
 
         halt_probs: torch.Tensor | None = None
         survival_probs: torch.Tensor | None = None
-        if self.config.loop_regime == "ouro_halt" and self.halting_gate is not None:
+        if regime in OURO_SUPERVISED_REGIMES and self.halting_gate is not None:
             halt_probs, survival_probs = self._compute_halting_distribution(states[1:])
             outputs["halt_probs"] = halt_probs
 

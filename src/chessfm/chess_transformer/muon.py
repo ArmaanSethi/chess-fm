@@ -209,6 +209,12 @@ def _is_muon_parameter(name: str, param: torch.nn.Parameter, muon_smolgen: bool)
             "norm",
             "loop_embed",
             "loop_res_scales",
+            "gs_alpha",
+            "mhc_mixer",
+            "res_logits",
+            "pre_logits",
+            "post_logits",
+            "out_logits",
         )
     ):
         return False
