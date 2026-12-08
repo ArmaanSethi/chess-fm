@@ -2054,6 +2054,14 @@ class TestPhase2TPUHardeningAndLoop1M:
         tx_cfg = JAXTrainConfig(model_preset="loop_tiny_test", total_steps=10, warmup_steps=2)
         tx = build_jax_optimizer(tx_cfg, params0)
         opt0 = tx.init(params0)
+
+        # make_sharded_train_step compiles with donate_argnums=(0, 1), so XLA deletes
+        # the input (params, opt_state) device buffers on real JAX/TPU backends once
+        # a call executes. Clone fresh buffers before each independent step call so
+        # real buffer donation is faithfully exercised without reusing deleted arrays.
+        def _clone_tree(tree: Any) -> Any:
+            return jax.tree_util.tree_map(lambda x: jnp.array(x, copy=True), tree)
+
         step1 = make_sharded_train_step(
             mdl_t,
             tx,
@@ -2080,8 +2088,8 @@ class TestPhase2TPUHardeningAndLoop1M:
         recs["mlh_plies"] = np.array([20, 25, 30, 35], dtype=np.uint8)
         recs["pv_moves"] = np.full((4, 4), 65535, dtype=np.uint16)
         batch = pack_records_for_device(recs)
-        p1, _, _ = step1(params0, opt0, batch)
-        p2, _, _ = step2(params0, opt0, batch)
+        p1, _, _ = step1(_clone_tree(params0), _clone_tree(opt0), batch)
+        p2, _, _ = step2(_clone_tree(params0), _clone_tree(opt0), batch)
         p_diffs = jax.tree_util.tree_leaves(
             jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), p1, p2)
         )
@@ -2116,16 +2124,19 @@ class TestPhase2TPUHardeningAndLoop1M:
             deep_sup_weight=0.5,
             dynamic_active_loops=False,
         )
-        p_pln, _, m_pln = pln_step(params0, opt0, batch, jnp.asarray(4, dtype=jnp.int32))
-        p_fix4, _, m_fix4 = fix4_step(params0, opt0, batch)
+        p_pln, opt_pln, m_pln = pln_step(
+            _clone_tree(params0), _clone_tree(opt0), batch, jnp.asarray(4, dtype=jnp.int32)
+        )
+        p_fix4, _, m_fix4 = fix4_step(_clone_tree(params0), _clone_tree(opt0), batch)
         assert abs(float(m_pln["loss"]) - float(m_fix4["loss"])) < 1e-4
         assert abs(float(m_pln["mean_loops"]) - float(m_fix4["mean_loops"])) < 1e-4
         pln_diffs = jax.tree_util.tree_leaves(
             jax.tree_util.tree_map(lambda a, b: float(jnp.max(jnp.abs(a - b))), p_pln, p_fix4)
         )
         assert max(pln_diffs) < 1e-4
-        # Exercise multiple active_loops values on the SAME compiled JIT step (zero recompilation)
-        p_cur, opt_cur = p_pln, opt0
+        # Exercise multiple active_loops values on the SAME compiled JIT step (zero recompilation),
+        # threading the live returned (p_pln, opt_pln) buffers across donated step calls.
+        p_cur, opt_cur = p_pln, opt_pln
         for act_r in (3, 6, 5):
             p_cur, opt_cur, m_cur = pln_step(
                 p_cur, opt_cur, batch, jnp.asarray(act_r, dtype=jnp.int32)
