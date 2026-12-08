@@ -610,6 +610,28 @@ def test_evaluate_adaptive_early_exit_pareto_end_to_end() -> None:
     assert d["policy_sweeps"]["ouro_cdf"][0]["check_coda_each_loop"] is False
 
 
+def test_evaluate_adaptive_early_exit_pareto_default_dense_fixed_grid() -> None:
+    """Default fixed_loops=None evaluates complete integer grid 1..max_loops (including R=5, 7)."""
+    model = _make_tiny_loop_model(loop_regime="ouro_halt", seed=37)
+    x = _make_random_boards(n=10, seed=37)
+    bundle = collect_loop_trajectories(
+        model, x, max_loops=8, batch_size=5, store_states_loops=(0, 1, 8)
+    )
+    legal_masks = np.ones((10, 1968), dtype=bool)
+    targets = np.argmax(bundle.policy_logits[:, 7, :], axis=-1)
+
+    pareto = evaluate_adaptive_early_exit_pareto(
+        bundle,
+        targets,
+        config=model.config,
+        legal_masks=legal_masks,
+    )
+    assert [int(p["avg_loops"]) for p in pareto.fixed_points] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert {"loops_5.0", "loops_7.0"} <= set(pareto.iso_compute_gains_loops["ouro_cdf"].keys())
+    assert {"fixed_R5", "fixed_R7"} <= set(pareto.iso_compute_gains_gflops["ouro_cdf"].keys())
+    json.dumps(pareto.to_dict(), allow_nan=False)
+
+
 # ---------------------------------------------------------------------------
 # 4. CLI runner dry-run smoke test
 # ---------------------------------------------------------------------------

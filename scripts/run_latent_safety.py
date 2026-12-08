@@ -685,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
     report_11c: dict[str, Any] = {
         "metadata": {
             "max_loops": args.max_loops,
+            "fixed_loops_grid": list(range(1, args.max_loops + 1)),
             "honest_flop_accounting": True,
             "puzzle_eval_protocol": "first_player_move_with_mate_equivalence",
         },

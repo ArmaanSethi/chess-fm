@@ -2388,13 +2388,18 @@ def evaluate_adaptive_early_exit_pareto(
     legal_masks: np.ndarray | torch.Tensor | None = None,
     accepted_move_masks: np.ndarray | torch.Tensor | None = None,
     difficulty_scores: Sequence[float] | np.ndarray | None = None,
-    fixed_loops: Sequence[int] = (1, 2, 3, 4, 6, 8, 12),
+    fixed_loops: Sequence[int] | None = None,
     ouro_tau_grid: Sequence[float] = DEFAULT_OURO_TAU_GRID,
     kl_eps_grid: Sequence[float] = DEFAULT_KL_EPS_GRID,
     entropy_eta_grid: Sequence[float] = DEFAULT_ENTROPY_ETA_GRID,
     n_state_delta_quantiles: int = 15,
 ) -> EarlyExitParetoResult:
-    """Evaluate all adaptive early-exit rules vs. fixed-R & Oracle on loops and honest GFLOPs."""
+    """Evaluate all adaptive early-exit rules vs. fixed-R & Oracle on loops and honest GFLOPs.
+
+    When ``fixed_loops`` is ``None`` (default), evaluates the complete integer
+    fixed-depth baseline grid ``1..bundle.max_loops`` so no intermediate integer
+    depth (such as ``R=5`` or ``R=7``) is omitted from the Pareto baseline.
+    """
     targets = np.asarray(target_moves, dtype=np.int64).ravel()
     n = bundle.num_boards
     r_max = bundle.max_loops
@@ -2408,9 +2413,12 @@ def evaluate_adaptive_early_exit_pareto(
     )
     pre = _precompute_early_exit_arrays(bundle, targets, masks_np, acc_np)
 
-    valid_fixed = sorted({int(r) for r in fixed_loops if 1 <= int(r) <= r_max})
-    if not valid_fixed:
+    if fixed_loops is None:
         valid_fixed = list(range(1, r_max + 1))
+    else:
+        valid_fixed = sorted({int(r) for r in fixed_loops if 1 <= int(r) <= r_max})
+        if not valid_fixed:
+            valid_fixed = list(range(1, r_max + 1))
 
     fixed_points = [
         simulate_early_exit(
@@ -2538,11 +2546,11 @@ def evaluate_adaptive_early_exit_pareto(
         pareto_gflops["fixed"], gf_lo, gf_hi, x_key="mean_gflops"
     )
 
-    loop_targets = [x for x in (2.0, 3.0, 4.0, 6.0) if x <= float(r_max)]
+    loop_targets = [x for x in (2.0, 3.0, 4.0, 5.0, 6.0, 7.0) if x <= float(r_max)]
     gflop_targets = [
         (int(round(p["avg_loops"])), float(p["mean_gflops"]))
         for p in fixed_points
-        if p["avg_loops"] in {2.0, 3.0, 4.0, 6.0}
+        if p["avg_loops"] in {2.0, 3.0, 4.0, 5.0, 6.0, 7.0}
     ]
 
     for name, pts in sweeps.items():
