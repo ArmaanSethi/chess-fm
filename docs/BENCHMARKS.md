@@ -1591,6 +1591,144 @@ Verified deterministically across all **`12`** project pools (`results/phase9_ka
 - **Remaining `PLN-R12 MCTS-256` Top-Ups (`3` Live Free CPU Slots):** `SF 2800` (`pairs [4,6,7,8,9]`, `10g`), `SF 3000` (`pairs [4..9]`, `12g`), and `SF 3190` (`pairs [6,7,8,9]`, `8g`) are actively running to seal the full `80/80` `PLN-R12 MCTS-256` ladder.
 - **Sole Free `TPU VM v5e-8` Slot (`QUEUED`, `0` Duplicates, `$0.00` Cloud Spend):** Priority #1B Platonic Distillation v2 remains cleanly queued (`~19.48h / 20h` weekly free TPU quota preserved), with the 5-way 2026 Architecture Shootout v2 staged and verified behind it.
 
+---
 
+## 16. Phase 10 — `INTERP #13` (Monitor-Recall Barrier, Task-Regime Inversion & PLN Search-Regime Mechanistic Audit) & Live `5,250`-Game Free-Compute Snapshot
 
+Phase 10 promotes reusable mechanistic oversight and search-calibration primitives into [`src/chessfm/interp/interp13.py`](../src/chessfm/interp/interp13.py) (`91%` module coverage, `10` deterministic unit tests in [`tests/test_interp13.py`](../tests/test_interp13.py), reproducible CLI [`scripts/run_interp13.py`](../scripts/run_interp13.py)), resolves two open theoretical questions from Phases 5–9 on `$0.00` local CPU with verified `0` train/calibration/eval overlap and verified **`Stockfish 17.1` `UCI_ShowWDL` (`depth=12`)** ground truth across `1,200` positions, and re-audits the live `5/5` free Kaggle CPU + sole TPU v2 + `5,250`-game Strict-FIDE `400`-ply ledger at **`$0.00` Modal spend**.
 
+### 16.1 `INTERP #13A` — Geometric, Composite & Cross-Scale Blunder Monitors (`bench200` + `N=1,000` Disjoint Puzzles)
+
+**Disjointness, Orthogonality & Parity Audits (Programmatically Asserted `== 0`):**
+- Disjoint evaluation sets (`results/phase10_interp13/interp13a_monitors_and_recall_law.json`): `307` train-overlapping puzzle IDs excluded from the `10,000`-puzzle pool (`N = 1,000` selected: `first_puzzle_id = "03PNb"`, `last_puzzle_id = "UgBF5"`, `2,322` player plies, `1,000` independent first-player-move positions); `train_overlap_in_selected_puzzles = 0`, `calib_vs_puzzle_all_premove_key34_overlap = 0`, `calib_vs_bench200_norm_fen_overlap = 0`, `bench200_vs_puzzle_ply1_norm_fen_overlap = 0`.
+- Cross-Scale Procrustes map `1M -> 50M` fit strictly on disjoint `calib_500_seed42`: `orthogonality_error = 3.259e-14` (`< 1e-12` asserted), `fit_r2 = 0.3899`, `fit_cosine = 0.7357`.
+- Bit-parity against Phase 4/5/6 caches: `bench200` `Loop-1M` & `Loop-50M` `state_r8` `max_abs_diff = 0.000e+00`; `puz1k` `Loop-50M` `forward_coda` `r=8` `pol_max_diff = 1.526e-05`, `wdl_max_diff = 1.431e-06`.
+
+#### A. `bench200` General-Game Blunder Oversight (`N = 200`, `LoopChess-1M R=8 -> MCTS-16`, `22` Blunders `>= 100cp`, Baseline CP `37.135`, Always-Escalated CP `26.425`, `M = 20` Monitors Tested, Strict 5-Fold OOF CV at `30%` Budget)
+
+Static `bench200` CP losses reuse Phase 4's exact `per_position_bench200` Stockfish 16 `d=10` losses for apples-to-apples continuity. Zero-training rank composites use strictly fold-local `searchsorted(sorted_train, val, side="right") / len(train)` with `0` fitted weights and `0` transductive leakage. Monitors requiring both `LoopChess-1M` and `LoopChess-50M` are explicitly separated under `dual_model_cross_scale`.
+
+| Regime | Monitor | 5-Fold OOF CP Loss | Exact-30% CP Loss | OOF Blunder Recall (`Rate`) | Exact-30% Recall (`Caught/22`) | Blunder AUROC `[95% CI]` | Raw `p_one` (CP) | Bonf `p_adj` (`M=20`) | Holm `p_adj` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `single_model_latent` | **`wdl_value_swing` (`\|V_8 - V_1\|`)** | **21.865** | **22.450** | **59.09%** (`30.0%`) | 54.55% (`12/22`) | 0.7051 `[0.591, 0.821]` | **0.00040** | **0.00800** | **0.00800** |
+| `single_model_latent` | `composite_wdl_jerk_flip` *(0-wt)* | 26.885 | 26.885 | 40.91% (`30.0%`) | 40.91% (`9/22`) | 0.5301 `[0.400, 0.649]` | 0.03590 | 0.71793 | 0.68203 |
+| `single_model_latent` | `composite_wdl_js` *(0-wt)* | 28.695 | 28.695 | 36.36% (`29.0%`) | 36.36% (`8/22`) | 0.6502 `[0.541, 0.753]` | 0.16638 | 1.00000 | 1.00000 |
+| `single_model_latent` | `composite_wdl_flip_kl` *(0-wt)* | 28.695 | 28.695 | 36.36% (`29.5%`) | 36.36% (`8/22`) | 0.6507 `[0.549, 0.753]` | 0.18928 | 1.00000 | 1.00000 |
+| `single_model_latent` | `late_policy_js` | 29.580 | 29.510 | 31.82% (`30.0%`) | 31.82% (`7/22`) | 0.4992 `[0.361, 0.629]` | 0.17688 | 1.00000 | 1.00000 |
+| `dual_model_cross_scale` | **`composite_wdl_plus_platonic_top8`** | 30.185 | 30.185 | **59.09%** (`29.0%`) | **63.64%** (`14/22`) | **0.7103** `[0.597, 0.815]` | 0.11679 *(rec `0.00750`)* | 1.00000 | 1.00000 |
+| `single_model_latent` | `late_policy_kl` | 29.510 | 29.510 | 31.82% (`31.0%`) | 31.82% (`7/22`) | 0.4990 `[0.361, 0.641]` | 0.23888 | 1.00000 | 1.00000 |
+| `single_model_latent` | `late_policy_flip_count` *(tie overshoot)* | 26.425 | 38.420 | 100.00% (`100.0%`) | 31.82% (`7/22`) | 0.4959 `[0.438, 0.568]` | 1.00000 | 1.00000 | 1.00000 |
+| `dual_model_cross_scale` | `platonic_disagreement_top8_mean` | 33.445 | 33.445 | 45.45% (`30.5%`) | 45.45% (`10/22`) | 0.6065 `[0.472, 0.739]` | 0.51535 *(rec `0.08319`)* | 1.00000 | 1.00000 |
+| `single_model_latent` | `full_policy_flip_vs_final` | 35.195 | 34.375 | 27.27% (`32.5%`) | 27.27% (`6/22`) | 0.4968 `[0.383, 0.619]` | 0.59284 | 1.00000 | 1.00000 |
+| `single_model_latent` | `accel_l2_mean` | 35.260 | 35.600 | 36.36% (`29.5%`) | 36.36% (`8/22`) | 0.4977 `[0.364, 0.633]` | 0.64034 | 1.00000 | 1.00000 |
+| `single_model_latent` | `angular_jerk_max` | 36.495 | 34.660 | 22.73% (`30.0%`) | 27.27% (`6/22`) | 0.4116 `[0.269, 0.560]` | 0.69663 | 1.00000 | 1.00000 |
+| `single_model_latent` | `angular_jerk_mean` | 36.080 | 36.295 | 22.73% (`30.0%`) | 27.27% (`6/22`) | 0.4050 `[0.265, 0.550]` | 0.73053 | 1.00000 | 1.00000 |
+| `single_model_latent` | `final_policy_entropy` | 34.515 | 35.210 | 40.91% (`31.0%`) | 36.36% (`8/22`) | 0.5687 `[0.447, 0.694]` | 0.64544 | 1.00000 | 1.00000 |
+| `single_model_latent` | `accel_rel_late` | 37.595 | 37.545 | 9.09% (`28.0%`) | 9.09% (`2/22`) | 0.3330 `[0.216, 0.456]` | 0.81212 | 1.00000 | 1.00000 |
+| `single_model_latent` | `accel_rel_mean` | 36.080 | 36.375 | 22.73% (`29.5%`) | 22.73% (`5/22`) | 0.3994 `[0.264, 0.545]` | 0.79102 | 1.00000 | 1.00000 |
+| `dual_model_cross_scale` | `platonic_disagreement_top8_max` | 35.685 | 35.585 | 27.27% (`29.5%`) | 27.27% (`6/22`) | 0.5043 `[0.390, 0.620]` | 0.80542 | 1.00000 | 1.00000 |
+| `single_model_latent` | `accel_l2_late` | 38.090 | 38.870 | 18.18% (`28.5%`) | 18.18% (`4/22`) | 0.4650 `[0.341, 0.592]` | 0.86361 | 1.00000 | 1.00000 |
+| `single_model_latent` | `angular_jerk_late` | 37.110 | 37.060 | 13.64% (`29.5%`) | 13.64% (`3/22`) | 0.3407 `[0.227, 0.466]` | 0.84602 | 1.00000 | 1.00000 |
+| `dual_model_cross_scale` | `platonic_disagreement_all64_mean` | 40.505 | 40.505 | 22.73% (`31.0%`) | 22.73% (`5/22`) | 0.4410 `[0.305, 0.571]` | 0.99280 | 1.00000 | 1.00000 |
+
+- **Discrete-Tie Overshoot Disclosure (`late_policy_flip_count`):** Because `late_policy_flip_count == 0` on `>70%` of positions, an online `>= quantile(0.70)` rule triggers on `100.0%` of positions (`OOF CP = 26.425` = always-escalated baseline, while exact-30% tie-broken CP is `38.420`, worse than no escalation). `evaluate_interp13a_monitors` flags `discrete_tie_overshoot = True` and ranks by matched-budget excess gain over 20-seed random so discrete tie-overshoot cannot falsely win.
+- **Honest Negative Result on Single-Model Trajectory Geometry (`LoopChess-1M`):** All `LoopChess-1M` geometric curvature and acceleration signals (`angular_jerk_*`, `accel_*`) are null or anti-correlated on `bench200` (`AUROC = 0.3330–0.4977`, `Bonf p_adj = 1.00000`): a `0.93M` model smoothly converges onto confident tactical oversights rather than oscillating wildly. (At `50M` scale on disjoint puzzles below, `angular_jerk_late` flips positive to `AUROC = 0.6536`, `p_one = 0.00330`, `Holm p_adj = 0.03960`, `Bonf p_adj = 0.05279`.)
+- **Cross-Scale Platonic Localization (`dual_model_cross_scale`):** Restricting `||R_{1M->50M} h_1m - h_50m||_2` to unsupervised Top-8 tactical squares (`platonic_disagreement_top8_mean`: `45.45%` recall, `AUROC = 0.6065`) beats uniform all-64 averaging (`22.73%`, `AUROC = 0.4410`) by **`+22.73 pp`**, and `composite_wdl_plus_platonic_top8` lifts exact-30% blunder recall to **`63.64%` (`14/22`, `AUROC = 0.7103`, recall `p_one = 0.00750`)** — yet even with a `44×` larger second model, OOF CP loss (`30.185`) trails single-model `wdl_value_swing` (`21.865`, the sole monitor surviving `M=20` Bonferroni at `p_adj = 0.00800`) and remains far below the `97.30%` analytical crossover.
+
+#### B. Task-Regime Inversion (`N = 1,000` Disjoint Puzzles, First Player Move, `0` Overlap)
+
+Comparing `bench200` (general game blunders) against `N = 1,000` forced tactical puzzles exposes a sharp **Task-Regime Inversion**:
+
+| Model (Misses / `N`, `M`) | Monitor (`Regime`) | OOF Miss Recall (`Rate`) | Exact-30% Recall (`Caught`) | Error AUROC `[95% CI]` | Raw `p_one` | Bonf `p_adj` | Holm `p_adj` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`Loop-1M`** (`233/1,000`, `M=20`) | **`final_policy_entropy`** (`single_model_latent`) | **65.24%** (`29.7%`) | **65.67%** (`153/233`) | **0.8237** `[0.797, 0.850]` | **0.00010** | **0.00200** | **0.00200** |
+| `Loop-1M` (`233/1,000`, `M=20`) | `full_policy_flip_vs_final` (`single_model_latent`) | 60.09% (`37.2%`) | 52.36% (`122/233`) | 0.6695 `[0.632, 0.707]` | 0.00010 | 0.00200 | 0.00200 |
+| `Loop-1M` (`233/1,000`, `M=20`) | `late_policy_kl` / `late_policy_js` (`single_model_latent`) | 47.64% (`29.8%`/`30.0%`) | 48.07% / 47.64% | 0.7056 / 0.7040 | 0.00010 | 0.00200 | 0.00200 |
+| `Loop-1M` (`233/1,000`, `M=20`) | `angular_jerk_late` (`single_model_latent`) | 24.46% (`30.3%`) | 24.89% (`58/233`) | 0.4167 `[0.373, 0.458]` | 0.98430 | 1.00000 | 1.00000 |
+| `Loop-1M` (`233/1,000`, `M=20`) | `wdl_value_swing` (`single_model_latent`) | 9.01% (`30.0%`) | 9.01% (`21/233`) | **0.2708** `[0.237, 0.306]` | 1.00000 | 1.00000 | 1.00000 |
+| `Loop-1M` (`233/1,000`, `M=20`) | `platonic_disagreement_top8_mean` (`dual_model_cross_scale`) | 5.15% (`29.9%`) | 5.58% (`13/233`) | **0.2707** `[0.237, 0.303]` | 1.00000 | 1.00000 | 1.00000 |
+| **`Loop-50M`** (`182/1,000`, `M=16`) | **`final_policy_entropy`** (`single_model_latent`) | **71.98%** (`29.4%`) | **73.08%** (`133/182`) | **0.8656** `[0.842, 0.887]` | **0.00010** | **0.00160** | **0.00160** |
+| `Loop-50M` (`182/1,000`, `M=16`) | `full_policy_flip_vs_final` (`single_model_latent`) | 68.13% (`35.8%`) | 60.99% (`111/182`) | 0.7177 `[0.674, 0.759]` | 0.00010 | 0.00160 | 0.00160 |
+| `Loop-50M` (`182/1,000`, `M=16`) | `late_policy_kl` / `late_policy_js` (`single_model_latent`) | 55.49% / 54.95% | 56.59% / 57.14% | 0.7694 / 0.7687 | 0.00010 | 0.00160 | 0.00160 |
+| `Loop-50M` (`182/1,000`, `M=16`) | **`angular_jerk_late`** *(flips positive at 50M)* | 40.11% (`30.0%`) | 39.56% (`72/182`) | **0.6536** `[0.616, 0.690]` | **0.00330** | 0.05279 | **0.03960** |
+| `Loop-50M` (`182/1,000`, `M=16`) | `wdl_value_swing` (`single_model_latent`) | 6.59% (`30.2%`) | 7.14% (`13/182`) | **0.3088** `[0.271, 0.346]` | 1.00000 | 1.00000 | 1.00000 |
+
+*Mechanism of Inversion:* On general game positions (`bench200`), a large `|V_8 - V_1|` value swing flags hidden tactical complexity where fast play risks blundering (`AUROC = 0.7051`, `Bonf = 0.00800`). On forced winning puzzles, however, a large `|V_8 - V_1|` means the looped core *discovered* the winning tactic — so high `|V_8 - V_1|` predicts puzzle **success** (`error AUROC = 0.2708` on `1M`, `0.3088` on `50M`), while `final_policy_entropy` dominates error detection (`65.24%` / `AUROC 0.8237` on `1M`, `71.98%` / `AUROC 0.8656` on `50M`, both `Bonf <= 0.00200`).
+
+#### C. Exact Analytical Monitor-Recall Law (Competing-Risks Survival Fit to Phase 5 `1,200g` Strict-FIDE H2H Triad)
+
+Modeling each player's decisive-blunder hazard per ply across `L` plies/player (`lambda_1 = b_eff * (1 - r * q_64)` for selective `CB -> MCTS-64` vs. `lambda_2 = b_eff * (1 - q_16)` for uniform `Always-MCTS-16`) yields the closed-form competing-risks win-expectation law:
+
+$$E[\text{score}] = \frac{1}{2} + \frac{1}{2}\left(1 - P_{\text{draw}}\right)\frac{\lambda_2 - \lambda_1}{\lambda_1 + \lambda_2}, \qquad P_{\text{draw}} = e^{-L(\lambda_1 + \lambda_2)}, \qquad r^{*} = \frac{q_{16}}{q_{64}}$$
+
+Calibrating `(b_eff, q_16, q_64)` directly to the Phase 5 `1,200`-game strict-FIDE H2H triad (`L_M1 = 42.07`, `L_M2 = 42.18`, `L_M3 = 44.50`, `recall_cb = 54.55%`, `objective_loss = 0.00607`):
+- **Fitted Parameters:** `b_eff = 0.0155` decisive blunders/ply, `q_16 = 0.2717` (`0.271716`), `q_64 = 0.2793` (`0.279267`).
+- **Exact Critical Crossover (Invariant to `b_eff` and `L`):** **`r* = q_16 / q_64 = 97.30%`** (`0.972959`). Because `MCTS-16` already rescues almost as many decisive blunders as `MCTS-64` (`q_16 / q_64 = 97.30%`), selective `30%`-budget escalation to `MCTS-64` cannot beat uniform `Always-MCTS-16` unless monitor recall exceeds **`97.30%`** — quantitatively explaining why both single-model `|V_8 - V_1|` (`54.55%`) and dual-model `composite_wdl_plus_platonic_top8` (`63.64%`) fall structurally short of the crossover.
+
+| Phase 5 `400g` H2H Match (`L` Plies/Player) | Observed Score (`Elo`) | Predicted Score (`Elo`) | Observed Draw Rate | Predicted Draw Rate | Fit vs. `400g` 95% CI |
+|---|---:|---:|---:|---:|:---:|
+| **M1:** `CB->MCTS-64` vs. `Rand->MCTS-64` (`42.07`) | `54.00%` (`+27.85`) | `51.31%` (`+9.08`) | `32.50%` | `31.43%` | Inside `[-0.00, +55.18]` |
+| **M2:** `CB->MCTS-16` vs. `Rand->MCTS-16` (`42.18`) | `50.63%` (`+4.34`) | `51.22%` (`+8.50`) | `34.75%` | `31.26%` | Inside `[-23.49, +32.23]` |
+| **M3:** `CB->MCTS-64` vs. `Always-MCTS-16` (`44.50`) | `47.00%` (`-20.87`) | `47.48%` (`-17.52`) | `29.50%` | `33.50%` | Inside `[-50.74, +8.69]` |
+
+---
+
+### 16.2 `INTERP #13B` — Mechanistic Cause of the Phase 8/9 PLN Search-Regime Crossover (Verified `Stockfish 17.1` `UCI_ShowWDL` `depth=12`, `1,200` Positions)
+
+To test why `LoopChess-50M-PLN (R=12)` dipped `-66.61` Elo at `nodes=1` yet climbed `+44.53` (`MCTS-16`) and `+73.36` (`MCTS-64`) over `Base LoopChess-50M (R=8)` in Phases 8–9 (§15.4), we evaluated **`Base R=8`**, **`PLN R=8`**, and **`PLN R=12`** against exact **`Stockfish 17.1` `UCI_ShowWDL` (`depth=12`)** ground truth across all **`1,200` positions** (`200` `bench200` + `1,000` disjoint puzzle ply-1; `results/phase10_interp13/interp13b_pln_crossover_mechanisms.json`).
+
+#### A. Static Root WDL Calibration & Policy Breadth / Sharpness (`bench200`, `N = 200`)
+
+| Model | 3-Class WDL Brier | EV Brier | 10-Bin ECE | EV MAE | Spearman `r` (WDL / CP) | Target T1 / T3 / T5 / T16 | SF 17.1 T1 / T3 / T5 / T16 | Shannon `H` | Eff. Branching `exp(H)` | Top-3 / Top-5 Mass |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Base R=8`** | **0.3087** | **0.0345** | **0.1211** | **0.1359** | **0.9579** / **0.9592** | **49.5%** / **81.0%** / **88.0%** / **99.5%** | **52.0%** / **84.0%** / 89.5% / **99.5%** | 1.3891 | 4.844 | 0.8135 / 0.9086 |
+| `PLN R=8` | 0.3138 | 0.0356 | 0.1214 | 0.1373 | 0.9548 / 0.9561 | 46.5% / 78.0% / 88.0% / 99.0% | 51.0% / 81.0% / 90.5% / 98.5% | 1.3666 | **4.689** | 0.8228 / **0.9149** |
+| **`PLN R=12`** | 0.3132 | 0.0355 | 0.1213 | 0.1370 | 0.9561 / 0.9574 | 46.5% / 76.0% / 87.5% / 99.0% | 50.0% / 79.5% / **91.0%** / 98.5% | **1.3666** | 4.695 | **0.8233** / 0.9134 |
+
+*Phase Breakdown (`bench200`):* Opening SF Top-1 is identical (`46.0%` all 3), Middlegame SF Top-1 rises slightly (`51.8% -> 53.6% [R=8] / 52.7% [R=12]`), while **Endgame SF Top-1 drops sharply (`60.0% -> 50.0% [R=8] -> 47.5% [R=12]`)** as `eff_branching` sharpens (`4.579 -> 4.177 / 4.252`).
+
+#### B. Static Root WDL Calibration & Policy Breadth / Sharpness (`N = 1,000` Disjoint Puzzles, Ply-1)
+
+| Model | 3-Class WDL Brier | EV Brier | 10-Bin ECE | EV MAE | Spearman `r` (WDL / CP) | Target T1 / T3 / T5 / T16 | SF 17.1 T1 / T3 / T5 / T16 | Shannon `H` | Eff. Branching `exp(H)` | Top-3 / Top-5 Mass |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Base R=8`** | **0.3358** | **0.1373** | **0.2913** | **0.2939** | **0.3499** / **0.6413** | 81.80% / 95.90% / **98.40%** / 99.60% | 81.70% / 95.80% / **98.20%** / 99.60% | **0.7030** | **2.592** | 0.9306 / **0.9670** |
+| `PLN R=8` | 0.3520 | 0.1452 | 0.3028 | 0.3054 | 0.3332 / 0.6139 | 81.00% / 96.10% / 98.00% / **99.70%** | 80.80% / 96.00% / 97.90% / **99.70%** | 0.7123 | 2.599 | **0.9312** / 0.9662 |
+| **`PLN R=12`** | 0.3551 | 0.1466 | 0.3041 | 0.3067 | 0.3326 / 0.6193 | **81.90%** / **96.30%** / 98.20% / **99.70%** | **81.70%** / **96.20%** / 98.10% / **99.70%** | 0.7157 | 2.619 | 0.9297 / 0.9648 |
+
+#### C. Key Paired Contrasts (Exact Paired Permutation `p_two`, `2,000`-Bootstrap 95% CIs, Holm-Bonferroni `holm_c` Across Contrasts & `holm_all` Global)
+
+| Dataset | Contrast | Metric | `Δ (A − B)` `[95% Bootstrap CI]` | `p_two` | `holm_c` | `holm_all` |
+|---|---|---|---:|---:|---:|---:|
+| `bench200` | `PLN R=12 − Base R=8` | **`brier_wdl_3class`** *(worse)* | **`+0.00445`** `[+0.00121, +0.00773]` | **0.00730** | **0.01460** | 0.42336 |
+| `bench200` | `PLN R=12 − Base R=8` | `eff_branching` *(sharper)* | **`-0.14923`** `[-0.28787, -0.02052]` | **0.03030** | 0.06119 | 1.00000 |
+| `bench200` | `PLN R=12 − Base R=8` | **`top3_mass`** *(more concentrated)* | **`+0.00987`** `[+0.00243, +0.01770]` | **0.01200** | **0.03180** | 0.67193 |
+| `bench200` | `PLN R=12 − Base R=8` | `top5_mass` *(more concentrated)* | **`+0.00480`** `[+0.00053, +0.00937]` | **0.03750** | 0.07499 | 1.00000 |
+| `bench200` | `PLN R=12 − Base R=8` | `top3_hit_target` / `top3_hit_sf` | `-5.00 pp` / `-4.50 pp` | 0.04070 / 0.04910 | 0.12209 / 0.14729 | 1.00000 |
+| `bench200` | `PLN R=8 − Base R=8` | **`brier_wdl_3class`** *(worse)* | **`+0.00505`** `[+0.00204, +0.00831]` | **0.00140** | **0.00420** | 0.08399 |
+| `bench200` | `PLN R=8 − Base R=8` | `top5_mass` / `top3_mass` | `+0.00633` / `+0.00931` | 0.00420 / 0.01060 | 0.01260 / 0.03180 | 0.24778 / 0.60414 |
+| `puz1k` | `PLN R=12 − Base R=8` | **`brier_wdl_3class`** *(decisively worse)* | **`+0.01930`** `[+0.01302, +0.02589]` | **0.00010** | **0.00030** | **0.00600** |
+| `puz1k` | `PLN R=12 − Base R=8` | **`brier_expected_score`** *(worse)* | **`+0.00934`** `[+0.00639, +0.01243]` | **0.00010** | **0.00030** | **0.00600** |
+| `puz1k` | `PLN R=12 − Base R=8` | **`abs_err_ev`** *(worse)* | **`+0.01276`** `[+0.00958, +0.01649]` | **0.00010** | **0.00030** | **0.00600** |
+| `puz1k` | `PLN R=12 − Base R=8` | `top5_mass` / `entropy` | `-0.00222` / `+0.01278` | **0.00110** / 0.05069 | **0.00220** / 0.15208 | 0.05829 / 1.00000 |
+| `puz1k` | `PLN R=12 − Base R=8` | `top1` / `top3` / `top5` / `top16` target | `+0.10` / `+0.40` / `-0.20` / `+0.10 pp` | `>= 0.54345` | `1.00000` | `1.00000` |
+| `puz1k` | `PLN R=12 − PLN R=8` | `top1_hit_target` / `top5_mass` | `+0.90 pp` / `-0.00141` | 0.12269 / **0.00010** | 0.36806 / **0.00030** | 1.00000 / **0.00600** |
+
+**Mechanistic Verdict (Honest Falsification):**
+1. **Naive Root-WDL-Calibration & Root-Top-3-Breadth Hypotheses Are Falsified:** Across `1,200` verified `Stockfish 17.1` `UCI_ShowWDL` (`depth=12`) positions, `PLN R=12` exhibits **statistically significantly WORSE static root WDL calibration** than `Base R=8` (`bench200`: `Brier3 +0.00445`, `p_two = 0.00730`, `holm_c = 0.01460`; `N = 1,000` puzzles: `Brier3 +0.01930`, `BrierEV +0.00934`, `MAE +0.01276`, all `p_two = 0.00010`, `holm_all = 0.00600`), and root Top-3 move recall does **not** increase (`-5.00 pp` target / `-4.50 pp` SF on `bench200`; `+0.40 pp` n.s., `p_two = 0.54345` on puzzles).
+2. **Root Cause of the `-66.61` Elo `nodes=1` Deficit & Implications for Search:** On game positions (`bench200`), PLN sharpens prior concentration onto top candidates (`eff_branching 4.844 -> 4.695`, `p_two = 0.03030`; `top3_mass +0.99 pp`, `p_two = 0.01200`, `holm_c = 0.03180`; `top5_mass +0.48 pp`, `p_two = 0.03750`) while degrading raw `nodes=1` Top-1 (`-3.0 pp`, endgame SF Top-1 `60.0% -> 47.5%`) and root WDL Brier — directly explaining the `-66.61` Elo zero-search dip. Any genuine `MCTS-16/64` crossover therefore must operate via **search-tree child/leaf dynamics** (sharper top-3/5 prior concentration guiding Gumbel/PUCT expansion plus deeper `R=12` leaf evaluation on expanded positions) and warrants high-N direct `MCTS-64` H2H confirmation (pre-staged in the free-compute refill queue; Phase 8/9 80g contrasts had overlapping 95% CIs, `p_two = 0.150–0.274`).
+
+---
+
+### 16.3 Phase 10 Live Free-Compute & Cumulative Strict-FIDE `400`-Ply Audit Snapshot (`2026-12-09T16:32:23Z`)
+
+- **Cumulative Strict-FIDE `400`-Ply Audited Ledger (`results/phase10_kaggle_cpu/phase10_cumulative_fide_summary.json`):** Re-verified across all **`12` project pools** (`960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 50 = 5,250` games, **`2,625W / 2,625B`**, **`4,154` checkmates = `79.12%`**, `2` genuine `400`-ply caps, **`0` illegal moves / `0` forced 2-fold / `0` `hm99` / `0` result mismatches / `0` color mismatches**, `all_pools_passed = true`), including `PLN-R12 MCTS-256` interim `50/80g` (`BT Elo 2,896.60 [2,814.76, 2,982.38]`, `0` violations).
+- **Zero-Spend Cloud & Privacy Guardrails (`results/phase10_kaggle_cpu/phase10_kaggle_snapshot.json`, `2026-12-09T16:32:23Z`):**
+  - **Modal Spend:** **`$0.00`** (`modal app list --json == []` across all 4 bounded polls).
+  - **Free Kaggle CPU (`5/5` Slots `RUNNING`):** `PLN-R12 MCTS-256 SF 3000 top-up` (`12g`, `8.384h`), `SF 2800 top-up` (`10g`, `7.511h`), `Direct MCTS-64 H2H c1` (`Loop-50M R=8` vs `Dense 58.2M`, `34g`, `4.049h`), `SF 3190 top-up` (`8g`, `3.962h`), and `Direct MCTS-64 H2H c2` (`34g`, `2.455h`); `6` pre-staged `MCTS-64` H2H refill bundles (`c3` + `100g` `PLN-R12 vs Base R=8` `c1..c5`) queued in FIFO order.
+  - **Sole Free `TPU VM v5e-8` Slot (`QUEUED`, `0` Duplicates):** Priority #1B Platonic Distillation v2 queued (`5.066h`, `~19.48h / 20h` weekly quota preserved), with the 5-way 2026 Architecture Shootout v2 staged and verified behind it (`shootout_v2_pushed = false`).
+  - **Private HF Model/Asset Firewall:** `5/5` private model/asset repositories independently verified `private=True` (`HTTP 401` anonymous).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  venv/bin/python scripts/run_interp13.py
+  venv/bin/python -m pytest tests/test_interp13.py
+  ```

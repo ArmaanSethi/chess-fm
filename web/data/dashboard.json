@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-09T15:20:00Z",
+  "updated_utc": "2026-12-09T16:58:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,7 +9,7 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "1,361 unit/integration tests passing (2 skipped, 0 failed; 94.80% coverage, CI gate >= 80%)",
+    "python_tests_note": "1,371 unit/integration tests passing (2 skipped, 0 failed; 94.69% coverage, CI gate >= 80%)",
     "js_tests_passed": 72,
     "js_tests_files": 11
   },
@@ -1674,6 +1674,227 @@
       ],
       "tpu_v5e8_status": "QUEUED_SOLE_V2_ZERO_DUPLICATES",
       "tpu_v5e8_notes": "Priority #1B Platonic Distillation v2 queued on TPU VM v5e-8 (~19.48h/20h free weekly quota preserved), with 5-way 2026 Architecture Shootout v2 staged verified behind it."
+    }
+  },
+  "phase10_summary": {
+    "date_utc": "2026-12-09",
+    "snapshot_utc": "2026-12-09T16:32:23Z",
+    "modal_spend_usd": 0.0,
+    "library_module": "src/chessfm/interp/interp13.py",
+    "library_coverage_pct": 91.0,
+    "unit_tests_added": 10,
+    "repro_cli": "venv/bin/python scripts/run_interp13.py",
+    "disjointness_audit": {
+      "n_puzzles_total_pool": 10000,
+      "n_train_overlap_excluded": 307,
+      "n_puzzles_selected": 1000,
+      "train_overlap_in_selected_puzzles": 0,
+      "calib_vs_puzzle_all_premove_key34_overlap": 0,
+      "calib_vs_bench200_norm_fen_overlap": 0,
+      "bench200_vs_puzzle_ply1_norm_fen_overlap": 0,
+      "procrustes_1m_to_50m_ortho_error": 3.259e-14,
+      "procrustes_1m_to_50m_fit_r2": 0.3899,
+      "procrustes_1m_to_50m_fit_cosine": 0.7357
+    },
+    "interp13a_monitor_recall_barrier": {
+      "bench200_loop1m_m20": {
+        "n_samples": 200,
+        "n_blunders_100cp": 22,
+        "baseline_cp_loss": 37.135,
+        "always_escalated_cp_loss": 26.425,
+        "n_monitors_tested": 20,
+        "wdl_value_swing": {
+          "regime": "single_model_latent",
+          "oof_cp_loss": 21.865,
+          "exact_30pct_cp_loss": 22.45,
+          "oof_blunder_recall_pct": 59.09,
+          "exact_30pct_blunder_recall_pct": 54.55,
+          "auroc": 0.7051,
+          "auroc_ci_95": [0.591, 0.821],
+          "raw_p_one": 0.0004,
+          "bonferroni_p_adj": 0.008,
+          "holm_p_adj": 0.008
+        },
+        "composite_wdl_plus_platonic_top8": {
+          "regime": "dual_model_cross_scale",
+          "oof_cp_loss": 30.185,
+          "oof_blunder_recall_pct": 59.09,
+          "exact_30pct_blunder_recall_pct": 63.64,
+          "auroc": 0.7103,
+          "auroc_ci_95": [0.597, 0.815],
+          "cp_p_one": 0.11679,
+          "recall_p_one": 0.0075
+        },
+        "platonic_disagreement_top8_mean": {
+          "regime": "dual_model_cross_scale",
+          "exact_30pct_blunder_recall_pct": 45.45,
+          "auroc": 0.6065,
+          "vs_all64_recall_gain_pp": 22.73
+        },
+        "single_model_geometry_1m_auroc_range": [0.333, 0.4977],
+        "late_policy_flip_count_discrete_tie_overshoot": true
+      },
+      "task_regime_inversion_puzzles_1000": {
+        "loop1m_m20": {
+          "n_misses": 233,
+          "final_policy_entropy_oof_recall_pct": 65.24,
+          "final_policy_entropy_exact_recall_pct": 65.67,
+          "final_policy_entropy_auroc": 0.8237,
+          "final_policy_entropy_bonf_p_adj": 0.002,
+          "wdl_value_swing_inverted_auroc": 0.2708,
+          "platonic_top8_inverted_auroc": 0.2707
+        },
+        "loop50m_m16": {
+          "n_misses": 182,
+          "final_policy_entropy_oof_recall_pct": 71.98,
+          "final_policy_entropy_exact_recall_pct": 73.08,
+          "final_policy_entropy_auroc": 0.8656,
+          "final_policy_entropy_bonf_p_adj": 0.0016,
+          "angular_jerk_late_positive_flip_auroc": 0.6536,
+          "angular_jerk_late_oof_recall_pct": 40.11,
+          "angular_jerk_late_p_one": 0.0033,
+          "angular_jerk_late_holm_p_adj": 0.0396,
+          "angular_jerk_late_bonf_p_adj": 0.05279,
+          "wdl_value_swing_inverted_auroc": 0.3088
+        }
+      },
+      "analytical_monitor_recall_law": {
+        "b_eff_per_ply": 0.0155,
+        "q_16_rescue": 0.271716,
+        "q_64_rescue": 0.279267,
+        "critical_recall_r_star_pct": 97.3,
+        "all_3_phase5_h2h_within_400g_ci95": true
+      }
+    },
+    "interp13b_pln_crossover_mechanisms": {
+      "stockfish_ground_truth": "Stockfish 17.1 UCI_ShowWDL depth=12 (1,200 positions: 200 bench200 + 1,000 disjoint puzzle ply-1)",
+      "bench200": {
+        "base_r8": {
+          "brier_wdl_3class": 0.3087,
+          "brier_expected_score": 0.0345,
+          "ece": 0.1211,
+          "mae_ev": 0.1359,
+          "spearman_wdl": 0.9579,
+          "target_top1_pct": 49.5,
+          "target_top3_pct": 81.0,
+          "sf_top1_pct": 52.0,
+          "sf_top3_pct": 84.0,
+          "eff_branching": 4.844,
+          "top3_mass": 0.8135,
+          "top5_mass": 0.9086
+        },
+        "pln_r8": {
+          "brier_wdl_3class": 0.3138,
+          "brier_expected_score": 0.0356,
+          "ece": 0.1214,
+          "mae_ev": 0.1373,
+          "spearman_wdl": 0.9548,
+          "target_top1_pct": 46.5,
+          "target_top3_pct": 78.0,
+          "sf_top1_pct": 51.0,
+          "sf_top3_pct": 81.0,
+          "eff_branching": 4.689,
+          "top3_mass": 0.8228,
+          "top5_mass": 0.9149
+        },
+        "pln_r12": {
+          "brier_wdl_3class": 0.3132,
+          "brier_expected_score": 0.0355,
+          "ece": 0.1213,
+          "mae_ev": 0.137,
+          "spearman_wdl": 0.9561,
+          "target_top1_pct": 46.5,
+          "target_top3_pct": 76.0,
+          "sf_top1_pct": 50.0,
+          "sf_top3_pct": 79.5,
+          "eff_branching": 4.695,
+          "top3_mass": 0.8233,
+          "top5_mass": 0.9134
+        },
+        "pln_r12_minus_base_r8": {
+          "brier_wdl_3class_diff": 0.00445,
+          "brier_wdl_3class_p_two": 0.0073,
+          "brier_wdl_3class_holm_c": 0.0146,
+          "eff_branching_diff": -0.14923,
+          "eff_branching_p_two": 0.0303,
+          "top3_mass_diff": 0.00987,
+          "top3_mass_p_two": 0.012,
+          "top3_mass_holm_c": 0.0318,
+          "top5_mass_diff": 0.0048,
+          "top5_mass_p_two": 0.0375,
+          "top3_hit_target_diff_pp": -5.0,
+          "top3_hit_sf_diff_pp": -4.5
+        }
+      },
+      "puzzles_1000_ply1": {
+        "base_r8": {
+          "brier_wdl_3class": 0.3358,
+          "brier_expected_score": 0.1373,
+          "ece": 0.2913,
+          "mae_ev": 0.2939,
+          "spearman_wdl": 0.3499,
+          "spearman_cp": 0.6413,
+          "target_top1_pct": 81.8,
+          "target_top3_pct": 95.9,
+          "eff_branching": 2.592,
+          "top5_mass": 0.967
+        },
+        "pln_r8": {
+          "brier_wdl_3class": 0.352,
+          "brier_expected_score": 0.1452,
+          "ece": 0.3028,
+          "mae_ev": 0.3054,
+          "spearman_wdl": 0.3332,
+          "spearman_cp": 0.6139,
+          "target_top1_pct": 81.0,
+          "target_top3_pct": 96.1,
+          "eff_branching": 2.599,
+          "top5_mass": 0.9662
+        },
+        "pln_r12": {
+          "brier_wdl_3class": 0.3551,
+          "brier_expected_score": 0.1466,
+          "ece": 0.3041,
+          "mae_ev": 0.3067,
+          "spearman_wdl": 0.3326,
+          "spearman_cp": 0.6193,
+          "target_top1_pct": 81.9,
+          "target_top3_pct": 96.3,
+          "eff_branching": 2.619,
+          "top5_mass": 0.9648
+        },
+        "pln_r12_minus_base_r8": {
+          "brier_wdl_3class_diff": 0.0193,
+          "brier_wdl_3class_p_two": 0.0001,
+          "brier_wdl_3class_holm_c": 0.0003,
+          "brier_wdl_3class_holm_all": 0.006,
+          "brier_expected_score_diff": 0.00934,
+          "brier_expected_score_holm_all": 0.006,
+          "abs_err_ev_diff": 0.01276,
+          "abs_err_ev_holm_all": 0.006,
+          "top5_mass_diff": -0.00222,
+          "top5_mass_p_two": 0.0011,
+          "top5_mass_holm_c": 0.0022
+        }
+      },
+      "verdict": "Naive root-WDL-calibration and root-Top-3-breadth hypotheses are falsified (PLN R=12 root WDL Brier is significantly worse on both bench200 and 1,000 puzzles; root Top-3 recall does not increase). Game-position prior sharpening paired with degraded nodes=1 raw Top-1/WDL explains the -66.61 Elo zero-search deficit and points to search-tree child/leaf dynamics plus high-N direct MCTS-64 H2H confirmation."
+    },
+    "live_free_compute_and_fide_snapshot": {
+      "snapshot_utc": "2026-12-09T16:32:23Z",
+      "pool_count": 12,
+      "total_strict_fide_games_audited": 5250,
+      "white_games": 2625,
+      "black_games": 2625,
+      "total_checkmates": 4154,
+      "checkmate_pct": 79.12,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0,
+      "kaggle_cpu_slots_running": 5,
+      "kaggle_tpu_v2_status": "QUEUED",
+      "duplicate_tpu_pushes": 0,
+      "hf_private_repos_verified_401": "5/5"
     }
   },
   "links": {

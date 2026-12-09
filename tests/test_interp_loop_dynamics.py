@@ -59,40 +59,50 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_75():
-    expected_loop_platos_and_zg = {
+def test_interp_public_exports_all_86():
+    expected_loop_platos_zg_and_13 = {
         "CanonicalPuzzlePlies",
         "DEFAULT_RIDGE_LAMBDA_GRID",
         "PlatosKeyTransform",
         "RidgeLinearTransform",
+        "adjust_pairwise_contrasts_holm",
+        "analytical_monitor_recall_curve",
         "analyze_sylvester_oscillation",
         "apply_uncertainty_gated_blend",
         "blend_square_states",
         "build_canonical_puzzle_plies",
         "build_oracle_pv_topk_masks",
+        "calibrate_analytical_recall_model",
         "classify_transport_regime",
         "compare_conditions_on_subset",
+        "compare_models_paired_13b",
         "compare_quiet_vs_sharp_settling",
         "compose_platos_key_chain",
         "compose_platos_keys",
         "compose_ridge_maps",
         "compute_aitken_acceleration",
+        "compute_cross_scale_disagreement_monitor",
         "compute_dark_tactics_contingency",
         "compute_gap_recovery_pct",
         "compute_mor_tactical_alignment",
+        "compute_oof_rank_composite",
         "compute_orthogonality_error",
         "compute_per_square_loop_delta",
         "compute_platonic_disagreement_scores",
+        "compute_policy_breadth_and_sharpness",
         "compute_reconstruction_metrics",
         "compute_step_deltas",
         "compute_subspace_alignment",
+        "compute_trajectory_curvature_signals",
         "compute_uncertainty_gate_signals",
         "compute_virtual_unrolling_jacobians",
+        "compute_wdl_calibration_metrics",
         "detect_cyclic_fixed_points",
         "evaluate_alpha_phase_transition",
         "evaluate_coda_readout_metrics",
         "evaluate_coda_swap_matrix",
         "evaluate_dark_tactics_recovery",
+        "evaluate_interp13a_monitors",
         "evaluate_localized_surgery",
         "evaluate_transitive_composition",
         "evaluate_transplantation",
@@ -109,6 +119,7 @@ def test_interp_public_exports_all_75():
         "holm_bonferroni_adjust",
         "linear_interpolate_states",
         "loop_logit_lens",
+        "make_cv_folds",
         "mann_whitney_u",
         "paired_permutation_diff_pvalue",
         "sample_random_square_masks",
@@ -122,10 +133,10 @@ def test_interp_public_exports_all_75():
         "wilson_proportion_ci",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 75
-    assert len(set(exports)) == 75
+    assert len(exports) == 86
+    assert len(set(exports)) == 86
     assert exports == sorted(exports)
-    assert expected_loop_platos_and_zg.issubset(set(exports))
+    assert expected_loop_platos_zg_and_13.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"
