@@ -1856,3 +1856,118 @@ Evaluating the exact same `bench200` roots under identical deterministic Gumbel-
   venv/bin/python -m pytest tests/test_interp14.py
   ```
 
+---
+
+## 18. Phase 12: Sealed `80/80` `PLN-R12 MCTS-256`, Direct `MCTS-64` H2H #1 (`34/100g`), `5,314`-Game Strict-FIDE Ledger & `INTERP #15` Causal `2×2` Policy × Value Swap / Temperature Intervention
+
+Phase 12 harvests and independently replays **`+42` new strict-FIDE `400`-ply games** (`+8g` `SF 3190` top-up sealing **all `80/80` games of `LoopChess-50M-PLN (R=12) MCTS-256`** at `2,904.20` Elo, plus the first **`34/100` games** of Direct Gumbel `MCTS-64` H2H #1 `LoopChess-50M R=8` vs. `Dense scale_50m`, advancing the cumulative Strict-FIDE corpus to **`5,314` audited games across `13` pools** with `0` violations at `$0.00` Modal spend), and promotes **`INTERP #15`** into [`src/chessfm/interp/interp15.py`](../src/chessfm/interp/interp15.py) (`96%` coverage, `11` new exports -> `108` total sorted exports in `chessfm.interp.__all__`, `10` deterministic CPU unit tests in [`tests/test_interp15.py`](../tests/test_interp15.py), chunk-resumable runner [`scripts/run_interp15.py`](../scripts/run_interp15.py)) to causally decompose `INTERP #14B`'s `MCTS-64` search-regime crossover into Policy vs. Value main effects and test whether zero-gradient scalar policy temperature scaling can reproduce `PLN R=12`'s search gain.
+
+### 18.1 Sealed `80/80` `LoopChess-50M-PLN (R=12) MCTS-256`, Interim Direct `MCTS-64` H2H #1 & `5,314`-Game Strict-FIDE Ledger
+
+#### A. Sealed `80/80` `LoopChess-50M-PLN (R=12) MCTS-256` (`4/4` Anchors Sealed `20/20`)
+
+Audited via independent move-by-move PGN replay across all `8` harvested PGN files (`results/phase12_kaggle_cpu/pln_r12_mcts256_80g_sealed_audit.json`, `2026-12-09T20:28:27Z`, status `COMPLETE_80G_STRICT_FIDE_400PLY_SEALED`): **`80/80g` (`40W / 40B`, `40` anchor-opening pairs, `10` unique opening FENs globally)**, **`28W–25D–27L` (`40.5 / 80 = 50.625%`, White `24.0/40`, Black `16.5/40`)**, pentanomial `LL=4 / LD=11 / WL_DD=14 / WD=2 / WW=9`, **`55` checkmates (`68.75%`)**, `13` actual 3-fold repetitions, `9` insufficient material, `2` stalemates, `1` 50-move rule, `0` max-ply caps (mean `123.17` plies, median `112.0`, range `43–311`), **`4,778.22` empirical GFLOPs/move** (`8,848.12` nominal, `138.25` mean NN evals/move, `46.00%` TT reuse, `4,925` model moves, `680,866` NN evals, `0` NaN events), and **`0` forensic violations** (`illegal=0`, `twofold=0`, `hm99=0`, `res_mis=0`, `color_mis=0`, `json_pgn_mis=0`, `dup_pairs=0`, `dup_slots=0`, `all_checks_passed=true`). The final `+8g` `SF 3190` top-up (`pairs [6,7,8,9]`) scored `1W–4D–3L` (`3.0/8 = 37.50%`), lifting `SF 3190` from `25.0%` (`12g`) to `30.0%` (`20/20`) and pooling `PLN R=12` to **`2,904.20 [2,837.82, 2,964.55]`** (`SE = 31.62`).
+
+| Stockfish 17.1 Anchor | Games | Status | Completed Pairs | Remaining Pairs | W-D-L | Score (`%`) | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Checkmates | Anchor BT Elo `[95% CI]` |
+|---|---:|---|---|---|---|---:|---|---:|---:|
+| **SF 2600** | `20/20` | **SEALED** | `[0..9]` | `[]` | `17–2–1` | `18.0/20` (`90.00%`) | `0 / 0 / 1 / 2 / 7` | `18` (`90.0%`) | `2,981.70` `[2,814.85, 3,245.11]` |
+| **SF 2800** | `20/20` | **SEALED** | `[0..9]` | `[]` | `7–7–6` | `10.5/20` (`52.50%`) | `1 / 1 / 6 / 0 / 2` | `13` (`65.0%`) | `2,817.39` `[2,692.46, 2,947.19]` |
+| **SF 3000** | `20/20` | **SEALED** | `[0..9]` | `[]` | `2–8–10` | `6.0/20` (`30.00%`) | `1 / 6 / 3 / 0 / 0` | `12` (`60.0%`) | `2,852.81` `[2,759.18, 2,929.56]` |
+| **SF 3190** | `20/20` | **SEALED** | `[0..9]` | `[]` | `2–8–10` | `6.0/20` (`30.00%`) | `2 / 4 / 4 / 0 / 0` | `12` (`60.0%`) | `3,042.81` `[2,920.63, 3,119.56]` |
+| **Pooled (`MCTS-256`)** | **`80/80`** | **SEALED** | **`40` pairs** | **`0` pairs** | **`28–25–27`** | **`40.5/80` (`50.625%`)** | **`4 / 11 / 14 / 2 / 9`** | **`55` (`68.75%`)** | **`2,904.20` `[2,837.82, 2,964.55]`** (`SE=31.62`) |
+
+- **Exact Matched-Anchor `80/80` Wald Contrasts (`MCTS-256`, `[2600, 2800, 3000, 3190]`):**
+  - vs. **Sealed `80/80` Dense `scale_50m (58.18M) MCTS-256` (`2,892.18 [2,831.73, 2,952.57]`, `SE=31.95`):** **`+12.02` Elo** (`SE_diff = 44.95`, `z = +0.2674`, **`p_two = 0.78916`**, `95% CI [-76.08, +100.12]`, CIs overlap) — holding a slight point lead over Dense on `-29.8%` stored params (`40.82M` vs. `58.18M`) and `4×` fewer pretraining positions (`15.4M` vs. `61.4M`), with higher scores at `SF 3190` (`30.0%` vs. `25.0%`) and `SF 2800` (`52.5%` vs. `50.0%`).
+  - vs. **Sealed `80/80` Base `LoopChess-50M (R=8) MCTS-256` (`2,940.33 [2,874.12, 3,007.49]`, `SE=33.66`):** **`-36.13` Elo** (`SE_diff = 46.18`, `z = -0.7823`, **`p_two = 0.43402`**, `95% CI [-126.65, +54.39]`, CIs overlap) — an honest, non-significant negative point difference confirming that `PLN R=12`'s Gumbel `MCTS-16` (`+44.53`) and `MCTS-64` (`+73.36`) crossover does **not** compound further into deep 256-node PUCT search, where `Base R=8`'s better-calibrated root and interior-leaf WDL values dominate backup accuracy.
+
+#### B. Direct Gumbel `MCTS-64` H2H #1 (`34/100g` Interim Audit — `LoopChess-50M R=8` vs. `Dense scale_50m 58.18M`)
+
+Audited via independent move-by-move PGN replay on Chunk 1 (`pairs [0..16]`, `17/50` balanced openings from `openings_200.json[:50]`; `results/phase12_kaggle_cpu/h2h64_loop_vs_dense_audit.json`, `2026-12-09T20:28:30Z`, status `INTERIM_34G_OF_100G_HARVESTED`): **`34/34` games replayed (`17W / 17B`, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` opening mismatches, `0` duplicate slots, `all_checks_passed = true`)**, **`25` checkmates (`73.53%`)**, `5` actual 3-fold repetitions, `2` 50-move rule, `2` insufficient material, `0` max-ply caps (mean `120.35` plies).
+
+| Matchup (Gumbel `MCTS-64`, Strict-FIDE `400`-Ply) | Games (`Pairs`) | W-D-L (`Loop`) | Score (`%`) | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` | Exact Pair Perm `p_two` (`p_one Dense>Loop`) |
+|---|---:|---|---:|---|---|---:|---:|
+| **`Loop-50M (R=8)` vs. `Dense scale_50m (58.2M)`** | `34/100` (`17/50`) | **`5–9–20`** | **`9.5/34` (`27.94%`)** | `[16.18%, 39.71%]` | **`6 / 4 / 6 / 1 / 0`** (`1W–6T–10L` pairs) | **`-164.58` `[-285.79, -72.57]`** (`SE=53.54`) | **`0.005859`** (`0.002930`) |
+
+- **Supporting Tests & Honest Interpretation:** Opening-pair binomial (`1–10–6` pairs): `p_two = 0.011719`; game binomial (`5–20–9`): `p_two = 0.004077`; pentanomial SPRT `(0, 50)` LLR = `-2.2583`. This is a sharp, statistically significant honest negative finding for `LoopChess-50M (R=8)` at Gumbel `MCTS-64`: `Dense scale_50m` (`58.18M`, `61.4M` pretraining positions) wins **`24.5/34` (`72.06%`)** head-to-head against `LoopChess-50M (R=8)` (`40.82M`, `15.4M` pretraining positions), directly confirming and slightly amplifying their indirect Stockfish-anchor `MCTS-64` gap (`2,608.47` vs. `2,742.46` = `-133.99` Elo). Chunks `c2` (`pairs 17..33`, `34g`) and `c3` (`pairs 34..49`, `32g`) are actively running to seal all `100/100g`.
+
+#### C. Updated `5,314`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`13` Pools) & `$0.00` Compute Snapshot
+
+Audited in `results/phase12_kaggle_cpu/phase12_cumulative_fide_summary.json` (`2026-12-09T20:28:36Z`):
+- **Additive Formula (`13` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 34 = 5,314` games (**`2,657W / 2,657B`**, color balanced).
+- **Terminations:** **`4,196` checkmates (`78.96%`)**, `688` actual 3-fold repetitions, `149` stalemates, `147` insufficient material, `132` 50-move rule, `2` genuine `400`-ply caps (`4,196 + 688 + 149 + 147 + 132 + 2 = 5,314`).
+- **Forensic Audit:** **`0` illegal moves, `0` forced 2-fold draws, `0` `hm99` draws, `0` result mismatches, `0` color mismatches (`all_pools_passed = true`)**.
+- **Active `$0.00`-Spend Free-Compute Saturation:** Modal spend **`$0.00`** (`modal app list --json == []`), `5/5` private HF repos HTTP `401` anonymous, **`5/5` free Kaggle CPU slots `RUNNING`** (H2H #1 `c2/c3` sealing `100/100g` + H2H #2 `PLN-R12` vs. `Base R=8` `c1/c2/c3`, with `c4/c5` pre-staged), and sole free `TPU VM v5e-8` slot cleanly `QUEUED` (`0` duplicates).
+
+---
+
+### 18.2 `INTERP #15A` — Exact `2×2` Policy × Value Causal Swap Inside Gumbel `MCTS-64` (`N = 32`) & Nested Superset `MCTS-16` (`N = 100`, `32 ⊂ 100`)
+
+`INTERP #13B` (§16.2) and `INTERP #14A` (§17.2) jointly proved that `LoopChess-50M-PLN (R=12)` has *worse* standalone WDL value calibration than `Base LoopChess-50M (R=8)` at both root (`d=0`) and interior (`d=2..4`) positions, yet `INTERP #14B` (§17.3) proved `PLN R=12` beats `Base R=8` by `-13.06 cp` (`p_two = 0.01563`) inside Gumbel `MCTS-64`. `INTERP #15A` isolates the exact causal driver via a zero-gradient **`2×2` Policy × Value+MLH head swap** (`SwappedPolicyValueBackend` in `src/chessfm/interp/interp15.py`, `mlh_source="value"`) across all four cells — `BB` `(Base Pol, Base Val)`, `BP` `(Base Pol, PLN Val)`, `PB` `(PLN Pol, Base Val)`, and `PP` `(PLN Pol, PLN Val)` — inside canonical deterministic Gumbel MCTS (`search_mode="auto"`, `batch_size=16`, `c_puct_init=1.5`, `gumbel_m=16`, `gumbel_noise=False`, `seed=42`, `use_tt=True`), evaluated on both the exact Phase 11 `MCTS-64` roots (`N = 32`: `8` op / `18` mid / `6` end) and a nested phase-stratified `MCTS-16` superset (`N = 100`: `25` op / `55` mid / `20` end, **`32 ⊂ 100`** strictly verified) using verified **`Stockfish 17.1` `depth=12`** (`results/phase12_interp15/interp15a_2x2_causal_swap.json`, `interp15_summary.json`).
+
+**Parity & Anti-Cheating Verification Manifest (All Programmatically Asserted `PASSED`):**
+- **Stockfish & Threading:** `stockfish_id == "Stockfish 17.1"`, `stockfish_depth == 12`, `torch_num_threads == 2`, FP32 local CPU (`$0.00`).
+- **FP32 Root Parity vs. Phase 4 `.npz` (`N = 100`, `< 1e-4`):** `Base R=8` max abs diff `3.874e-07` (policy prob) / `1.192e-07` (WDL prob) / `9.537e-06` (raw logit); `PLN R=12` `6.557e-07` / `1.192e-07` / `1.144e-05` (`passed = true`).
+- **Exact Phase 11 Parity Audit (`FEN5` cache vs. Phase 11 `FEN4`):** **`264/264` (`100.0%`, `0` move divergences)** across all 4 baselines (`MCTS-16 Base`: `100/100`, `max_wdl_diff = 1.49e-07`; `MCTS-16 PLN`: `100/100`, `1.19e-07`; `MCTS-64 Base`: `32/32`, `5.22e-09`; `MCTS-64 PLN`: `32/32`, `1.40e-08`).
+- **Exact `τ = 1.0 == BB` Bit-Exactness & Algebraic Identity:** `100/100` (`MCTS-16`) and `32/32` (`MCTS-64`) bit-exact (`passed = true`); orthogonal identity `total_effect(PP − BB) == policy_main + value_main` holds with `max_abs_err = 0.0` across all 4 metrics on both budgets.
+
+#### A. `2×2` Policy × Value Causal Swap Cell Means (`[-1000, +1000]` Clamped CP Loss)
+
+| Cell `(Policy, Value+MLH)` | `MCTS-64 (N=32)` Mean CP Loss (`±SD`) ↓ | `MCTS-64` Blunders `>=100cp` ↓ | `MCTS-64` SF 17.1 Top-1 ↑ | `MCTS-16 (N=100)` Mean CP Loss (`±SD`) ↓ | `MCTS-16` Blunders `>=100cp` ↓ | `MCTS-16` SF 17.1 Top-1 ↑ |
+|---|---:|---:|---:|---:|---:|---:|
+| **`BB` (`Base R=8`, `Base R=8`)** | `15.1875` (`±38.72`) | `1/32` (`3.125%`) | `18/32` (`56.25%`) | `21.71` (`±62.78`) | `4/100` (`4.0%`) | `58/100` (`58.0%`) |
+| **`BP` (`Base R=8`, `PLN R=12`)** | `14.0000` (`±38.45`) | `1/32` (`3.125%`) | `18/32` (`56.25%`) | `19.01` (`±56.14`) | `3/100` (`3.0%`) | `60/100` (`60.0%`) |
+| **`PB` (`PLN R=12`, `Base R=8`)** | `4.0625` (`±12.02`) | `0/32` (`0.000%`) | `21/32` (`65.625%`) | `26.93` (`±73.80`) | `7/100` (`7.0%`) | `57/100` (`57.0%`) |
+| **`PP` (`PLN R=12`, `PLN R=12`)** | **`2.1250`** (`±7.39`) | **`0/32` (`0.000%`)** | **`21/32` (`65.625%`)** | **`20.18`** (`±56.67`) | `4/100` (`4.0%`) | `57/100` (`57.0%`) |
+
+#### B. Exact Orthogonal Factorial Decomposition & Pairwise Contrasts (`cp_loss`)
+
+| Effect / Contrast | `MCTS-64 (N=32)` Δ CP `[95% CI]` | `MCTS-64` `p_one` / `p_two` (`p_holm`) | `MCTS-16 (N=100)` Δ CP `[95% CI]` | `MCTS-16` `p_two` (`p_holm`) |
+|---|---:|---:|---:|---:|
+| **Policy Main Effect (`Δ_Pol`)** | **`-11.5000`** `[-26.75, -1.66]` (**`88.0%`**) | **`0.00781`** / **`0.01563`** (**`0.04688`**\*) | `+3.1950` `[-0.45, +8.19]` | `0.2266` (`0.6797`\*) |
+| **Value Main Effect (`Δ_Val`)** | `-1.5625` `[-4.22, +0.34]` (`12.0%`) | `0.18750` / `0.37500` (`0.75000`\*) | `-4.7250` `[-12.61, +1.26]` | `0.2448` (`0.6797`\*) |
+| **Interaction (`Pol × Val`)** | `-0.7500` `[-5.63, +4.06]` | `0.31250` / `0.62500` (`0.75000`\*) | `-4.0500` `[-13.70, +1.71]` | `0.4922` (`0.6797`\*) |
+| **Total Effect (`PP − BB`)** | **`-13.0625`** `[-27.88, -2.37]` | **`0.00781`** / **`0.01563`** (`0.09375`†) | `-1.5300` `[-8.31, +3.59]` | `0.7656` (`1.0000`†) |
+| **Hybrid vs. Base (`PB − BB`)** | `-11.1250` `[-25.47, -0.75]` (`85.2%`) | **`0.03125`** / `0.06250` (`0.25000`†) | `+5.2200` `[-0.99, +15.11]` | `0.2500` (`1.0000`†) |
+| **Hybrid vs. PLN (`PB − PP`)** | `+1.9375` `[0.00, +5.44]` *(honest null)* | `0.25000` / `0.50000` (`1.00000`†) | `+6.7500` `[-1.48, +17.12]` | `0.2358` (`1.0000`†) |
+| **Swap Check (`PP − BP`)** | `-11.8750` `[-26.50, -1.94]` | **`0.01563`** / **`0.03125`** (`0.15625`†) | `+1.1700` `[-0.04, +3.39]` | `0.5000` (`1.0000`†) |
+
+*\*Holm-Bonferroni family across the 3 orthogonal factorial effects (`policy_main`, `value_main`, `interaction`) on primary metric `cp_loss` (`p_two_holm_all_tests = 0.1875` across the larger `3 × 4 = 12` global `(effect, metric)` family including discrete `0/1` blunder/severe/SF-match indicators). †Holm-Bonferroni family across all 6 pairwise contrasts on `cp_loss`.*
+
+- **Causal Findings & Honest Hybrid Falsification:**
+  1. **Policy Head Drives `88.0%` of the Multi-Ply `MCTS-64` Crossover:** Replacing `Base R=8`'s Policy with `PLN R=12`'s Policy yields a statistically significant **`-11.5000 cp` main effect** (`p_one = 0.00781`, `p_two = 0.01563`, **`p_holm = 0.04688`** across the 3 factorial effects), accounting for `100%` of blunder elimination (`1/32 -> 0/32`) and `100%` of the `+9.38 pp` SF 17.1 Top-1 jump (`56.25% -> 65.625%`). Pairwise move-agreement on `MCTS-64` is completely one-sided: `PP vs BB` agrees `23/32` (`7` PP wins / `0` BB wins), `PB vs BB` agrees `26/32` (`5` PB wins / `0` BB wins), and `PP vs BP` agrees `25/32` (`6` PP wins / `0` BP wins). By contrast, swapping Value alone (`Δ_Val = -1.5625 cp`, `p_two = 0.375`) and Interaction (`-0.7500 cp`, `p_two = 0.625`) are statistically null.
+  2. **Honest Falsification of Hybrid `PB` Superiority:** Pairing `PLN R=12` Policy with `Base R=8`'s better-calibrated Value (`PB = 4.0625 cp`) recovers `85.2%` of `PP`'s `MCTS-64` gain over `BB` (`-11.125 cp`, `p_one = 0.03125`, `p_two = 0.0625`), **but does NOT beat pure `PP` (`2.1250 cp`; `PB − PP = +1.9375 cp`, `0` PB wins / `2` PP wins, `p_two = 0.50`)**, and trends slightly worse on shallow 1-ply `MCTS-16 (N=100)` (`26.93` vs. `20.18 cp`, `+6.75 cp`, `p_two = 0.2358`, where all 3 factorial effects are null `p_two >= 0.227`). Base's better static WDL calibration therefore does **not** yield a superior zero-gradient hybrid over PLN's co-adapted policy-value heads.
+
+---
+
+### 18.3 `INTERP #15B` — Zero-Gradient Policy Temperature Intervention, `3,403`-Node Interior Entropy Audit & Unified Mechanistic Synthesis
+
+To test whether `PLN R=12`'s Policy main effect (`-11.50 cp`, `88.0%`) is merely a **scalar logit-temperature sharpening** effect (suggested by `INTERP #13B`'s slightly lower root branching on `bench200`), `INTERP #15B` applies `TemperatureScaledBackend` (`τ ∈ {0.75, 0.85, 1.00, 1.15}`) to `Base R=8`'s raw legal policy logits at *every* root and interior node inside Gumbel `MCTS-64` (`N = 32`) and `MCTS-16` (`N = 100`), while logging legal-policy entropy `H` and effective branching `exp(H)` across all **`3,403` shared evaluated depth 1–4 interior `FEN5` tree nodes** (`results/phase12_interp15/interp15b_policy_temperature_intervention.json`, `interp15_summary.json`).
+
+| Condition | Root `H` (`N=32` / `N=100`) | Interior `H` (`3,403` shared `FEN5`) | Interior `exp(H)` | `MCTS-64 (N=32)` Mean CP ↓ | `MCTS-64` Δ vs. `τ=1.00` (`p_two`) | `MCTS-64` Δ vs. `PLN R=12` (`p_two`) | `MCTS-16 (N=100)` Mean CP (`flips vs 1.00`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `Base R=8 (τ=0.75)` | `0.9901` / `1.0860` | `0.9235` | `3.035` | `14.9688` | `-0.2188` (`0.7500`) | **`+12.8438`** (**`0.03125`**) | `21.71` (`0/100`) |
+| `Base R=8 (τ=0.85)` | `1.1142` / `1.2112` | `1.0419` | `3.460` | `13.8750` | `-1.3125` (`1.0000`) | **`+11.7500`** (**`0.03125`**) | `21.71` (`0/100`) |
+| `Base R=8 (τ=1.00)` | `1.2952` / `1.3901` | `1.2165` | `4.177` | `15.1875` | `0.0000` *(bit-exact)* | **`+13.0625`** (**`0.01563`**) | `21.71` (`0/100`) |
+| `Base R=8 (τ=1.15)` | `1.4690` / `1.5589` | `1.3870` | `4.989` | `13.0625` | `-2.1250` (`0.5000`) | `+10.9375` (`0.14063`) | `20.73` (`2/100`) |
+| **`PLN R=12` (ref)** | **`1.3054` / `1.3728`** | **`1.2191`** | **`4.202`** | **`2.1250`** | — | `0.0000` | **`20.18`** |
+
+- **Decisive Falsification of Scalar Sharpening:**
+  1. **Null Dose-Response Slope:** Sweeping `τ` across `[0.75, 1.15]` (spanning interior branching `3.035 -> 4.989`) produces a flat, statistically null linear CP-loss slope of **`-3.22 cp / unit τ`** (`95% CI [-12.66, +4.93]`, exact `p_two = 0.5625`, `n_nonzero = 5`, Spearman `ρ = -0.40`, `p = 0.672`) on `MCTS-64 (N=32)` and **`-2.27 cp / unit τ`** (`95% CI [-5.92, 0.00]`, exact `p_two = 0.5000`, `n_nonzero = 2`, Spearman `ρ = -0.775`, `p = 0.302`) on `MCTS-16 (N=100)`.
+  2. **Sharpening Fails Completely:** Sharpening `Base R=8` (`τ = 0.75` and `τ = 0.85`) yields `14.97` and `13.88 cp` — still losing to `PLN R=12` by **`+12.84 cp` and `+11.75 cp`** (exact `p_two = 0.03125`, `0` Base wins / `6` PLN wins each!). Even the best temperature (`τ = 1.15`, `13.06 cp`, flattening rather than sharpening) leaves **`83.7%` (`+10.94 cp`)** of the gap to `PLN R=12` unexplained.
+  3. **Zero Interior Sharpness Gap (`3,403` Shared Tree Nodes):** Across `3,403` shared evaluated depth 1–4 interior `FEN5` nodes, `PLN R=12` (`H = 1.2191`, `exp(H) = 4.202`, `top3_mass = 0.8509`) is **not sharper** than `Base R=8` (`H = 1.2165`, `exp(H) = 4.177`, `top3_mass = 0.8506`).
+
+#### Unified Mechanistic Synthesis (`INTERP #13B -> #14A -> #14B -> #15A/B`) & Honest Caveats
+
+- **Unified Mechanistic Synthesis:** Putting all four phases together resolves the `LoopChess-50M-PLN (R=12)` search-regime puzzle end-to-end:
+  1. `INTERP #13B` & `INTERP #14A` falsified standalone WDL value calibration at both roots (`d=0`) and interior MCTS leaves (`d=2..4`, `Brier3 +0.00336`, `p_holm_all = 0.00540`).
+  2. `INTERP #15A` proves that inside multi-ply Gumbel `MCTS-64`, **`PLN R=12`'s Policy head causally accounts for `88.0%` (`-11.50 cp`, `p_two = 0.0156`, `p_holm = 0.0469`)** of the `-13.06 cp` crossover (while Value contributes `-1.56 cp`, `p = 0.375`, and hybrid `PB` does not beat co-adapted `PP`).
+  3. `INTERP #15B` falsifies scalar logit temperature as the driver (`p_slope = 0.5625`; `3,403` shared interior nodes show identical entropy `H = 1.2191` vs. `1.2165`). Therefore `PLN R=12`'s mid-budget Gumbel search surge (`+44.53` at `MCTS-16`, `+73.36` at `MCTS-64`) is driven by **structural move-ranking / interior-tree prior quality** learned during randomized-horizon `R=12` recurrence — which concentrates sequential-halving rounds on cleaner lines, yet hits diminishing returns once deep 256-node PUCT search lets `Base R=8`'s better-calibrated WDL value head prevail (matching Phase 12's sealed `80/80` `MCTS-256` outcome: `PLN R=12` `2,904.20` vs. `Base R=8` `2,940.33`, `-36.13` Elo, `p_two = 0.434`).
+- **Honest Caveats:**
+  1. **Interim H2H #1 Sample (`34/100g`):** `h2h64_loop_vs_dense_audit.json` covers Chunk 1 (`17/50` opening pairs); Chunks `c2` (`34g`) and `c3` (`32g`) plus H2H #2 (`PLN-R12` vs. `Base R=8`) are actively running on free Kaggle CPUs.
+  2. **`MCTS-64` Sample Size (`N = 32`) & Holm Family Scope:** Exact permutation inference (`2^n_nonzero`) is exact for `N = 32`, but has limited power to resolve small `1–3 cp` value or interaction effects. On `cp_loss`, `policy_main_effect` survives Holm correction across the 3 orthogonal factorial effects (`p_two_holm_across_contrasts = 0.04688`), while global `p_two_holm_all_tests` across all `3 × 4 = 12` `(effect, metric)` tests (including discrete `1/32` blunder indicators whose minimum permutation `p = 0.5`) is `0.1875`.
+  3. **1-Ply `MCTS-16` Temperature Insensitivity:** Under deterministic `gumbel_noise = False`, positive `τ` preserves top-16 move ordering at 1-ply `MCTS-16`, so `τ = 0.75` and `0.85` produce `100/100` identical moves to `τ = 1.00` (only `τ = 1.15` flips `2/100` roots); multi-ply `MCTS-64` is thus the primary testbed for Part 15B.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp15.py --n-mcts16 100 --n-mcts64 32 --temps 0.75,0.85,1.0,1.15 --sf-depth 12 --n-perm 10000 --n-boot 2000
+  venv/bin/python -m pytest tests/test_interp15.py
+  ```

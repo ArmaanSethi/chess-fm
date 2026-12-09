@@ -59,14 +59,19 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_97():
-    expected_loop_platos_zg_13_and_14 = {
+def test_interp_public_exports_all_108():
+    expected_loop_platos_zg_13_14_and_15 = {
         "CachedInferenceBackend",
+        "CachedRawModelBackend",
         "CanonicalPuzzlePlies",
         "DEFAULT_RIDGE_LAMBDA_GRID",
         "LeafRecordingMCTSEngine",
         "PlatosKeyTransform",
+        "PyTorchRawLogitBackend",
+        "RawLogitBackend",
         "RidgeLinearTransform",
+        "SwappedPolicyValueBackend",
+        "TemperatureScaledBackend",
         "adjust_pairwise_contrasts_holm",
         "analytical_monitor_recall_curve",
         "analyze_sylvester_oscillation",
@@ -77,6 +82,7 @@ def test_interp_public_exports_all_97():
         "build_oracle_pv_topk_masks",
         "calibrate_analytical_recall_model",
         "canonical_fen4",
+        "canonical_fen5",
         "classify_mcts_leaf",
         "classify_transport_regime",
         "compare_conditions_on_subset",
@@ -91,6 +97,7 @@ def test_interp_public_exports_all_97():
         "compute_gap_recovery_pct",
         "compute_leaf_wdl_metrics",
         "compute_mor_tactical_alignment",
+        "compute_move_agreement_summary",
         "compute_move_cp_loss_metrics",
         "compute_oof_rank_composite",
         "compute_orthogonality_error",
@@ -113,6 +120,8 @@ def test_interp_public_exports_all_97():
         "evaluate_interp13a_monitors",
         "evaluate_interp14a_leaf_calibration",
         "evaluate_interp14b_search_comparison",
+        "evaluate_interp15a_2x2_swap",
+        "evaluate_interp15b_temperature_sweep",
         "evaluate_localized_surgery",
         "evaluate_transitive_composition",
         "evaluate_transplantation",
@@ -132,9 +141,11 @@ def test_interp_public_exports_all_97():
         "make_cv_folds",
         "mann_whitney_u",
         "paired_permutation_diff_pvalue",
+        "policy_probs_from_raw_logits",
         "sample_random_square_masks",
         "score_puzzle_predictions_exact",
         "select_phase_stratified_indices",
+        "select_phase_stratified_superset_indices",
         "select_topk_squares",
         "slerp_preserve_norm",
         "spearman_rank_correlation",
@@ -144,10 +155,10 @@ def test_interp_public_exports_all_97():
         "wilson_proportion_ci",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 97
-    assert len(set(exports)) == 97
+    assert len(exports) == 108
+    assert len(set(exports)) == 108
     assert exports == sorted(exports)
-    assert expected_loop_platos_zg_13_and_14.issubset(set(exports))
+    assert expected_loop_platos_zg_13_14_and_15.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"
