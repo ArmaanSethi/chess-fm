@@ -846,7 +846,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python scripts/run_wsp_edit.py \
 
 #### C. Related Work & Scientific Context
 
-- **Compact & High-Efficiency Chess Transformers:** Deven Joshi's [`d3xvn/pawn`](https://huggingface.co/d3xvn/pawn) (Dec 2026) demonstrated `0.94M`-parameter dense 64-square chess play (`74.6%` DeepMind 10K puzzles, `~2109` vs SF 19 on `180M` Lichess positions); Erik Schluntz's 50M chess Transformer (Nov 2026) reached `2545` SF 19 `UCI_Elo` zero-search; ChessFM v2 extends this paradigm to recurrent-depth looped architectures (`LoopChess-50M`, `LoopChess-50M-PLN`, `LoopChess-1M`), strict-FIDE `400`-ply MCTS-16/64/256 scaling (**`2940.33` Super-GM** on sealed `80/80` Looped `LoopChess-50M MCTS-256` / **`2892.18` Super-GM** on `80/80` Dense `scale_50m MCTS-256` / **`2694.37`** on `928K` `LoopChess-1M MCTS-256` / **`2681.83`** on sealed `80/80` `LoopChess-50M-PLN R=12 MCTS-64`, `4,800` audited games), the `5 × 4` Iso-FLOP Pareto Law, and client-side WebGPU ONNX.
+- **Compact & High-Efficiency Chess Transformers:** Deven Joshi's [`d3xvn/pawn`](https://huggingface.co/d3xvn/pawn) (Dec 2026) demonstrated `0.94M`-parameter dense 64-square chess play (`74.6%` DeepMind 10K puzzles, `~2109` vs SF 19 on `180M` Lichess positions); Erik Schluntz's 50M chess Transformer (Nov 2026) reached `2545` SF 19 `UCI_Elo` zero-search; ChessFM v2 extends this paradigm to recurrent-depth looped architectures (`LoopChess-50M`, `LoopChess-50M-PLN`, `LoopChess-1M`), strict-FIDE `400`-ply MCTS-16/64/256 scaling (**`2940.33` Super-GM** on sealed `80/80` Looped `LoopChess-50M MCTS-256` / **`2892.18` Super-GM** on `80/80` Dense `scale_50m MCTS-256` / **`2868.17`** on interim `38/80` `LoopChess-50M-PLN R=12 MCTS-256` / **`2694.37`** on `928K` `LoopChess-1M MCTS-256` / **`2681.83`** on sealed `80/80` `LoopChess-50M-PLN R=12 MCTS-64`, `5,038` audited games across `11` pools), the `5 × 4` Iso-FLOP Pareto Law, and client-side WebGPU ONNX.
 - **Cross-Architecture Geometric Alignment:** Stanford Hazy Research's *Plato's Key* (Nov 2026) introduced closed-form Orthogonal Procrustes SVD alignment across language models; `INTERP #9-v2` provides the first exact-oracle functional transplantation test between Dense and Looped Chess Transformers (`80.5%` counterfactual `CF_B`, `96.2%–100%` 3-model transitive chain retention, `4.73×` localized top-8 PV surgery, and `81×` random zero-training `50M → 1M` coda graft).
 - **Zero-Gradient Weight-Space Editing, Latent Safety & White-Box Chess Networks:** MIT CSAIL's Weight-Space Editing / WSP motivates our zero-gradient `< 0.2%` surgery (`INTERP #10-v2`) as a controlled counterfactual against gradient PLN fine-tuning; `INTERP #11` & our Latent Oversight Circuit Breaker demonstrate causal localized monitoring (`95.3%` top-8 PV sufficiency), static blunder interception (`-39.5%` CP loss, 14-trigger Bonferroni `p_adj=0.0028`), and **pilot `2 × 2` evidence for an "Oversight-Capacity Threshold" hypothesis** in `320` live strict-FIDE games (`CB → MCTS-64` = `2293.94` vs matched-FLOP Random `2170.88`, `+123.06` Elo, game sign `p_one_sided=0.0222 / p_two_sided=0.0444`; opening-pair perm `p_two_sided=0.1228`; `2 × 2` interaction `p_two_sided=0.2132`).
 
@@ -859,7 +859,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python scripts/run_wsp_edit.py \
 Before publishing any ChessFM v2 match Elo, our forensic PGN replayer audited every historical Phase 1–2 game move-by-move and uncovered a subtle **`python-chess` evaluation footgun**:
 1. **`board.is_game_over(claim_draw=True)` triggers on 2-fold repetition:** Under `python-chess`, `claim_draw=True` calls `can_claim_threefold_repetition()`, which returns `True` if *any* legal reply could create a 3-fold repetition — even when the position has only occurred **twice** and the side to move has a **mate-in-1**! Similarly, `can_claim_fifty_moves()` fires at `halfmove_clock == 99`.
 2. **`max_plies = 160` early draw cap:** Adjudicating endgames as draws after 80 full moves artificially boosted underdog scores against stronger Stockfish anchors (`2800`/`3000`).
-3. **Fix & Full Replay:** We unified all 4 evaluation harnesses behind **`src/chessfm/eval/match_rules.py`** (`DEFAULT_MATCH_MAX_PLIES = 400`, `is_strict_game_over`, `strict_game_outcome` using `claim_draw=False` + explicit `board.is_repetition(3)` and `board.is_fifty_moves()` — verified `0` `claim_draw=True` occurrences repo-wide) and independently audited **`4,800` strict-FIDE `400`-ply games (`2,400W / 2,400B`)** across all `8` project pools (**`960` M4 9-ladder + `1,680` P4-A 1M + `320` CB pilot + `80` Wave 2 `scale_50m MCTS-256` + `400` P5-C ONNX Elo + `1,200` P5-A Direct H2H CB Confirmation + `80` P7 Sealed `LoopChess-50M R=8 MCTS-256` + `80` P7 Sealed `LoopChess-50M-PLN R=12 MCTS-64` = `4,800` games**, **`3,805` checkmates = `79.27%`**, **`2` genuine `400`-ply caps**, **`0` illegal moves**, **`0` forced 2-fold draws**; §13.3).
+3. **Fix & Full Replay:** We unified all 4 evaluation harnesses behind **`src/chessfm/eval/match_rules.py`** (`DEFAULT_MATCH_MAX_PLIES = 400`, `is_strict_game_over`, `strict_game_outcome` using `claim_draw=False` + explicit `board.is_repetition(3)` and `board.is_fifty_moves()` — verified `0` `claim_draw=True` occurrences repo-wide) and independently audited **`5,038` strict-FIDE `400`-ply games (`2,519W / 2,519B`)** across all **`11`** project pools (**`960` M4 9-ladder + `1,680` P4-A 1M + `320` CB pilot + `80` Wave 2 `scale_50m MCTS-256` + `400` P5-C ONNX Elo + `1,200` P5-A Direct H2H CB Confirmation + `80` P7 Sealed `LoopChess-50M R=8 MCTS-256` + `80` P7 Sealed `LoopChess-50M-PLN R=12 MCTS-64` + `160` P8 Sealed `LoopChess-50M-PLN R=12 nodes=1` + `40` P8 Interim `LoopChess-50M-PLN R=12 MCTS-16` + `38` P8 Interim `LoopChess-50M-PLN R=12 MCTS-256` = `5,038` games**, **`3,989` checkmates = `79.18%`**, **`2` genuine `400`-ply caps**, **`0` illegal moves**, **`0` forced 2-fold draws**; §14.5).
 
 **M4 9-Ladder Forensic Audit (`results/phase3_clean_mcts_cpu/harvest/pooled_960g_forensic_audit.json`, Verdict: `PASS`):**
 - `960 / 960` games, `112,722` plies replayed, **`0` PGN errors**, **`0` illegal moves**, **`0` premature 2-fold draws**, **`0` premature 50-move draws**, **`0` result mismatches**, exact **`50/50` White/Black balance** across all `9` ladders & `36` anchors.
@@ -875,7 +875,10 @@ Before publishing any ChessFM v2 match Elo, our forensic PGN replayer audited ev
 | 5 | **`LoopChess-50M`** (`40.82M`, `R=8`) | `MCTS-16` | `80` | `22–11–47` (`34.38%`) | `(15, 7, 11, 2, 5)` | **`2545.25`** `[2478.18, 2608.47]` | `33.43` | `+254.04` | *`2663.62` (`-118.37`)* |
 | 6 | **`LoopChess-50M`** (`40.82M`, `R=8`) | `MCTS-64` | `80` | `26–13–41` (`40.62%`) | `(15, 6, 5, 7, 7)` | **`2608.47`** `[2538.59, 2669.70]` | `34.73` | **`+317.26`** | *`2748.55` (`-140.08`)* |
 | 6b | **`LoopChess-50M`** (`40.82M`, `R=8`) | **`MCTS-256`** *(PUCT, Sealed `80/80`, §13.1)* | `80` | **`31–25–24`** (`54.38%`) | `(5, 7, 12, 8, 8)` | **`2940.33`** `[2874.12, 3007.49]` | `33.66` | **`+649.12`** | *N/A (Sealed Phase 7)* |
-| 6c | **`LoopChess-50M-PLN`** (`40.82M`, `R=12`) | **`MCTS-64`** *(Gumbel, Sealed `80/80`, §13.2)* | `80` | **`34–9–37`** (`48.12%`) | `(14, 4, 6, 3, 13)` | **`2681.83`** `[2614.66, 2754.65]` | `37.27` | `+390.62` *(vs base `R=8`)* | *N/A (Sealed Phase 7)* |
+| 6c | **`LoopChess-50M-PLN`** (`40.82M`, `R=12`) | `nodes=1` *(Sealed `160/160`, §14.1)* | `160` | `60–37–63` (`49.06%`) | `(15, 13, 26, 12, 14)` | **`2224.60`** `[2156.79, 2291.30]` | `35.05` | `—` | *N/A (Sealed Phase 8)* |
+| 6d | **`LoopChess-50M-PLN`** (`40.82M`, `R=12`) | `MCTS-16` *(Gumbel, Interim `40/80` `[2400,2600]`, §14.2)* | `40` | `24–9–7` (`71.25%`) | `(0, 0, 10, 3, 7)` | **`2670.03`** `[2616.09, 2731.03]` | `31.89` | `+445.43` *(interim)* | *N/A (Interim Phase 8)* |
+| 6e | **`LoopChess-50M-PLN`** (`40.82M`, `R=12`) | **`MCTS-64`** *(Gumbel, Sealed `80/80`, §13.2)* | `80` | **`34–9–37`** (`48.12%`) | `(14, 4, 6, 3, 13)` | **`2681.83`** `[2614.66, 2754.65]` | `37.27` | **`+457.23`** | *N/A (Sealed Phase 7)* |
+| 6f | **`LoopChess-50M-PLN`** (`40.82M`, `R=12`) | **`MCTS-256`** *(PUCT, Interim `38/80` `[2600–3000]`, §14.3)* | `38` | `21–8–9` (`65.79%`) | `(2, 2, 5, 2, 8)` | **`2868.17`** `[2774.76, 2961.23]` | `46.37` | **`+643.57`** *(interim)* | *N/A (Interim Phase 8)* |
 | 7 | **Dense `scale_50m`** (`58.18M`) | `nodes=1` | `160` | `90–25–45` (`64.06%`) | `(13, 2, 19, 19, 27)` | **`2401.14`** `[2331.54, 2471.92]` | `35.32` | `—` | *`2374.18` (`+26.96`)* |
 | 8 | **Dense `scale_50m`** (`58.18M`) | `MCTS-16` | `80` | `22–15–43` (`36.88%`) | `(16, 8, 4, 5, 7)` | **`2570.88`** `[2512.35, 2626.98]` | `29.36` | `+169.74` | *`2687.89` (`-117.01`)* |
 | 9 | **Dense `scale_50m`** (`58.18M`) | `MCTS-64` | `80` | `37–13–30` (`54.37%`) | `(10, 4, 8, 5, 13)` | **`2742.46`** `[2681.83, 2803.97]` | `32.06` | **`+341.32`** | *`2760.76` (`-18.30`)* |
@@ -1312,7 +1315,7 @@ Verified deterministically across all `8` pools (`results/phase7_kaggle_cpu/phas
 Audited independently in `results/phase7_zero_grad_audit/phase7_zg_complete_audit.json` (`completion_status = "complete"`, `0` train/calib overlap, `max ‖RᵀR − I‖_F = 9.08e-14 << 1e-12`, self-graft `batch_aligned_64_max_abs_diff = 0.0`, `ply1_all1000_max_abs_diff = 1.53e-5`, exact match with source JSON):
 
 - **Native Baselines:** `LoopChess-50M` (`40.82M`) = **`74.40%`** (`744/1,000`, `1,877.59` Elo); `Dense scale_50m` (`58.18M`) = **`78.50%`** (`785/1,000`, `1,971.37` Elo); full graft `α = 1.0` = **`77.40%`** (`774/1,000`, `1,945.46` Elo).
-- **Global Multiple-Testing Survival (`m = 20`):** **`20 / 20`** non-zero Linear (`α = 0.1..1.0`) and SLERP (`α = 0.1..1.0`) blends survive global `m = 20` Holm-Bonferroni (`p_holm_g20 <= 0.0484`), while **`0 / 6`** controls beat native `LoopChess-50M` (`74.40%`).
+- **Global Multiple-Testing Survival (`m = 20`):** **`20 / 20`** non-zero Linear (`α = 0.1..1.0`) and SLERP (`α = 0.1..1.0`) blends survive global `m = 20` Holm-Bonferroni (`p_holm_g20 <= 0.0484`), while **`0 / 6`** controls significantly beat native `LoopChess-50M` (`74.40%`).
 - **Linear Zero-Damage Regime & Interior Sweet Spot vs. SLERP:** Unlike cross-scale `ZG-1B` (`50M → 1M`), where norm-clamped `SLERP` won (`73.00%`), **same-scale Linear blending outperforms both SLERP and full replacement `α = 1.0` (`77.40%`)**:
   - **Zero-damage regime (Linear only):** `α = 0.1` hits **`75.30%`** (`9 rec / 0 dmg`, `0.00%` dmg, `p_hg20 = 2.81e-2`) and `α = 0.2` hits **`75.90%`** (**`15 rec / 0 dmg`**, **`0.00%` dmg**, `p_two = 6.10e-5`, `p_hg20 = 1.14e-3`).
   - **Interior sweet spot:** Linear peaks at **`α = 0.9` = `78.10%` (`1,961.88` Elo, `+3.70 pp / +84.29` Elo, `60 rec / 23 dmg`, `p_two = 5.97e-5`, `p_hg20 = 1.14e-3`, `vs_dense p_two = 0.775`)** and hits **`77.90%`** at `α = 0.6` (`46 rec / 11 dmg`, `p_two = 3.31e-6`, `p_hg20 = 6.62e-5`, `vs_dense p_two = 0.640`) — outperforming SLERP (`77.10%` at `α = 0.9`, `77.40%` peak at `α = 1.0`). *(Float32 precision note: `slerp_max_norm_err = 5.10e-5` absolute L2 norm quantization on `‖h_loop‖_2 ~ 20–50`, i.e., `~1e-6` relative.)*
@@ -1331,7 +1334,7 @@ Audited independently in `results/phase7_zero_grad_audit/phase7_zg_complete_audi
 | **`0.9`** | **`78.10%`** (**`1961.88`**) | **`60 / 23`** (`3.09%`) | `5.97e-5` / **`1.14e-3`** | `77.10%` (`1938.50`) | `56 / 29` (`3.90%`) | `4.51e-3` / `2.81e-2` |
 | `1.0` | `77.40%` (`1945.46`) | `65 / 35` (`4.70%`) | `3.52e-3` / `2.81e-2` | **`77.40%`** (`1945.46`) | `67 / 37` (`4.97%`) | `4.23e-3` / `2.81e-2` |
 
-- **Controls (`0 / 6` beat native `LoopChess-50M` `74.40%`):** `haar_random_linear_a0.5` = `66.90%` (`-7.50 pp`, `23/98`, `p_two = 3.24e-12`); `haar_random_slerp_a0.5` = `71.10%` (`-3.30 pp`, `23/56`, `p_two = 2.64e-4`); `haar_random_linear_a1.0` = `0.40%` (`1/741`, `p_two = 6.42e-221`); `unrotated_identity_linear_a0.5` = `73.60%` (`-0.80 pp`, `30/38`, `p_two = 0.396`); `unrotated_identity_slerp_a0.5` = `74.50%` (`+0.10 pp`, `32/31`, `p_two = 1.000`); `unrotated_identity_linear_a1.0` = `1.00%` (`2/736`, `p_two = 3.77e-217`).
+- **Controls (`0 / 6` significantly beat native `LoopChess-50M` `74.40%`):** `haar_random_linear_a0.5` = `66.90%` (`-7.50 pp`, `23/98`, `p_two = 3.24e-12`); `haar_random_slerp_a0.5` = `71.10%` (`-3.30 pp`, `23/56`, `p_two = 2.64e-4`); `haar_random_linear_a1.0` = `0.40%` (`1/741`, `p_two = 6.42e-221`); `unrotated_identity_linear_a0.5` = `73.60%` (`-0.80 pp`, `30/38`, `p_two = 0.396`); `unrotated_identity_slerp_a0.5` = `74.50%` (`+0.10 pp`, `32/31`, `p_two = 1.000`); `unrotated_identity_linear_a1.0` = `1.00%` (`2/736`, `p_two = 3.77e-217`).
 
 ---
 
@@ -1379,6 +1382,100 @@ Audited independently in `results/phase7_zero_grad_audit/phase7_zg_complete_audi
 ### 13.6 Infrastructure Diagnostic (`4 CPU + 1 TPU` Hold Test) & Active Free-Compute Runway
 
 - **Controlled `4 CPU + 1 TPU` Queue Diagnostic (`results/phase7_kaggle_cpu/tpu_4plus1_unblock_experiment.json`):** To test whether free-tier TPU v5e-8 queueing was blocked by an account-level 5-session concurrency cap, we dropped concurrent CPU sessions from `5/5` to `<= 4/5` (reaching `3/5` by end of hold) and held strictly with zero pushes for **`1,218.54 s` (`20m 18.54s`, `26` logged polls)**. The queued TPU job remained `QUEUED` throughout (`outcome = BRANCH_C_TPU_STILL_QUEUED`), cleanly refuting the account 5-session cap hypothesis in favor of global shared TPU pool contention.
-- **Active Free-Compute Queue (`$0.00` Cash):** All four `LoopChess-50M-PLN (R=12) MCTS-256` anchors (`SF 2600/2800/3000/3190`) are running in parallel on free CPUs, alongside the queued TPU v5e-8 Platonic Distillation & staged 5-way 2026 Architecture Shootout v2 runners.
+- **Active Free-Compute Queue (`$0.00` Cash — Superseded by §14):** Phase 7's in-flight `LoopChess-50M-PLN (R=12)` ladders and TPU stewardship are updated with `+238` newly audited strict-FIDE games (`5,038` cumulative) and live 8-chip TPU diagnostics in **[§14 (Phase 8)](#14-phase-8--full-loopchess-50m-pln-r12-strict-fide-scaling-ladder--5038-game-audit)** below.
+
+---
+
+## 14. Phase 8 — Full `LoopChess-50M-PLN (R=12)` Strict-FIDE Scaling Ladder & `5,038`-Game Audit
+
+Phase 8 completes the zero-search `nodes=1` ladder (`160/160g` SEALED) and harvests interim pools for `MCTS-16` (`40/80g`, `[2400, 2600]` SEALED `20/20` each) and `MCTS-256` (`38/80g`, `SF 2600` SEALED `20/20 = 90.00%`) for **`LoopChess-50M-PLN (40.82M, R=12)`** under canonical strict-FIDE `400`-ply rules (`src/chessfm/eval/match_rules.py`, `0` `claim_draw=True`, `$0.00` Modal spend). Combining these `+238` newly audited games with Phase 7's sealed `80/80` `PLN-R12 MCTS-64` (§13.2) maps the complete 4-budget `PLN-R12` scaling curve alongside Base `LoopChess-50M (R=8)` and Dense `scale_50m (58.18M)` and pushes cumulative independently audited strict-FIDE `400`-ply games across **`11` project pools to `5,038` (`2,519W / 2,519B`, `3,989` checkmates = `79.18%`, `0` violations)**.
+
+> **Matched-Anchor Statistical Honesty:** Because `MCTS-16` (`40/80g`: `[2400, 2600]`) and `MCTS-256` (`38/80g`: `[2600, 2800, 3000]`) are interim pools while remaining anchors finish on free CPUs, all Phase 8 head-to-head deltas against Base `LoopChess-50M (R=8)` and Dense `scale_50m` report **matched-anchor subsets** as the primary apples-to-apples comparison alongside full-ladder `80g` references. Across all 4 budgets, matched-anchor 95% confidence intervals overlap (`p_two` in `[0.07133, 0.76953]`).
+
+### 14.1 Sealed `160/160` `LoopChess-50M-PLN` (`40.82M`, `R = 12`) `nodes=1` — **`2,224.60 [2,156.79, 2,291.30]`**
+
+Evaluated across the exact same `20` unique opening FENs (`80` color-balanced pairs, `opening_parity_mismatches = 0`) as Base `LoopChess-50M (R=8) nodes=1` (`results/phase8_kaggle_cpu/pln_r12_nodes1_audit.json`, `status = "COMPLETE_160G_STRICT_FIDE_400PLY_SEALED"`):
+
+- **Forensic PGN Audit (`all_checks_passed: true`):** `160 / 160` games (`80W / 80B`, `20` unique opening FENs per anchor), **`123 / 160` checkmates (`76.88%`)**, `17` actual 3-fold repetitions, `8` 50-move draws, `7` insufficient material, `5` stalemates, **`0` ply caps** (`mean = 116.88`, `median = 97.0`, `min = 26`, `max = 289`), **`0` illegal moves / forced 2-fold / `hm99` / result / JSON / opening-parity / duplicate-slot violations**.
+- **Sealed Pooled BT Elo (`160/160`):** **`2,224.60` `[2,156.79, 2,291.30]` (`SE = 35.05`)** (`regularized = false`, `bound_type = "exact"`, `2,000` paired-cluster bootstraps; `60W–37D–63L`, `78.5/160 = 49.06%`, `W = 39.5/80`, `B = 39.0/80`, pentanomial `(15, 13, 26, 12, 14)`) at **`34.56` empirical/nominal GFLOPs/move** (`1.00` NN eval/mv across `9,347` moves, `0` NaNs).
+- **Wald vs. Base `LoopChess-50M (R=8) nodes=1` (`2,291.21 [2,217.14, 2,360.81]`, `SE = 36.42`, `160g`):** **`-66.61` Elo** (`SE_diff = 50.55`, `95% CI [-165.68, +32.46]`, `z = -1.318`, `p_two = 0.18757`, overlapping 95% CIs — honest null/negative result showing short 3K-step PLN fine-tuning at `R=12` does not lift zero-search argmax play; a controlled `160g` `PLN R=8 nodes=1` ablation is running in §14.6 to separate checkpoint weights from `R=12` depth).
+
+| Stockfish 17.1 Anchor (`UCI_Elo`) | Games (`W/B`) | W–D–L | Score (`%`) | White / Black | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Checkmates (`%`) | Mean / Max Plies | Emp. GF/mv (`evals/mv`) | Anchor BT Elo `[95% CI]` |
+|---|---:|---|---:|---|---|---:|---:|---:|---:|
+| **`SF 1800`** | `40/40` (`20W/20B`) | `26–9–5` | `30.5` (`76.25%`) | `16.5 / 14.0` | `(1, 0, 5, 5, 9)` | `31` (`77.5%`) | `88.7 / 249` | `34.56` (`1.00`) | `2002.63` `[1898.07, 2138.04]` |
+| **`SF 2100`** | `40/40` (`20W/20B`) | `20–8–12` | `24.0` (`60.00%`) | `11.0 / 13.0` | `(2, 2, 6, 6, 4)` | `32` (`80.0%`) | `110.6 / 271` | `34.56` (`1.00`) | `2170.44` `[2073.89, 2268.40]` |
+| **`SF 2400`** | `40/40` (`20W/20B`) | `9–11–20` | `14.5` (`36.25%`) | `6.5 / 8.0` | `(4, 6, 8, 1, 1)` | `29` (`72.5%`) | `118.1 / 235` | `34.56` (`1.00`) | `2301.93` `[2209.15, 2382.61]` |
+| **`SF 2600`** | `40/40` (`20W/20B`) | `5–9–26` | `9.5` (`23.75%`) | `5.5 / 4.0` | `(8, 5, 7, 0, 0)` | `31` (`77.5%`) | `150.2 / 289` | `34.56` (`1.00`) | `2397.37` `[2298.23, 2482.84]` |
+| **Sealed Pool (`160/160`)** | **`160/160`** (`80W/80B`) | **`60–37–63`** | **`78.5` (`49.06%`)** | **`39.5 / 39.0`** | **`(15, 13, 26, 12, 14)`** | **`123` (`76.88%`)** | **`116.9 / 289`** | **`34.56` (`1.00`)** | **`2224.60` `[2156.79, 2291.30]`** (`SE=35.05`) |
+
+---
+
+### 14.2 Interim `40/80` `LoopChess-50M-PLN` (`40.82M`, `R = 12`) `MCTS-16` (Gumbel) — **`2,670.03 [2,616.09, 2,731.03]`**
+
+Harvested with both lower anchors (`SF 2400` and `SF 2600`) individually SEALED at `20/20` (`results/phase8_kaggle_cpu/pln_r12_mcts16_audit.json`, `status = "INTERIM_40G_OF_80G_HARVESTED"`; `[2800, 3000]` `40g` currently running in §14.6):
+
+- **Forensic PGN Audit (`all_checks_passed: true`):** `40 / 80` games (`20W / 20B`, `20` opening pairs, `10` global unique opening FENs), **`31 / 40` checkmates (`77.50%`)**, `5` insufficient material, `4` actual 3-fold repetitions, **`0` ply caps** (`mean = 114.45`, `median = 94.0`, `min = 33`, `max = 309`), **`0` violations** (`0` `LL` or `LD` pairs across both anchors).
+- **Interim Pooled BT Elo (`40/80`, `[2400, 2600]`):** **`2,670.03` `[2,616.09, 2,731.03]` (`SE = 31.89`)** (`regularized = false`, `bound_type = "exact"`, `24W–9D–7L`, `28.5/40 = 71.25%`, `W = 13.5/20`, `B = 15.0/20`, pentanomial `(0, 0, 10, 3, 7)`) at **`495.28` empirical GFLOPs/move** (`14.33` mean NN evals/mv vs `553.01` nominal = `10.44%` TT reuse across `2,293` moves / `32,858` NN evals, `0` NaNs).
+- **Wald Comparisons vs. Base `LoopChess-50M (R=8) MCTS-16`:**
+  - **Primary — Matched Anchors `[2400, 2600]` (`40g` vs Base `R=8` `[2400, 2600]` `2,576.33 [2,500.00, 2,658.86]`, `SE = 41.02`, `40g`):** **`+93.70` Elo** (`SE_diff = 51.96`, `95% CI [-8.14, +195.54]`, `z = +1.803`, `p_two = 0.07133`, overlapping 95% CIs; improving on both anchors: `SF 2400` `72.5% → 87.5%`, `SF 2600` `47.5% → 55.0%`).
+  - *Full-Ladder Reference Only* (Base `R=8` `[2400..3000]` `80g` = `2,545.25 [2,478.18, 2,608.47]`, `SE = 33.43`): `+124.78` Elo (`SE_diff = 46.20`, `95% CI [+34.23, +215.33]`, `z = +2.701`, `p_two = 0.00692`) — unadjusted for pending `[2800, 3000]`; always cite matched-anchor `+93.70` as the fair interim delta.
+
+| Stockfish 17.1 Anchor (`UCI_Elo`) | Games (`W/B`) | W–D–L | Score (`%`) | White / Black | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Checkmates (`%`) | Mean / Max Plies | Emp. GF/mv (`evals/mv`) | Anchor BT Elo `[95% CI]` |
+|---|---:|---|---:|---|---|---:|---:|---:|---:|
+| **`SF 2400`** *(SEALED)* | `20/20` (`10W/10B`) | **`16–3–1`** | `17.5` (**`87.50%`**) | `9.0 / 8.5` | `(0, 0, 1, 3, 6)` | `17` (`85.0%`) | `86.1 / 244` | `521.64` (`15.09`) | `2738.04` `[2590.85, 3036.43]` |
+| **`SF 2600`** *(SEALED)* | `20/20` (`10W/10B`) | **`8–6–6`** | `11.0` (**`55.00%`**) | `4.5 / 6.5` | `(0, 0, 9, 0, 1)` | `14` (`70.0%`) | `142.9 / 309` | `479.33` (`13.87`) | `2634.86` `[2600.00, 2707.54]` |
+| `SF 2800` / `SF 3000` | `0/40` *(running)* | — | — | — | — | — | — | — | *In flight (§14.6)* |
+| **Interim Pool (`40/80`)** | **`40/80`** (`20W/20B`) | **`24–9–7`** | **`28.5` (`71.25%`)** | **`13.5 / 15.0`** | **`(0, 0, 10, 3, 7)`** | **`31` (`77.50%`)** | **`114.5 / 309`** | **`495.28` (`14.33`)** | **`2670.03` `[2616.09, 2731.03]`** (`SE=31.89`) |
+
+---
+
+### 14.3 Interim `38/80` `LoopChess-50M-PLN` (`40.82M`, `R = 12`) `MCTS-256` (PUCT) — **`2,868.17 [2,774.76, 2,961.23]`**
+
+Harvested with **`SF 2600` SEALED `20/20` at `90.00%` (`17W–2D–1L`, bit-identical score to Base `R=8`)** alongside interim `SF 2800` (`10/20`) and `SF 3000` (`8/20`) pools (`results/phase8_kaggle_cpu/pln_r12_mcts256_audit.json`, `status = "INTERIM_38G_OF_80G_HARVESTED"`; top-ups for `SF 2800`/`3000` and `SF 3190` currently running in §14.6):
+
+- **Forensic PGN Audit (`all_checks_passed: true`):** `38 / 80` games (`19W / 19B`, `19` opening pairs, `10` global unique opening FENs), **`30 / 38` checkmates (`78.95%`)**, `4` insufficient material, `3` actual 3-fold repetitions, `1` stalemate, **`0` ply caps** (`mean = 102.63`, `median = 95.5`, `min = 43`, `max = 266`), **`0` illegal moves / forced 2-fold / `hm99` / result / JSON / duplicate-pair / duplicate-slot violations**.
+- **Interim Pooled BT Elo (`38/80`, `[2600, 2800, 3000]`):** **`2,868.17` `[2,774.76, 2,961.23]` (`SE = 46.37`)** (`regularized = false`, `bound_type = "exact"`, `21W–8D–9L`, `25.0/38 = 65.79%`, `W = 12.5/19`, `B = 12.5/19`, pentanomial `(2, 2, 5, 2, 8)`) at **`5,194.67` empirical GFLOPs/move** (`150.30` mean NN evals/mv vs `8,848.12` nominal = `41.29%` TT reuse across `1,953` moves / `293,528` NN evals, `0` NaNs).
+- **Wald Comparisons:**
+  - **Primary — Matched Anchors `[2600, 2800, 3000]` vs. Base `R=8` (`60g`, `2,885.63 [2,807.06, 2,961.23]`, `SE = 37.43`):** **`-17.46` Elo** (`SE_diff = 59.59`, `95% CI [-134.26, +99.34]`, `z = -0.293`, `p_two = 0.76953`, overlapping 95% CIs — virtual parity at deep PUCT search).
+  - **Primary — Matched Anchors `[2600, 2800, 3000]` vs. Dense `scale_50m` (`60g`, `2,863.92 [2,800.00, 2,930.22]`, `SE = 33.20`):** **`+4.25` Elo** (`SE_diff = 57.03`, `95% CI [-107.53, +116.03]`, `z = +0.075`, `p_two = 0.94060`, overlapping 95% CIs).
+  - *Full-Ladder `80g` References Only* (including `SF 3190`, pending for `PLN-R12`): vs. Sealed `80g` Base `R=8` (`2,940.33`, `SE = 33.66`) = `-72.16` Elo (`SE_diff = 57.30`, `95% CI [-184.46, +40.14]`, `z = -1.259`, `p_two = 0.20790`); vs. Sealed `80g` Dense `58.2M` (`2,892.18`, `SE = 31.95`) = `-24.01` Elo (`SE_diff = 56.31`, `95% CI [-134.38, +86.36]`, `z = -0.426`, `p_two = 0.66983`).
+
+| Stockfish 17.1 Anchor (`UCI_Elo`) | Games (`W/B`) | W–D–L | Score (`%`) | White / Black | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Checkmates (`%`) | Mean / Max Plies | Emp. GF/mv (`evals/mv`) | Anchor BT Elo `[95% CI]` |
+|---|---:|---|---:|---|---|---:|---:|---:|---:|
+| **`SF 2600`** *(SEALED)* | `20/20` (`10W/10B`) | **`17–2–1`** | `18.0` (**`90.00%`**) | `9.0 / 9.0` | `(0, 0, 1, 2, 7)` | `18` (`90.0%`) | `82.5 / 115` | `5,631.89` (`162.95`) | **`2981.70`** `[2814.85, 3245.11]` |
+| **`SF 2800`** *(interim)* | `10/20` (`5W/5B`) | `4–2–4` | `5.0` (`50.00%`) | `2.5 / 2.5` | `(1, 0, 3, 0, 1)` | `8` (`80.0%`) | `125.0 / 266` | `4,800.10` (`138.88`) | `2800.00` `[2559.18, 3040.82]` |
+| **`SF 3000`** *(interim)* | `8/20` (`4W/4B`) | `0–4–4` | `2.0` (`25.00%`) | `1.0 / 1.0` | `(1, 2, 1, 0, 0)` | `4` (`50.0%`) | `125.0 / 155` | `4,962.52` (`143.58`) | `2809.15` `[2529.56, 2956.34]` |
+| `SF 3190` *(max `UCI_Elo`)* | `0/20` *(running)* | — | — | — | — | — | — | — | *In flight (§14.6)* |
+| **Interim Pool (`38/80`)** | **`38/80`** (`19W/19B`) | **`21–8–9`** | **`25.0` (`65.79%`)** | **`12.5 / 12.5`** | **`(2, 2, 5, 2, 8)`** | **`30` (`78.95%`)** | **`102.6 / 266`** | **`5,194.67` (`150.30`)** | **`2868.17` `[2774.76, 2961.23]`** (`SE=46.37`) |
+
+---
+
+### 14.4 Full 4-Budget `LoopChess-50M-PLN (R=12)` vs. Base `LoopChess-50M (R=8)` Matched-Anchor Summary
+
+| Search Budget | `PLN (R=12)` Status & Games | `PLN (R=12)` BT Elo `[95% CI]` | Matched Base `(R=8)` BT Elo `[95% CI]` | **Matched `ΔElo` (`PLN − Base`)** | `95% CI` on `ΔElo` (`z`, `p_two`) | `95% CIs` Overlap? |
+|---|---|---:|---:|---:|---|:---:|
+| **`nodes=1`** | SEALED `160/160g` `[1800–2600]` | **`2,224.60`** `[2156.79, 2291.30]` | `2,291.21` `[2217.14, 2360.81]` (`160g`) | **`-66.61`** | `[-165.68, +32.46]` (`z=-1.318`, `p=0.18757`) | **Yes** |
+| **`MCTS-16`** (Gumbel) | Interim `40/80g` `[2400, 2600]` | **`2,670.03`** `[2616.09, 2731.03]` | `2,576.33` `[2500.00, 2658.86]` (`40g`; full `80g` `2,545.25`) | **`+93.70`** | `[-8.14, +195.54]` (`z=+1.803`, `p=0.07133`) | **Yes** |
+| **`MCTS-64`** (Gumbel) | SEALED `80/80g` `[2400–3000]` | **`2,681.83`** `[2614.66, 2754.65]` | `2,608.47` `[2538.59, 2669.70]` (`80g`) | **`+73.36`** | `[-26.49, +173.21]` (`z=+1.440`, `p=0.14986`) | **Yes** |
+| **`MCTS-256`** (PUCT) | Interim `38/80g` `[2600–3000]` | **`2,868.17`** `[2774.76, 2961.23]` | `2,885.63` `[2807.06, 2961.23]` (`60g`; full `80g` `2,940.33`) | **`-17.46`** | `[-134.26, +99.34]` (`z=-0.293`, `p=0.76953`) | **Yes** |
+
+*Scientific Pattern:* Across all four budgets, the short `2,359`-step PLN fine-tune at `R=12` does not improve zero-search `nodes=1` argmax play (`-66.61` Elo, `p_two=0.188`), yields directional mid-budget Gumbel-MCTS gains (`+93.70` Elo at `MCTS-16` `[2400, 2600]`, `+73.36` Elo at `MCTS-64`), and converges to virtual parity with Base `R=8` under deep PUCT `MCTS-256` (`-17.46` Elo matched-anchor, exact `17W–2D–1L = 90.00%` tie on sealed `SF 2600`), with overlapping 95% CIs on every individual matched-budget delta.
+
+---
+
+### 14.5 Cumulative Strict-FIDE `400`-Ply Audited Game Ledger (`5,038` Games across `11` Pools, `0` Violations)
+
+Verified deterministically across all **`11`** pools (`results/phase8_kaggle_cpu/phase8_cumulative_fide_summary.json`, `all_pools_passed = true`):
+- **Additive Formula (`11` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 40 + 38 = 5,038` games (**`2,519W / 2,519B`**, `color_balanced = true`).
+- **Terminations:** **`3,989` checkmates (`79.18%`)**, `647` actual 3-fold repetitions, `144` stalemates, `133` insufficient material, `123` 50-move rule draws, **`2` genuine `400`-ply caps** (`0.04%`).
+- **Violations:** **`0` illegal moves**, **`0` forced 2-fold draws**, **`0` forced `hm99` draws**, **`0` result mismatches**, **`0` color balance mismatches**.
+
+---
+
+### 14.6 Active Background Free-Compute Queue & TPU `v5e-8` Status (`$0.00` Cash / `$0.00` Modal)
+
+- **Active Free CPU Evaluation Queue (`5/5` Concurrent Slots):** Remaining `PLN-R12 MCTS-16` `[2800, 3000]` (`40g` to seal `80/80`), `PLN-R12 MCTS-256` wall-guard top-ups for `SF 2800` (`pairs [4,6,7,8,9]`) and `SF 3000` (`pairs [4..9]`), `SF 3190` (`20g`), and a controlled `160g` `LoopChess-50M-PLN (R=8) nodes=1` ablation (`[1800, 2100, 2400, 2600]`) to decompose PLN checkpoint weights vs. `R=12` depth at zero search.
+- **Free `TPU VM v5e-8` Platonic Distillation Status:** The Priority #1B Platonic Distillation runner received a live 8-chip `TPU VM v5e-8` allocation (`JAX 0.11.0`, `Flax 0.12.8`, `Optax 0.2.9`, `libtpu 0.0.17`), mounted all `156` `ChessPos64` shards and checkpoints cleanly, and passed **`101 / 101`** Stage 0A pytest tests live on 8-chip TPU (`20.72s`) before exiting early (`69.7s`) on a verbose-log assertion caused by `pyproject.toml`'s `addopts = "-q"` cancelling CLI `-v`. Passing `-o addopts=` (plus Stage 1A optimizer-state disk pruning) resolved the driver check locally (`101/101` exact verbose assertions passing), and Version 2 is cleanly re-queued on `TPU VM v5e-8` (preserving `~19.48h / 20h` weekly free TPU quota), with the 5-way 2026 Architecture Shootout v2 staged behind it.
+
 
 
