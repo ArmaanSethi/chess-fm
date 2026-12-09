@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-09T16:58:00Z",
+  "updated_utc": "2026-12-09T19:30:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,7 +9,7 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "1,371 unit/integration tests passing (2 skipped, 0 failed; 94.69% coverage, CI gate >= 80%)",
+    "python_tests_note": "1,380 unit/integration tests passing (2 skipped, 0 failed; 94.80% coverage, CI gate >= 80%)",
     "js_tests_passed": 72,
     "js_tests_files": 11
   },
@@ -18,10 +18,11 @@
       "id": "v2-loopchess",
       "track": "v2",
       "title": "ChessFM v2 — Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "2940/2897/2892 Super-GM · Sealed PLN-R8 & MCTS-16 · 5,250 Strict-FIDE Games",
-      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 5,250 strict-FIDE 400-ply games across 12 pools (sealed 80/80 2940.33 Looped & 2892.18 Dense MCTS-256, sealed 160/160 PLN-R8 nodes=1 ablation 2205.91, PLN-R12 ladder 2224.60->2589.78 sealed->2681.83 sealed->2896.60 interim 50/80, 2694.37 928K MCTS-256, 5x4 Iso-FLOP Law, 1,200g Direct H2H CB Confirmation, 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A same-scale 78.10% / 0%-dmg a=0.2, ZG-1B +5.90 pp gated Mind-Meld at 18.8% calls, ZG-2 0/31 Nonlinearity Barrier, 5-seed ZG-3A min-k steering, ZG-4 5-seed Haar Coda Swap audit), INTERP #12 Dark Tactics Recovery (+3.00 pp / +67.9 Elo), and 4-graph WebGPU ONNX.",
+      "badge": "2940/2892/2882 Super-GM · INTERP #14 Leaf/MCTS Audit · 5,272 Strict-FIDE Games",
+      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 5,272 strict-FIDE 400-ply games across 12 pools (sealed 80/80 2940.33 Looped & 2892.18 Dense MCTS-256, sealed 160/160 PLN-R8 nodes=1 ablation 2205.91, PLN-R12 ladder 2224.60->2589.78 sealed->2681.83 sealed->2882.09 72/80g with SF 2600/2800/3000 all sealed, 2694.37 928K MCTS-256, 5x4 Iso-FLOP Law, 1,200g Direct H2H CB Confirmation, 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A..ZG-4), INTERP #12-#14 (Dark Tactics Recovery, r*=97.30% Monitor-Recall Law, N=800 depth 2-4 interior leaf falsification & paired MCTS-16/64 crossover), and 4-graph WebGPU ONNX.",
       "highlights": [
-        "Strict-FIDE 400-Ply Super-GM, Controlled PLN-R8 Ablation & 5,250-Game Audit (12 pools, 2,625W/2,625B, 0 illegal/2-fold, 4,154 checkmates = 79.12%): 30%-smaller Looped LoopChess-50M MCTS-256 seals 80/80 at 2940.33 [2874.12, 3007.49] (SE=33.66, 31W-25D-24L = 54.38%, +48.15 over Dense 58.2M [overlapping CIs] on 4x less data, a3190 37.5% vs Dense 25.0%); Dense scale_50m MCTS-256 hits 2892.18 [2831.73, 2952.57] (80/80); LoopChess-50M-PLN seals controlled R=8 nodes=1 160/160 at 2205.91 (-85.30 PLN weight tax p_two=0.087 vs +18.69 R=8->R=12 depth gain p_two=0.702), and at R=12 maps nodes=1 SEALED 160/160 2224.60 -> MCTS-16 SEALED 80/80 2589.78 (+44.53 vs Base R=8 p_two=0.274, +18.90 vs Dense 58.2M, 85.0% mates) -> MCTS-64 SEALED 80/80 2681.83 (+73.36, p_two=0.150, 88.75% mates) -> MCTS-256 interim 50/80 [2600-3190] 2896.60 (SF 2600 90.0%, SF 3190 12/20 25.0%, +4.42 vs Dense 58.2M p_two=0.936, -43.73 vs Base R=8 p_two=0.435, 30g live); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
+        "Strict-FIDE 400-Ply Super-GM, Controlled PLN-R8 Ablation & 5,272-Game Audit (12 pools, 2,636W/2,636B, 0 illegal/2-fold, 4,167 checkmates = 79.04%): 30%-smaller Looped LoopChess-50M MCTS-256 seals 80/80 at 2940.33 [2874.12, 3007.49] (SE=33.66, 31W-25D-24L = 54.38%, +48.15 over Dense 58.2M [overlapping CIs] on 4x less data, a3190 37.5% vs Dense 25.0%); Dense scale_50m MCTS-256 hits 2892.18 [2831.73, 2952.57] (80/80); LoopChess-50M-PLN seals controlled R=8 nodes=1 160/160 at 2205.91 (-85.30 PLN weight tax p_two=0.087 vs +18.69 R=8->R=12 depth gain p_two=0.702), and at R=12 maps nodes=1 SEALED 160/160 2224.60 -> MCTS-16 SEALED 80/80 2589.78 (+44.53 vs Base R=8 p_two=0.274, +18.90 vs Dense 58.2M, 85.0% mates) -> MCTS-64 SEALED 80/80 2681.83 (+73.36, p_two=0.150, 88.75% mates) -> MCTS-256 72/80g [2600-3190] 2882.09 [2817.54, 2947.42] (SE=32.88, SF 2600 90.0% / SF 2800 52.5% / SF 3000 30.0% ALL SEALED 20/20, SF 3190 12/20 25.0%, -10.09 vs Dense 58.2M p_two=0.8258, -58.24 vs Base R=8 p_two=0.2158, 8g live); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
+        "INTERP #14 Interior Tree-Leaf Calibration & Paired Gumbel MCTS Crossover (interp14.py 99% cov, SF 17.1 UCI_ShowWDL d=12, 0 overlap): 14A delivers a second decisive falsification on N=800 balanced depth 2-4 interior MCTS leaves (PLN R=12 Brier3 0.30806 vs Base R=8 0.30470, Delta=+0.00336, p_two=0.00060, p_two_holm_all=0.00540; ~80% PLN weights / ~20% R=12 via PLN R=8 tap); 14B reproduces the paired bench200 search crossover (N=200 nodes=1 +3.60 -> MCTS-16 -1.99 cp across all 3 phases; N=32 MCTS-64 PLN 14.34->9.13->2.13 cp vs Base 15.19 cp, direct -13.06 cp p_two=0.01563 [7/7], DiD -16.19 cp p_two=0.00781, p_holm_within=0.03125, 8/8 pairs), isolating Gumbel-PUCT tree-allocation & prior-concentration dynamics",
         "Zero-Grad Representation Lab (ZG-1..ZG-4, zero_grad_lab.py 97% cov, N=1,000 disjoint, max_ortho=9.58e-14): ZG-1A same-scale (Dense L12->Loop r4) passes 20/20 m=20 Holm (0/6 controls significantly beat native), Linear zero-dmg a=0.2 75.90% (15/0, p_hg20=1.14e-3) & interior peak a=0.9 78.10% (+3.70 pp/+84.29 Elo, p_hg20=1.14e-3) beating SLERP (77.10%/77.40%) while below Dense 78.50%; ZG-1B lifts 1M 67.10%->73.00% (+5.90 pp, p_holm(416)=1.58e-10) at 18.8% calls; ZG-2 0/31 Nonlinearity Barrier; ZG-3A 5-seed dark65_r4/r6 passes 16/16 m=16 Holm (donor-free k=4 55.38% vs 8.92% rand, med_mc p_h16=1.79e-7; unconditional N=1,000 k=4 76.40% = 66.67% of all64 gain; alpha1000 4/4 m=4 Holm); ZG-4 5-seed Haar audit exposes seed=42 outlier",
         "Inverse Looped Quantization <1 MiB ONNX (P5-C, 400g strict-FIDE): q8_core_q4_coda (1,035,553 B = 0.9876 MiB / 1.0356 MB dec) achieves 97.0% legal top-1 (110x/147x lower maxKL vs RTN), 2066.66 SF 17.1 BT Elo (Wald p_two=0.4274 vs FP32 2103.03), 57.0% (Delta=+48.96, p_perm_two=0.0683) 100g H2H vs FP32, and +21.25 pp vs 799.5 KiB RTN (p_perm_one=0.0433 / p_perm_two=0.0856); q8f16_selective (1.1523 MiB / 1.2083 MB dec) matches FP16 at 199/200 (99.5%) & 52.5% H2H vs FP32",
         "INTERP #12 Dark Tactics Recovery (P5-B, N=1,000 disjoint puzzles, 0% overlap, 0 grads): Dense 58M -> Loop-50M (L12->r4) recovers 25.39% (65/256; 46.34% donor-known; 34.07% Ply-1) with 4.70% damage -> +3.00 pp net (74.40%->77.40%, +67.9 Elo, exact McNemar p_two=3.52e-3, p_one=1.76e-3, p_two_holm=7.04e-3, +11.0 pp on 4+-ply), beating Ridge (+2.20 pp); zero-oracle Top-8 PV surgery (L12->r6, 12.5%) captures 21.09% (81.8% of all-64) with lower damage (7.80% vs 9.27%)",
@@ -1887,6 +1888,155 @@
       "black_games": 2625,
       "total_checkmates": 4154,
       "checkmate_pct": 79.12,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0,
+      "kaggle_cpu_slots_running": 5,
+      "kaggle_tpu_v2_status": "QUEUED",
+      "duplicate_tpu_pushes": 0,
+      "hf_private_repos_verified_401": "5/5"
+    }
+  },
+  "phase11_summary": {
+    "date_utc": "2026-12-09",
+    "snapshot_utc": "2026-12-09T17:56:52Z",
+    "modal_spend_usd": 0.0,
+    "library_module": "src/chessfm/interp/interp14.py",
+    "library_coverage_pct": 99.0,
+    "public_exports_added": 11,
+    "interp_total_exports": 97,
+    "unit_tests_added": 9,
+    "repro_cli": "OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp14.py --n-mcts16 200 --n-mcts64 32 --max-leaves 800 --sf-depth 12 --n-perm 10000 --n-boot 2000",
+    "pln_r12_mcts256_72g_audit": {
+      "status": "INTERIM_72G_OF_80G_HARVESTED",
+      "audited_at_utc": "2026-12-09T17:55:56Z",
+      "games": 72,
+      "target_games": 80,
+      "white_games": 36,
+      "black_games": 36,
+      "wins": 27,
+      "draws": 21,
+      "losses": 24,
+      "score": 37.5,
+      "score_pct": 52.08,
+      "bt_elo": 2882.09,
+      "bt_ci_95": [2817.54, 2947.42],
+      "std_error": 32.88,
+      "checkmates": 51,
+      "checkmate_pct": 70.83,
+      "empirical_gflops_per_move": 4795.45,
+      "tt_reuse_pct": 45.8,
+      "violations": 0,
+      "all_checks_passed": true,
+      "anchors_sealed_20g": [2600, 2800, 3000],
+      "anchors_running": [3190],
+      "per_anchor": {
+        "sf_2600": { "games": 20, "sealed": true, "score": 18.0, "score_pct": 90.0, "bt_elo": 2981.7 },
+        "sf_2800": { "games": 20, "sealed": true, "score": 10.5, "score_pct": 52.5, "bt_elo": 2817.39 },
+        "sf_3000": { "games": 20, "sealed": true, "score": 6.0, "score_pct": 30.0, "bt_elo": 2852.81 },
+        "sf_3190": { "games": 12, "sealed": false, "score": 3.0, "score_pct": 25.0, "bt_elo": 2999.15 }
+      },
+      "vs_base_r8_mcts256": {
+        "elo_diff": -58.24,
+        "p_two_sided": 0.215819,
+        "ci_95": [-150.46, 33.98],
+        "ci_95_overlap": true
+      },
+      "vs_dense_58m_mcts256": {
+        "elo_diff": -10.09,
+        "p_two_sided": 0.825807,
+        "ci_95": [-99.95, 79.77],
+        "ci_95_overlap": true
+      }
+    },
+    "interp14a_tree_leaf_calibration": {
+      "stockfish_ground_truth": "Stockfish 17.1 UCI_ShowWDL depth=12",
+      "n_leaves": 800,
+      "depth_counts": { "d2": 267, "d3": 267, "d4": 266 },
+      "origin_counts": { "shared": 268, "base_only": 266, "pln_only": 266 },
+      "stratum_counts": { "quiet": 412, "tactical_non_sac": 299, "sacrifice_or_imbalance": 89 },
+      "disjointness_overlaps": {
+        "bench200_raw_fen4": 0,
+        "bench200_stm_fen4": 0,
+        "val_shard_100k_key34": 0,
+        "deepmind_307_train_overlapping": 0,
+        "deepmind_10k_all_plies": 0
+      },
+      "models_overall": {
+        "base_r8": { "brier_wdl_3class": 0.3047, "brier_expected_score": 0.03859, "ece": 0.11717, "mae_ev": 0.14392, "spearman_wdl": 0.9429, "pearson_wdl": 0.87888 },
+        "pln_r8": { "brier_wdl_3class": 0.30739, "brier_expected_score": 0.03915, "ece": 0.11694, "mae_ev": 0.14569, "spearman_wdl": 0.94008, "pearson_wdl": 0.87678 },
+        "pln_r12": { "brier_wdl_3class": 0.30806, "brier_expected_score": 0.03932, "ece": 0.11647, "mae_ev": 0.14583, "spearman_wdl": 0.93858, "pearson_wdl": 0.87568 }
+      },
+      "pln_r12_minus_base_r8": {
+        "brier_wdl_3class_diff": 0.00336,
+        "brier_wdl_3class_ci_95": [0.00128, 0.00555],
+        "brier_wdl_3class_p_two": 0.0006,
+        "brier_wdl_3class_p_holm_all": 0.0054,
+        "mae_ev_diff": 0.00191,
+        "mae_ev_p_two": 0.0053,
+        "mae_ev_p_holm_all": 0.0424,
+        "depth_4_brier_diff": 0.0053,
+        "depth_4_p_two": 0.0005,
+        "depth_4_p_holm_all": 0.0045,
+        "tactical_all_brier_diff": 0.00367,
+        "tactical_all_p_holm_all": 0.0456,
+        "sacrifice_or_imbalance_brier_diff": -0.0006,
+        "sacrifice_or_imbalance_p_two": 0.79452
+      },
+      "weight_vs_depth_decomposition": {
+        "pln_r8_minus_base_r8_brier_diff": 0.00269,
+        "pln_r8_minus_base_r8_p_two": 0.0081,
+        "pln_r12_minus_pln_r8_brier_diff": 0.00068,
+        "pln_r12_minus_pln_r8_p_two": 0.0406,
+        "approx_weight_share_pct": 80,
+        "approx_depth_share_pct": 20
+      }
+    },
+    "interp14b_paired_mcts_bench200": {
+      "cp_clip_range": [-1000.0, 1000.0],
+      "full_n200": {
+        "base_r8_nodes1_cp": 20.11,
+        "pln_r12_nodes1_cp": 23.71,
+        "base_r8_mcts16_cp": 20.31,
+        "pln_r12_mcts16_cp": 18.32,
+        "pln_vs_base_nodes1_diff_cp": 3.6,
+        "pln_vs_base_mcts16_diff_cp": -1.99,
+        "pln_vs_base_mcts16_p_two": 0.31447,
+        "did_mcts16_cp": -5.59,
+        "did_mcts16_p_two": 0.17988,
+        "pln_mcts16_sf_top1_gain_pp": 7.5,
+        "pln_mcts16_sf_top1_p_two": 0.0175
+      },
+      "stratified_n32": {
+        "phase_counts": { "opening": 8, "middlegame": 18, "endgame": 6 },
+        "base_r8_cp_progression": [11.22, 5.91, 15.19],
+        "pln_r12_cp_progression": [14.34, 9.13, 2.13],
+        "pln_vs_base_mcts64_diff_cp": -13.06,
+        "pln_vs_base_mcts64_ci_95": [-28.88, -2.59],
+        "pln_vs_base_mcts64_p_one_less": 0.00781,
+        "pln_vs_base_mcts64_p_two": 0.01563,
+        "pln_vs_base_mcts64_p_holm_within": 0.0625,
+        "did_mcts64_cp": -16.19,
+        "did_mcts64_ci_95": [-31.31, -3.81],
+        "did_mcts64_p_one_less": 0.00391,
+        "did_mcts64_p_two": 0.00781,
+        "did_mcts64_p_holm_within": 0.03125,
+        "did_mcts64_p_holm_across": 0.01563,
+        "did_mcts64_p_holm_all": 0.0625,
+        "did_mcts64_pairs_favoring_pln": "8/8"
+      },
+      "verdict": "Second decisive falsification of standalone WDL calibration on depth 2-4 interior leaves (PLN R=12 worse by +0.00336 Brier3, p_holm_all=0.00540), paired with direct reproduction of the Gumbel MCTS-16/64 search crossover (MCTS-64 DiD -16.19 cp, p_two=0.00781, 8/8 pairs), isolating Gumbel-PUCT tree-allocation & prior-concentration dynamics."
+    },
+    "live_free_compute_and_fide_snapshot": {
+      "snapshot_utc": "2026-12-09T17:56:52Z",
+      "pool_count": 12,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 72 = 5272",
+      "total_strict_fide_games_audited": 5272,
+      "white_games": 2636,
+      "black_games": 2636,
+      "total_checkmates": 4167,
+      "checkmate_pct": 79.04,
       "max_plies_cap_games": 2,
       "violations": 0,
       "all_pools_passed": true,

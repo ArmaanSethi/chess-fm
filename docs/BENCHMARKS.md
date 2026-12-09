@@ -1732,3 +1732,127 @@ To test why `LoopChess-50M-PLN (R=12)` dipped `-66.61` Elo at `nodes=1` yet clim
   venv/bin/python scripts/run_interp13.py
   venv/bin/python -m pytest tests/test_interp13.py
   ```
+
+---
+
+## 17. Phase 11: `PLN-R12 MCTS-256` (`72/80g`), `5,272`-Game Strict-FIDE Ledger & `INTERP #14` Tree-Leaf / Paired Gumbel Search Analysis
+
+Phase 11 harvests and independently replays **`+22` new strict-FIDE `400`-ply `MCTS-256` games** (`SF 2800` `+10g` & `SF 3000` `+12g`, sealing `SF 2600/2800/3000` at `20/20` each with `0` violations), advances **`LoopChess-50M-PLN (R=12) MCTS-256`** to **`72/80g`** and the cumulative Strict-FIDE corpus to **`5,272` audited games across `12` pools** (`0` violations, `$0.00` Modal spend), and promotes **`INTERP #14`** into [`src/chessfm/interp/interp14.py`](../src/chessfm/interp/interp14.py) (`99%` coverage, `11` new exports -> `97` total exports in `chessfm.interp.__all__`, `9` deterministic unit tests in [`tests/test_interp14.py`](../tests/test_interp14.py), chunk-resumable runner [`scripts/run_interp14.py`](../scripts/run_interp14.py)) to test whether `PLN R=12`'s search-regime crossover stems from off-distribution interior tree-leaf WDL calibration or from Gumbel-PUCT tree-allocation dynamics.
+
+### 17.1 `LoopChess-50M-PLN (R=12) MCTS-256` (`72/80g`) & `5,272`-Game Strict-FIDE `400`-Ply Cumulative Ledger
+
+#### A. `LoopChess-50M-PLN (R=12) MCTS-256` (`72/80g` Interim Audit — `SF 2600 / 2800 / 3000` ALL SEALED `20/20`)
+
+Audited via independent move-by-move PGN replay across all `7` harvested PGN files (`results/phase11_kaggle_cpu/pln_r12_mcts256_audit.json`, `2026-12-09T17:55:56Z`): **`72/80g` (`36W / 36B`, `36` pairs)**, **`27W–21D–24L` (`37.5 / 72 = 52.08%`, White `21.5/36`, Black `16.0/36`)**, pentanomial `LL=4 / LD=9 / WL_DD=12 / WD=2 / WW=9`, **`51` checkmates (`70.83%`)**, `10` actual 3-fold repetitions, `8` insufficient material, `2` stalemates, `1` 50-move rule, `0` max-ply caps (mean `120.76` plies, median `110.5`, range `43–311`), **`4,795.45` empirical GFLOPs/move** (`8,848.12` nominal, `138.75` mean NN evals/move, `45.80%` TT reuse, `0` NaN events), and **`0` forensic violations** (`illegal=0`, `twofold=0`, `hm99=0`, `res_mis=0`, `color_mis=0`, `json_pgn_mis=0`, `dup_pairs=0`, `dup_slots=0`, `all_checks_passed=true`).
+
+| Stockfish 17.1 Anchor | Games | Status | Completed Pairs | Remaining Pairs | W-D-L | Score (`%`) | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Checkmates | Anchor BT Elo `[95% CI]` |
+|---|---:|---|---|---|---|---:|---|---:|---:|
+| **SF 2600** | `20/20` | **SEALED** | `[0..9]` | `[]` | `17–2–1` | `18.0/20` (`90.00%`) | `0 / 0 / 1 / 2 / 7` | `18` (`90.0%`) | `2981.70` `[2814.85, 3245.11]` |
+| **SF 2800** | `20/20` | **SEALED** | `[0..9]` | `[]` | `7–7–6` | `10.5/20` (`52.50%`) | `1 / 1 / 6 / 0 / 2` | `13` (`65.0%`) | `2817.39` `[2692.46, 2947.19]` |
+| **SF 3000** | `20/20` | **SEALED** | `[0..9]` | `[]` | `2–8–10` | `6.0/20` (`30.00%`) | `1 / 6 / 3 / 0 / 0` | `12` (`60.0%`) | `2852.81` `[2759.18, 2929.56]` |
+| **SF 3190** | `12/20` | Running top-up | `[0..5]` | `[6,7,8,9]` | `1–4–7` | `3.0/12` (`25.00%`) | `2 / 2 / 2 / 0 / 0` | `8` (`66.7%`) | `2999.15` `[2773.44, 3131.55]` |
+| **Pooled (`MCTS-256`)** | **`72/80`** | `INTERIM_72G` | `36` pairs | `4` pairs | **`27–21–24`** | **`37.5/72` (`52.08%`)** | **`4 / 9 / 12 / 2 / 9`** | **`51` (`70.83%`)** | **`2882.09` `[2817.54, 2947.42]`** (`SE=32.88`) |
+
+- **Exact Matched Wald Contrasts (`MCTS-256`, `[2600, 2800, 3000, 3190]`):**
+  - vs. **Base `LoopChess-50M (R=8) MCTS-256` (`2940.33 [2874.12, 3007.49]`, `SE=33.66`, sealed `80/80g`):** **`-58.24` Elo** (`SE_diff = 47.05`, `z = -1.2377`, **`p_two = 0.21582`**, `95% CI [-150.46, +33.98]`, CIs overlap).
+  - vs. **Dense `scale_50m (58.18M) MCTS-256` (`2892.18 [2831.73, 2952.57]`, `SE=31.95`, sealed `80/80g`):** **`-10.09` Elo** (`SE_diff = 45.85`, `z = -0.2201`, **`p_two = 0.82581`**, `95% CI [-99.95, +79.77]`, CIs overlap).
+- **Updated `5,272`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`results/phase11_kaggle_cpu/phase11_cumulative_fide_summary.json`, `2026-12-09T17:56:03Z`):**
+  - **Additive Formula (`12` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 72 = 5,272` games (**`2,636W / 2,636B`**, color balanced).
+  - **Terminations:** **`4,167` checkmates (`79.04%`)**, `680` actual 3-fold repetitions, `149` stalemates, `144` insufficient material, `130` 50-move rule, `2` genuine `400`-ply caps (`4,167 + 680 + 149 + 144 + 130 + 2 = 5,272`).
+  - **Forensic Audit:** **`0` illegal moves, `0` forced 2-fold draws, `0` `hm99` draws, `0` result mismatches, `0` color mismatches (`all_pools_passed = true`)**.
+- **Active `$0.00`-Spend Free-Compute Saturation (`results/phase11_kaggle_cpu/phase11_kaggle_snapshot.json`, `2026-12-09T17:56:52Z`):**
+  - **Modal Spend:** **`$0.00`** (`modal app list --json == []`); private HF firewall `5/5` HTTP `401` anonymous.
+  - **Free Kaggle CPU (`5/5` Slots `RUNNING`):** Freed slots from `a3000-topup` & `a2800-topup` immediately refilled, putting all `100/100g` of **Direct `MCTS-64` H2H #1** (`Loop-50M R=8` vs. `Dense 58.2M`: `c1` `34g`, `c2` `34g`, `c3` `32g`), the final `8g` **`PLN-R12 MCTS-256 SF 3190` top-up** (sealing `80/80g`), and **Direct `MCTS-64` H2H #2** (`PLN-R12` vs. `Base R=8`: `c1` `20g`) in flight concurrently.
+  - **Sole Free `TPU VM v5e-8` Slot:** Priority #1B Platonic Distillation v2 cleanly `QUEUED` (`0` duplicates, `~19.48h/20h` weekly quota preserved; 5-way 2026 Architecture Shootout v2 staged verified behind it).
+
+---
+
+### 17.2 `INTERP #14A` — Second Decisive Falsification on `N = 800` Depth 2–4 Interior MCTS Leaves
+
+Following `INTERP #13B`'s falsification of static root WDL calibration (§16.2), `INTERP #14A` tests the remaining standalone-value hypothesis: *does `LoopChess-50M-PLN (R=12)` outperform `Base LoopChess-50M (R=8)` on off-distribution depth 2–4 interior MCTS leaves?* Using `LeafRecordingMCTSEngine` (`src/chessfm/interp/interp14.py`), we collected interior leaves reached at plies 2, 3, and 4 during deterministic Gumbel `MCTS-16`/`MCTS-64` rollouts from `bench200` roots and constructed a strictly symmetric **`N = 800`** leaf pool (`depths 2/3/4 = 267/267/266`; `origins shared/base_only/pln_only = 268/266/266` [`d2: 89/89/89`, `d3: 89/89/89`, `d4: 90/88/88`]; `strata quiet=412, tactical_non_sac=299, sacrifice_or_imbalance=89` [`tactical_all=388`]), evaluated against verified **`Stockfish 17.1` `UCI_ShowWDL` (`depth=12`)** (`results/phase11_interp14/interp14a_tree_leaf_calibration.json`).
+
+**Verification, Parity & Disjointness Audits (Programmatically Asserted `== 0`):**
+- **Stockfish & Threading:** `stockfish_17_1_verified == "Stockfish 17.1"` (`depth=12`, `Threads=2`, `Hash=64`), `torch_num_threads == 2`.
+- **FP32 Root Parity vs. Phase 4 `bench200` Caches (`< 1e-4`):** `Base R=8` max abs diff `4.77e-07` (policy) / `1.79e-07` (WDL); `PLN R=12` `6.56e-07` (policy) / `1.79e-07` (WDL).
+- **Independent Uncached `MCTS-16` Verification (`5` roots/model):** `5/5` exact move match for both models, `max_wdl_abs_diff = 0.0`, `0` extra NN evals post-`MCTS-64`.
+- **Zero Overlap (`N = 800` unique non-terminal leaves):** `overlap_vs_bench200_raw_fen4 = 0`, `overlap_vs_bench200_stm_fen4 = 0` (`4` raw PLN candidate leaves caught and excluded pre-sampling), `overlap_vs_val_shard_100k_key34 = 0`, `overlap_vs_deepmind_307_train_overlapping = 0`, `overlap_vs_deepmind_10k_all_plies = 0`.
+
+#### A. Overall Depth 2–4 Leaf WDL Calibration (`N = 800`, Free Trajectory Tap of `PLN R=8`)
+
+| Model | 3-Class WDL Brier ↓ | EV Brier ↓ | 10-Bin ECE ↓ | EV MAE ↓ | Spearman `r` (WDL) ↑ | Pearson `r` (WDL) ↑ | Spearman `r` (CP clip) ↑ | Pearson `r` (CP clip) ↑ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Base R=8`** | **`0.30470`** | **`0.03859`** | `0.11717` | **`0.14392`** | **`0.94290`** | **`0.87888`** | **`0.94586`** | **`0.95682`** |
+| `PLN R=8` *(free tap)* | `0.30739` | `0.03915` | `0.11694` | `0.14569` | `0.94008` | `0.87678` | `0.94283` | `0.95374` |
+| `PLN R=12` | `0.30806` | `0.03932` | **`0.11647`** | `0.14583` | `0.93858` | `0.87568` | `0.94134` | `0.95352` |
+
+#### B. Paired 3-Class WDL Brier Contrasts: Weight-vs-Depth Decomposition, Depth, Tree Origin & Tactical Strata
+
+Positive `Δ (A − B)` indicates Model A has *higher* (worse) WDL Brier (`10,000` paired permutations, `2,000` bootstrap resamples):
+
+| Slice (`N`) | Contrast (`A − B`) | Mean `A` vs. Mean `B` | `ΔBrier3` `[95% CI]` | `p_one_gt` | `p_two` | `p_two_holm_all` |
+|---|---|---:|---:|---:|---:|---:|
+| **Overall (`800`)** | **`PLN R=12 − Base R=8`** | `0.30806` vs. `0.30470` | **`+0.00336`** `[+0.00128, +0.00555]` | **0.00050** | **0.00060** | **0.00540** |
+| **Overall (`800`, EV MAE)** | **`PLN R=12 − Base R=8`** | `0.14583` vs. `0.14392` | **`+0.00191`** `[+0.00064, +0.00322]` | **0.00280** | **0.00530** | **0.04240** |
+| Overall (`800`) — *Weight tax (~80%)* | `PLN R=8 − Base R=8` | `0.30739` vs. `0.30470` | **`+0.00269`** `[+0.00077, +0.00488]` | 0.00430 | **0.00810** | 0.05669 |
+| Overall (`800`) — *Depth `R=8->12` (~20%)* | `PLN R=12 − PLN R=8` | `0.30806` vs. `0.30739` | `+0.00068` `[-0.00001, +0.00131]` | 0.02110 | **0.04060** | 0.16238 |
+| Depth `d2` (`267`) | `PLN R=12 − Base R=8` | `0.29975` vs. `0.29611` | `+0.00364` `[-0.00072, +0.00820]` | 0.06309 | 0.12389 | 1.00000 |
+| Depth `d3` (`267`) | `PLN R=12 − Base R=8` | `0.31066` vs. `0.30950` | `+0.00115` `[-0.00159, +0.00373]` | 0.21318 | 0.41956 | 1.00000 |
+| **Depth `d4` (`266`)** | **`PLN R=12 − Base R=8`** | `0.31380` vs. `0.30850` | **`+0.00530`** `[+0.00251, +0.00823]` | **0.00020** | **0.00050** | **0.00450** |
+| Origin `shared` (`268`) | `PLN R=12 − Base R=8` | `0.32495` vs. `0.32068` | `+0.00427` `[+0.00050, +0.00834]` | 0.01510 | **0.02850** | 0.25647 |
+| Origin `base_only` (`266`) | `PLN R=12 − Base R=8` | `0.31105` vs. `0.30781` | `+0.00325` `[+0.00037, +0.00617]` | 0.01270 | **0.02570** | 0.23128 |
+| Origin `pln_only` (`266`) | `PLN R=12 − Base R=8` | `0.28806` vs. `0.28549` | `+0.00256` `[-0.00109, +0.00657]` | 0.10379 | 0.20548 | 1.00000 |
+| Stratum `quiet` (`412`) | `PLN R=12 − Base R=8` | `0.31492` vs. `0.31184` | `+0.00308` `[-0.00001, +0.00644]` | 0.02790 | 0.05689 | 0.51115 |
+| **Stratum `tactical_all` (`388`)** | **`PLN R=12 − Base R=8`** | `0.30078` vs. `0.29712` | **`+0.00367`** `[+0.00104, +0.00626]` | **0.00270** | **0.00570** | **0.04560** |
+| Stratum `sacrifice_or_imbalance` (`89`) | `PLN R=12 − Base R=8` | `0.21603` vs. `0.21663` | `-0.00060` `[-0.00510, +0.00398]` | 0.60494 | 0.79452 *(null tie)* | 1.00000 |
+
+**Verdict (Second Decisive Falsification):** Even on off-distribution depth 2–4 interior MCTS leaves, `PLN R=12` is **significantly worse** than `Base R=8` on 3-class WDL Brier (`Δ = +0.00336`, `p_two = 0.00060`, `p_two_holm_all = 0.00540`) and EV MAE (`Δ = +0.00191`, `p_two = 0.00530`, `p_two_holm_all = 0.04240`), worse at every depth (`d2`, `d3`, and worst at `d4`: `Δ = +0.00530`, `p_two_holm_all = 0.00450`), worse on every tree origin (`shared`, `base_only`, `pln_only`), and worse on `tactical_all` (`p_two_holm_all = 0.04560`) with only a null statistical tie on `sacrifice_or_imbalance` (`N = 89`, `p_two = 0.79452`). Trajectory tapping of `PLN R=8` proves **~80%** of the leaf-Brier degradation comes from PLN post-training weights (`+0.00269`, `p_two = 0.00810`), while extra recurrent depth `R=8 -> R=12` adds only **~20%** (`+0.00068`, `p_two = 0.04060`). Crucially, `pln_only` leaves exhibit lower absolute Brier for *both* models (`0.285–0.288` vs. `0.308–0.325` on `base_only`/`shared`), revealing that PLN's tree visits cleaner, more evaluable lines.
+
+---
+
+### 17.3 `INTERP #14B` — Direct Paired Gumbel `MCTS-16` (`N = 200`) & Phase-Stratified `MCTS-64` (`N = 32`) Search Comparison
+
+Evaluating the exact same `bench200` roots under identical deterministic Gumbel-MCTS settings (`search_mode="auto"`, `batch_size=16`, `c_puct_init=1.5`, `gumbel_m=16`, `gumbel_noise=False`, `seed=42`, `use_tt=True`) against verified `Stockfish 17.1` `depth=12` (canonical `[-1000, +1000]` clamped CP loss; `results/phase11_interp14/interp14b_paired_mcts_bench200.json`) reproduces the Phase 8/9 search-regime crossover directly in paired move quality:
+
+#### A. Full `bench200` (`N = 200`: `nodes=1` -> `MCTS-16`)
+
+| Condition | Clamped Mean CP Loss ↓ | Median / IQR | Raw Unclipped Mean ↓ | Blunder `>=100cp` ↓ | Severe `>=300cp` ↓ | SF 17.1 Top-1 Match ↑ |
+|---|---:|---:|---:|---:|---:|---:|
+| `Base R=8` `nodes=1` | `20.11` | `0.0 / 22.25` | `110.07` | `4.5%` (`9`) | `1.0%` (`2`) | `52.0%` (`104`) |
+| `PLN R=12` `nodes=1` | `23.71` | `0.0 / 22.00` | `68.69` | `7.0%` (`14`) | `2.0%` (`4`) | `50.0%` (`100`) |
+| `Base R=8` `MCTS-16` | `20.31` | `0.0 / 20.00` | `110.27` | `4.5%` (`9`) | `2.5%` (`5`) | `57.0%` (`114`) |
+| **`PLN R=12` `MCTS-16`** | **`18.32`** | `0.0 / 19.25` | **`63.31`** | **`4.0%` (`8`)** | `2.0%` (`4`) | **`57.5%` (`115`)** |
+
+- **Paired Contrasts (`N = 200`):** `PLN_n1 − Base_n1 = +3.60 cp` (`[-2.26, +10.18]`, `p_two = 0.27497`); `PLN_m16 − Base_m16 = -1.99 cp` (`[-5.84, +1.16]`, `p_one_less = 0.15688`, `p_two = 0.31447`, n.s.); within-model `PLN_m16 − PLN_n1 = -5.39 cp` (`[-11.28, +0.29]`, `p_one_less = 0.02670`, `p_two = 0.05489`; SF Top-1 `+7.5 pp`, `p_two = 0.01750`, `p_two_holm_within = 0.06999`) vs. flat `Base_m16 − Base_n1 = +0.20 cp` (`p_two = 0.95670`); DiD `(PLN_16 − PLN_n1) − (Base_16 − Base_n1) = -5.59 cp` (`[-13.85, +1.61]`, `p_one_less = 0.08959`, `p_two = 0.17988`).
+- **All-Phase Crossover (`N = 200`):** `PLN R=12` flips from trailing at `nodes=1` to leading at `MCTS-16` in all three game phases — Opening (`N=50`: `11.04 vs 9.80 -> 6.98 vs 7.68`), Middlegame (`N=110`: `27.75 vs 26.35 -> 24.60 vs 25.13`), and sharpest in **Endgame** (`N=40`: `28.43 vs 15.82 -> 15.22 vs 22.85`, swinging from `+12.61 cp` worse to `-7.63 cp` better).
+
+#### B. Phase-Stratified `bench200` (`N = 32`: `8` Opening / `18` Middlegame / `6` Endgame; `nodes=1 -> MCTS-16 -> MCTS-64`)
+
+| Condition | Clamped Mean CP Loss ↓ | Median / IQR | Blunder `>=100cp` ↓ | SF 17.1 Top-1 Match ↑ |
+|---|---:|---:|---:|---:|
+| `Base R=8` `nodes=1` | `11.22` | `0.0 / 2.25` | `0.0%` (`0`) | `56.25%` (`18`) |
+| `PLN R=12` `nodes=1` | `14.34` | `0.0 / 2.25` | `3.1%` (`1`) | `53.13%` (`17`) |
+| `Base R=8` `MCTS-16` | `5.91` | `0.0 / 0.25` | `0.0%` (`0`) | `62.50%` (`20`) |
+| `PLN R=12` `MCTS-16` | `9.13` | `0.0 / 0.00` | `0.0%` (`0`) | `65.63%` (`21`) |
+| `Base R=8` `MCTS-64` | `15.19` | `0.0 / 6.75` | `3.1%` (`1`) | `56.25%` (`18`) |
+| **`PLN R=12` `MCTS-64`** | **`2.13`** | **`0.0 / 0.00`** | **`0.0%` (`0`)** | **`65.63%` (`21`)** |
+
+| Exact Paired Permutation Contrast (`N = 32`) | `Δ CP Loss` `[95% CI]` | Non-Zero Pairs | `p_one_less` | `p_two` | `p_holm_within` | `p_holm_across` | `p_holm_all` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`PLN_m64 − Base_m64`** | **`-13.06 cp`** `[-28.88, -2.59]` | `7/7` favor PLN | **0.00781** | **0.01563** | 0.06250 | 0.10938 | 0.43750 |
+| `PLN_m64 − PLN_n1` | **`-12.22 cp`** `[-22.56, -3.63]` | `8` | **0.01172** | **0.02344** | 0.09375 | 0.14063 | 0.63281 |
+| `Base_m64 − Base_n1` | `+3.97 cp` `[-9.19, +20.97]` | `9` | 0.67578 | 0.65625 | 1.00000 | 1.00000 | 1.00000 |
+| **`MCTS-64` DiD `(PLN_64−PLN_n1)−(Base_64−Base_n1)`** | **`-16.19 cp`** `[-31.31, -3.81]` | **`8/8` favor PLN** | **0.00391** | **0.00781** | **0.03125** | **0.01563** | 0.06250 |
+
+#### C. Mechanistic Synthesis & Honest Caveats
+
+- **Mechanistic Synthesis (Gumbel-PUCT Tree-Allocation & Prior-Concentration Dynamics):** Because `INTERP #13B` and `INTERP #14A` jointly falsify standalone WDL value accuracy at *both* depth 0 and depths 2–4, `PLN R=12`'s search crossover cannot be attributed to a better standalone value head. Instead, combining `INTERP #13B` (sharper game-position priors: `eff_branching 4.844 -> 4.695`, `top3_mass +0.99 pp`) with `INTERP #14A/B` (`pln_only` leaves have lower absolute Brier for *both* models, `0.285–0.288` vs. `0.308–0.325`; `PLN R=12` improves monotonically `14.34 -> 9.13 -> 2.13 cp` while `Base R=8` regresses at `MCTS-64` `5.91 -> 15.19 cp`) isolates **Gumbel-PUCT tree-allocation & prior-concentration dynamics**: at small sequential-halving Gumbel budgets (`MCTS-16` / `MCTS-64`), sharper priors concentrate halving rounds onto higher-value, lower-variance lines rather than diluting visits into noisy side branches — explaining why `PLN R=12` leads at `MCTS-16` (`+44.53` Elo) and `MCTS-64` (`+73.36` Elo) yet converges/inverts within statistical noise under deep `MCTS-256` PUCT (`2,882.09` vs. `Base R=8` `2,940.33`, `-58.24` Elo, `p_two = 0.21582`), where 256 nodes suffice for `Base R=8`'s better-calibrated root and leaf WDL values to dominate.
+- **Honest Caveats:**
+  1. **Statistical Power on `N = 32` `MCTS-64` & `N = 200` `MCTS-16`:** Under Option A's `$0.00` local 2-vCPU budget, `MCTS-64` ran on `N = 32` phase-stratified roots (`8` op / `18` mid / `6` end). While `MCTS-64` DiD survives both `p_holm_within = 0.03125` and `p_holm_across = 0.01563` (`8/8` pairs), global `p_holm_all` across all `8` DiD tests is `0.06250` (and `0.43750` across all `28` direct contrasts×metrics), and full `N = 200` `MCTS-16` direct (`-1.99 cp`, `p_two = 0.31447`) and DiD (`-5.59 cp`, `p_two = 0.17988`) are directionally consistent but non-significant at `N = 200`. Live Direct `MCTS-64` H2H #2 (`PLN-R12` vs. `Base R=8`) is now running on free Kaggle CPUs to provide high-N live-game confirmation.
+  2. **Local Overlap-Audit Scope:** Local disk verified `0` overlap against all `200` `bench200` roots (raw + STM-mirrored), all `100,000` `val_shard.bin` 34-byte keys, and all `10,000` DeepMind puzzles (all plies + `307` train-overlapping IDs). The full `156M`-position pretraining shards reside on cloud/private storage and were not scanned locally.
+  3. **Raw Unclipped CP-Loss Outliers (`N = 200`):** `Base R=8` had higher raw unclipped mean CP-loss (`110.07 / 110.27 cp`) than `PLN R=12` (`68.69 / 63.31 cp`) because `mate_score = 10,000` amplifies single missed forced mates; primary tests therefore use canonical `[-1000, +1000]` clamped CP-loss alongside median/IQR and blunder rates.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp14.py --n-mcts16 200 --n-mcts64 32 --max-leaves 800 --sf-depth 12 --n-perm 10000 --n-boot 2000
+  venv/bin/python -m pytest tests/test_interp14.py
+  ```
+
