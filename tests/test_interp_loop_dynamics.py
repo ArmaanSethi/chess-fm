@@ -59,8 +59,9 @@ def _tiny_loop_model(loop_regime: str = "huginn_dory", seed: int = 0) -> LoopChe
 # ---------------------------------------------------------------------------
 
 
-def test_interp_public_exports_all_108():
-    expected_loop_platos_zg_13_14_and_15 = {
+def test_interp_public_exports_all_116():
+    expected_loop_platos_zg_13_14_15_and_16 = {
+        "BlendedPolicyValueBackend",
         "CachedInferenceBackend",
         "CachedRawModelBackend",
         "CanonicalPuzzlePlies",
@@ -84,7 +85,9 @@ def test_interp_public_exports_all_108():
         "canonical_fen4",
         "canonical_fen5",
         "classify_mcts_leaf",
+        "classify_move_motif",
         "classify_transport_regime",
+        "collect_depth1_children_for_roots",
         "compare_conditions_on_subset",
         "compare_models_paired_13b",
         "compare_quiet_vs_sharp_settling",
@@ -105,7 +108,9 @@ def test_interp_public_exports_all_108():
         "compute_per_square_loop_delta",
         "compute_platonic_disagreement_scores",
         "compute_policy_breadth_and_sharpness",
+        "compute_rank_shift_summary",
         "compute_reconstruction_metrics",
+        "compute_sf_best_move_ranks",
         "compute_step_deltas",
         "compute_subspace_alignment",
         "compute_trajectory_curvature_signals",
@@ -122,6 +127,9 @@ def test_interp_public_exports_all_108():
         "evaluate_interp14b_search_comparison",
         "evaluate_interp15a_2x2_swap",
         "evaluate_interp15b_temperature_sweep",
+        "evaluate_interp16a_weight_vs_depth",
+        "evaluate_interp16b_move_ranking_audit",
+        "evaluate_interp16b_policy_blend",
         "evaluate_localized_surgery",
         "evaluate_transitive_composition",
         "evaluate_transplantation",
@@ -155,10 +163,10 @@ def test_interp_public_exports_all_108():
         "wilson_proportion_ci",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 108
-    assert len(set(exports)) == 108
+    assert len(exports) == 116
+    assert len(set(exports)) == 116
     assert exports == sorted(exports)
-    assert expected_loop_platos_zg_13_14_and_15.issubset(set(exports))
+    assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"

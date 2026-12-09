@@ -56,6 +56,16 @@ from chessfm.interp.interp15 import (
     policy_probs_from_raw_logits,
     select_phase_stratified_superset_indices,
 )
+from chessfm.interp.interp16 import (
+    BlendedPolicyValueBackend,
+    classify_move_motif,
+    collect_depth1_children_for_roots,
+    compute_rank_shift_summary,
+    compute_sf_best_move_ranks,
+    evaluate_interp16a_weight_vs_depth,
+    evaluate_interp16b_move_ranking_audit,
+    evaluate_interp16b_policy_blend,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -138,6 +148,7 @@ from chessfm.interp.zero_grad_lab import (
 )
 
 __all__ = [
+    "BlendedPolicyValueBackend",
     "CachedInferenceBackend",
     "CachedRawModelBackend",
     "CanonicalPuzzlePlies",
@@ -166,7 +177,9 @@ __all__ = [
     "canonical_fen4",
     "canonical_fen5",
     "classify_mcts_leaf",
+    "classify_move_motif",
     "classify_transport_regime",
+    "collect_depth1_children_for_roots",
     "compare_conditions_on_subset",
     "compare_lora_profiles",
     "compare_models_paired_13b",
@@ -189,7 +202,9 @@ __all__ = [
     "compute_per_square_loop_delta",
     "compute_platonic_disagreement_scores",
     "compute_policy_breadth_and_sharpness",
+    "compute_rank_shift_summary",
     "compute_reconstruction_metrics",
+    "compute_sf_best_move_ranks",
     "compute_step_deltas",
     "compute_subspace_alignment",
     "compute_trajectory_curvature_signals",
@@ -206,6 +221,9 @@ __all__ = [
     "evaluate_interp14b_search_comparison",
     "evaluate_interp15a_2x2_swap",
     "evaluate_interp15b_temperature_sweep",
+    "evaluate_interp16a_weight_vs_depth",
+    "evaluate_interp16b_move_ranking_audit",
+    "evaluate_interp16b_policy_blend",
     "evaluate_localized_surgery",
     "evaluate_transitive_composition",
     "evaluate_transplantation",

@@ -1971,3 +1971,130 @@ To test whether `PLN R=12`'s Policy main effect (`-11.50 cp`, `88.0%`) is merely
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp15.py --n-mcts16 100 --n-mcts64 32 --temps 0.75,0.85,1.0,1.15 --sf-depth 12 --n-perm 10000 --n-boot 2000
   venv/bin/python -m pytest tests/test_interp15.py
   ```
+
+---
+
+## 19. Phase 13: Direct `MCTS-64` H2H #1 (`68/100g`), `5,348`-Game Strict-FIDE Ledger & `INTERP #16` Weight-vs-Depth Policy-Ranking Decomposition
+
+Phase 13 harvests and independently replays **`+34` new strict-FIDE `400`-ply games** (`Chunk 2`, `pairs [17..33]`, advancing Direct Gumbel `MCTS-64` H2H #1 `LoopChess-50M R=8` vs. `Dense scale_50m` to **`68/100` games** and the cumulative Strict-FIDE corpus to **`5,348` audited games across `13` pools** with `0` violations at `$0.00` Modal spend while keeping `5/5` free Kaggle CPU slots saturated), and promotes **`INTERP #16`** into [`src/chessfm/interp/interp16.py`](../src/chessfm/interp/interp16.py) (`96%` coverage, `8` new exports -> `116` total sorted exports in `chessfm.interp.__all__`, `8` deterministic CPU unit tests in [`tests/test_interp16.py`](../tests/test_interp16.py), chunk-resumable runner [`scripts/run_interp16.py`](../scripts/run_interp16.py)) to cleanly separate **PLN randomized-horizon weight training at `R=8`** from **extra `R=9..12` recurrent unrolling**, audit structural Stockfish-best move ranking across roots and `1,319` interior depth 1–4 MCTS nodes, and test a zero-gradient 50/50 policy-logit blend inside Gumbel `MCTS-64` and `MCTS-16`.
+
+### 19.1 Pooled `68/100g` Direct Gumbel `MCTS-64` H2H #1 & `5,348`-Game Strict-FIDE `400`-Ply Ledger
+
+#### A. Pooled `68/100g` Direct Gumbel `MCTS-64` H2H #1 (`LoopChess-50M R=8` vs. `Dense scale_50m 58.18M`)
+
+Audited via independent move-by-move PGN replay across Chunks `c1` (`pairs [0..16]`) and `c2` (`pairs [17..33]`, `chunk_complete = true`, `23,934.07 s` = `6.65h`, `0` early wall-guard stops; `results/phase13_kaggle_cpu/h2h64_loop_vs_dense_audit.json`, `2026-12-09T22:20:46Z`, status `INTERIM_68G_OF_100G_HARVESTED`): **`68/68` games replayed (`34W / 34B`, `34/50` balanced openings from `openings_200.json[:50]`, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` result/color/opening/duplicate violations, `all_checks_passed = true`)**, **`56` checkmates (`82.35%`)**, `8` actual 3-fold repetitions, `2` 50-move rule, `2` insufficient material, `0` max-ply caps (mean `117.16` plies).
+
+| Slice (`Loop-50M R=8` vs. `Dense scale_50m 58.2M`, Gumbel `MCTS-64`) | Games (`Pairs`) | W-D-L (`Loop`) | Score (`%`) · W / B | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` (`SE`) | Pair Perm `p_two` (`Method`) |
+|---|---:|---|---:|---|---|---:|---:|
+| **Chunk `c1` (`pairs [0..16]`, Phase 12)** | `34` (`17`) | `5–9–20` | `9.5/34` (`27.94%`) · `5.5 / 4.0` | `[16.18%, 39.71%]` | `6 / 4 / 6 / 1 / 0` (`1W–6T–10L`) | `-164.58` `[-285.79, -72.57]` (`53.54`) | `0.005859` (`exact_2048`) |
+| **Chunk `c2` (`pairs [17..33]`, Phase 13)** | `34` (`17`) | `12–3–19` | `13.5/34` (`39.71%`) · `7.0 / 6.5` | `[26.47%, 54.41%]` | `5 / 1 / 8 / 2 / 1` (`3W–8T–6L`) | `-72.57` `[-190.85, +20.46]` (`55.10`) | `0.253906` (`exact_512`) |
+| **Pooled `c1 + c2` (`pairs [0..33]`)** | **`68/100` (`34/50`)** | **`17–12–39`** | **`23.0/68` (`33.82%`) · `12.5 / 10.5`** | **`[25.00%, 43.38%]`** | **`11 / 5 / 14 / 3 / 1` (`4W–14T–16L`)** | **`-116.59` `[-197.73, -46.26]` (`38.34`)** | **`0.003540` (`mc_100k`)** |
+
+- **Supporting Hypothesis Tests & Honest Negative Interpretation:**
+  - **Paired Sign-Flip Permutation (`monte_carlo_100000`, `seed=42`, `n_nz = 20`):** **`p_perm_two = 0.003540`** (`0.00353996`), `p_one (Dense > Loop) = 0.001710`, `p_one (Loop > Dense) = 0.999320`.
+  - **Binomial & SPRT Confirmation:** Opening-pair exact binomial (`4W–14T–16L` pairs): `p_two = 0.011818`; game-level exact binomial (`17W–12D–39L`): `p_two = 0.004562`; pentanomial `SPRT(0, 50)` LLR = **`-4.1195`** (crossed lower bound `-2.9444`, rejecting `Loop >= Dense + 50`).
+  - **Honest Assessment:** Although Chunk `c2` narrowed the margin (`39.71%`, `-72.57` Elo, `31/34 = 91.18%` checkmates) compared with Chunk `c1` (`27.94%`, `-164.58` Elo), doubling the sample to `68/100g` tightened the 95% CI width from `213.2` Elo to `151.5` Elo and strengthened significance (`p_two: 0.005859 -> 0.003540`). At Gumbel `MCTS-64`, `Dense scale_50m` (`58.18M`, `61.4M` pretraining positions) leads `Base LoopChess-50M (R=8)` (`40.82M`, `15.4M` positions) by **`+116.59` Elo** (`45.0/68 = 66.18%`), closely matching their indirect Stockfish-anchor `MCTS-64` gap (`2,742.46` vs. `2,608.47` = `+133.99` Elo). Final Chunk `c3` (`pairs [34..49]`, `32g`) is actively running to seal `100/100g`.
+
+#### B. Updated `5,348`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`13` Pools) & `$0.00` Compute Snapshot
+
+Audited in `results/phase13_kaggle_cpu/phase13_cumulative_fide_summary.json` (`2026-12-09T22:21:06Z`) and `phase13_kaggle_snapshot.json` (`2026-12-09T22:20:54Z`):
+- **Additive Formula (`13` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 68 = 5,348` games (**`2,674W / 2,674B`**, color balanced).
+- **Terminations:** **`4,227` checkmates (`79.04%`)**, `691` actual 3-fold repetitions, `149` stalemates, `147` insufficient material, `132` 50-move rule, `2` genuine `400`-ply caps (`4,227 + 691 + 149 + 147 + 132 + 2 = 5,348`).
+- **Forensic Audit:** **`0` illegal moves, `0` forced 2-fold draws, `0` `hm99` draws, `0` result mismatches, `0` color mismatches (`all_pools_passed = true`)**.
+- **Active `$0.00`-Spend Free-Compute Saturation:** Modal spend **`$0.00`** (`modal app list --json == []`), `5/5` private HF repos HTTP `401` anonymous, **`5/5` free Kaggle CPU slots `RUNNING`** (H2H #1 `c3` sealing `100/100g` + H2H #2 `PLN-R12` vs. `Base R=8` `c1/c2/c3/c4` after immediate Phase 13 `c4` refill, with `c5` pre-staged), and sole free `TPU VM v5e-8` slot cleanly `QUEUED` (`0` duplicates).
+
+---
+
+### 19.2 `INTERP #16A` — Exact Weight vs. Depth (`R=8 → R=12`) Telescoping Decomposition Inside Gumbel `MCTS-64` (`N = 32`) & Nested `MCTS-16` (`N = 100`)
+
+`INTERP #15` (§18.2–§18.3) proved that `PLN R=12`'s Policy head causally accounts for `88.0%` (`-11.50 cp`, `p_holm = 0.0469`) of the `MCTS-64` crossover via structural move-ranking quality rather than scalar temperature sharpening. However, `PLN R=12` differs from `Base R=8` in **two** ways: (1) **randomized-horizon PLN weight fine-tuning** (`Base R=8 → PLN R=8`), and (2) **extra recurrent test-time unrolling** (`PLN R=8 → PLN R=12`, `+50%` core FLOPs). `INTERP #16A` evaluates all 5 cells — `Base R=8`, `PLN R=8`, `PLN R=12`, and the policy-isolated swaps `PB8 = (PLN R=8 Pol, Base R=8 Val)` and `PB12 = (PLN R=12 Pol, Base R=8 Val)` — inside canonical deterministic Gumbel `MCTS-64` (`N = 32`: `8` op / `18` mid / `6` end) and nested `MCTS-16` (`N = 100`: `25` op / `55` mid / `20` end, `32 ⊂ 100` strictly verified) scored by verified **`Stockfish 17.1` `depth=12`** (`results/phase13_interp16/interp16a_weight_vs_depth_decomposition.json`, `interp16_summary.json`).
+
+**Parity & Anti-Cheating Verification Manifest (All Programmatically Asserted `PASSED`):**
+- **Stockfish & Threading:** `stockfish_id == "Stockfish 17.1"`, `stockfish_depth == 12`, `torch_num_threads == 2`, FP32 local CPU (`$0.00`).
+- **FP32 Root Parity vs. Phase 4 `.npz` (`N = 100`, `< 1e-4`):** `Base R=8` max abs diff `3.874e-07` (policy prob) / `1.192e-07` (WDL prob) / `9.537e-06` (raw logit); `PLN R=8` `5.960e-07` / `1.490e-07` / `1.335e-05`; `PLN R=12` `6.557e-07` / `1.192e-07` / `1.144e-05` (`passed = true`, all `< 6.6e-7` prob diff).
+- **Exact Phase 12 Replay Parity (`0` Extra NN Evals):** `100/100` (`MCTS-16`) & `32/32` (`MCTS-64`) exact move match with `0.0` max WDL diff across `BB`, `PP`, and `PB` (`passed = true`).
+- **Exact Telescoping Identity:** `Total = Weight + Depth` holds with **`max_abs_err = 0.0`** across all 4 metrics (`cp_loss`, `is_blunder_100cp`, `is_severe_300cp`, `sf_best_match`) on both Full-Model and Policy-Isolated tracks across both search budgets (`telescoping_identity_passed = true`).
+
+#### A. 5-Cell Weight-vs-Depth Performance Means (`[-1000, +1000]` Clamped CP Loss; Raw Unclipped Within `0.01 cp`)
+
+| Cell | `MCTS-64 (N=32)` Mean CP (`±SD`) ↓ | `MCTS-64` Blunders `>=100cp` ↓ | `MCTS-64` SF 17.1 Top-1 ↑ | `MCTS-16 (N=100)` Mean CP (`±SD`) ↓ | `MCTS-16` Blunders `>=100cp` ↓ | `MCTS-16` SF 17.1 Top-1 ↑ |
+|---|---:|---:|---:|---:|---:|---:|
+| **`Base R=8`** | `15.1875` (`±38.72`) | `1/32` (`3.12%`) | `18/32` (`56.25%`) | `21.71` (`±62.78`) | `4/100` (`4.0%`) | `58/100` (`58.0%`) |
+| **`PLN R=8`** | **`2.5938`** (`±7.49`) | **`0/32` (`0.00%`)** | `19/32` (`59.38%`) | `20.96` (`±56.81`) | `4/100` (`4.0%`) | `55/100` (`55.0%`) |
+| **`PLN R=12`** | **`2.1250`** (`±7.39`) | **`0/32` (`0.00%`)** | **`21/32` (`65.62%`)** | **`20.18`** (`±56.67`) | `4/100` (`4.0%`) | `57/100` (`57.0%`) |
+| **`PB8` (`PLN R=8` Pol, `Base R=8` Val)** | **`4.8125`** (`±13.54`) | **`0/32` (`0.00%`)** | `20/32` (`62.50%`) | `23.17` (`±64.30`) | `6/100` (`6.0%`) | `59/100` (`59.0%`) |
+| **`PB12` (`PLN R=12` Pol, `Base R=8` Val)** | **`4.0625`** (`±12.02`) | **`0/32` (`0.00%`)** | **`21/32` (`65.62%`)** | `26.93` (`±73.80`) | `7/100` (`7.0%`) | `57/100` (`57.0%`) |
+
+#### B. Exact Telescoping Decompositions (`max_abs_err = 0.0`, Exact Paired Sign-Flip Permutation)
+
+| Track & Component | `MCTS-64 (N=32)` Δ CP `[95% CI]` (Share) | `MCTS-64` W/L (`n_nz`) · `p_one` / `p_two` (`p_holm`\*) | `MCTS-16 (N=100)` Δ CP `[95% CI]` | `MCTS-16` `p_two` (`p_holm`\*) |
+|---|---:|---|---:|---:|
+| **Full: Weight (`PLN R=8 − Base R=8`)** | **`-12.5938`** `[-27.88, -1.75]` (**`96.4%`**) | `5W / 0L` (`5`) · `0.03125` / `0.0625` (`0.1250`) | `-0.75` `[-7.36, +4.62]` (`49.0%`) | `0.9004` (`0.9004`) |
+| **Full: Depth `R=9..12` (`PLN R=12 − PLN R=8`)** | `-0.4688` `[-1.22, 0.00]` (`3.6%`) | `2W / 0L` (`2`) · `0.25000` / `0.5000` (`0.5000`) | `-0.78` `[-2.16, 0.00]` (`51.0%`) | `0.2500` (`0.5000`) |
+| **Full: Total (`PLN R=12 − Base R=8`)** | **`-13.0625`** `[-28.19, -2.56]` (`100%`) | `7W / 0L` (`7`) · **`0.00781`** / **`0.01563`** | `-1.53` `[-8.63, +3.73]` (`100%`) | `0.7656` |
+| **Policy-Iso: Weight (`PB8 − Base R=8`)** | **`-10.3750`** `[-24.94, -0.47]` (**`93.3%`**) | `4W / 0L` (`4`) · `0.06250` / `0.1250` (`0.2500`) | `+1.46` `[-1.44, +5.44]` | `0.4688` (`0.9375`) |
+| **Policy-Iso: Depth `R=9..12` (`PB12 − PB8`)** | `-0.7500` `[-4.88, +3.19]` (`6.7%`) | `2W / 1L` (`3`) · `0.37500` / `0.7500` (`0.7500`) | `+3.76` `[-0.34, +11.68]` | `0.7500` (`0.9375`) |
+| **Policy-Iso: Total (`PB12 − Base R=8`)** | **`-11.1250`** `[-25.81, -0.94]` (`100%`) | `5W / 0L` (`5`) · `0.03125` / `0.0625` | `+5.22` `[-1.08, +14.61]` | `0.2500` |
+
+*\*Holm-Bonferroni adjusted across the 2 orthogonal telescoping components (`Weight`, `Depth`) on primary metric `cp_loss`.*
+
+- **Primary Scientific Result (Weight >> Extra Depth):** Running the PLN checkpoint at the **exact same `R=8` loop budget as `Base R=8`** collapses `MCTS-64` mean CP loss from `15.1875 -> 2.5938 cp` (`0/32` blunders, `5` wins / `0` losses across `7` flips), capturing **`96.4%`** of the Full-Model `-13.0625 cp` gain (and **`93.3%`** in the Policy-Isolated `Base Val` track: `15.1875 -> 4.8125 cp`, `0/32` blunders). Extra `R=9..12` unrolling contributes only **`3.6%` (`-0.4688 cp`)** / **`6.7%` (`-0.7500 cp`)** polish (`+2` SF 17.1 Top-1 matches on `roots 18` and `118`: `19/32 -> 21/32`, `30/32` move agreement). At shallow 1-ply `MCTS-16 (N=100)`, all components remain **honestly null (`p_two >= 0.25`)**.
+
+---
+
+### 19.3 `INTERP #16B` — Structural Move-Ranking Audit (`1,319` Interior Nodes) & Zero-Gradient 50/50 Policy-Logit Blend
+
+#### A. Part 16B-i: Structural Stockfish-Best Move-Ranking Audit (Roots & Depth 1–4 Interior MCTS Nodes)
+
+To locate *where* in the MCTS tree PLN's structural move-ranking advantage emerges, `INTERP #16B-i` scores the Stockfish 17.1 (`depth=12`) best-move rank (`MRR`, Top-1, Top-3, Top-5) and tactical motif (`check > capture > quiet`) across `Base R=8`, `PLN R=8`, `PLN R=12`, and `Blend50` (`0.5·Base_R8 + 0.5·PLN_R12` raw logits) on all root panels plus **`1,319` interior tree nodes** (`519` Gumbel Phase-0 `depth=1` children + `800` balanced Phase 11 `depth=2..4` leaves; `results/phase13_interp16/interp16b_move_ranking_and_policy_blend.json`).
+
+| Evaluation Panel | `N` | `Base R=8` MRR / Top-1 / Top-5 | `PLN R=8` MRR / Top-1 / Top-5 | `PLN R=12` MRR / Top-1 / Top-5 | `Blend50` MRR / Top-1 / Top-5 |
+|---|---:|---|---|---|---|
+| **Roots `bench200`** | `200` | **`0.6913`** / `52.00%` / `89.50%` | `0.6806` / `51.00%` / `90.50%` | `0.6716` / `50.00%` / `91.00%` | `0.6904` / `52.00%` / `91.00%` |
+| **Roots `MCTS-16`** | `100` | **`0.7104`** / `53.00%` / `91.00%` | `0.6915` / `52.00%` / `92.00%` | `0.6865` / `52.00%` / `92.00%` | `0.7039` / `53.00%` / `92.00%` |
+| **Roots `MCTS-64`** | `32` | `0.7361` / `56.25%` / `90.62%` | **`0.7432`** / `56.25%` / `96.88%` | `0.7265` / `53.12%` / `96.88%` | `0.7422` / `56.25%` / `93.75%` |
+| **Roots `MCTS-64` Rescued (`PP < BB`)** | `7` | `0.6429` / `42.86%` / `85.71%` | `0.6476` / `42.86%` / `100.00%` | `0.6476` / `42.86%` / `100.00%` | `0.6429` / `42.86%` / `85.71%` |
+| **Interior `depth=1`** | `519` | **`0.7877`** / **`66.47%`** / `93.83%` | `0.7756` / `65.51%` / `94.61%` | `0.7713` / `64.55%` / `94.41%` | `0.7817` / `66.09%` / `94.61%` |
+| **Interior `depth=2..4` (all)** | `800` | `0.6734` / `51.38%` / `88.38%` | `0.6753` / `51.50%` / `88.38%` | `0.6797` / **`53.00%`** / `88.12%` | **`0.6824`** / `52.75%` / `88.75%` |
+| — `depth=2` | `267` | `0.6727` / `52.43%` | `0.6747` / `51.69%` | `0.6759` / `52.43%` | **`0.6878`** / **`53.93%`** |
+| — `depth=3` | `267` | `0.6814` / `51.31%` | `0.6862` / `52.43%` | **`0.7015`** / **`55.43%`** | `0.6920` / `53.56%` |
+| — `depth=4` | `266` | `0.6662` / `50.38%` | `0.6649` / `50.38%` | `0.6617` / `51.13%` | **`0.6673`** / `50.75%` |
+| — `depth 2..4` `quiet` motif | `546` | `0.5885` / `40.29%` | `0.5929` / `40.48%` | `0.5991` / **`42.67%`** | **`0.6001`** / `41.94%` |
+| — `depth 2..4` `capture` motif | `215` | `0.8601` / `75.81%` | `0.8563` / `75.81%` | `0.8546` / `75.35%` | **`0.8619`** / **`76.28%`** |
+| — `depth 2..4` `check` motif | `39` | `0.8333` / `71.79%` | `0.8312` / `71.79%` | **`0.8440`** / **`74.36%`** | **`0.8440`** / **`74.36%`** |
+| — `depth 2..4` `from_discordant_roots` | `253` | `0.6847` / `52.96%` | `0.6958` / `54.55%` | **`0.7010`** / **`56.52%`** | `0.6982` / `54.94%` |
+| — `depth 2..4` `from_concordant_roots` | `547` | `0.6683` / `50.64%` | `0.6658` / `50.09%` | `0.6699` / `51.37%` | **`0.6750`** / **`51.74%`** |
+| **Interior `depth=1..4` (combined)** | `1,319` | `0.7184` / `57.32%` / `90.52%` | `0.7148` / `57.01%` / `90.83%` | `0.7158` / `57.54%` / `90.60%` | **`0.7214`** / **`58.00%`** / `91.05%` |
+
+- **Depth-Dependent Sign Flip & Honest Multiplicity Note:**
+  1. **Roots & `depth=1` Favor `Base R=8`:** On `6/7` strictly rescued `MCTS-64` roots (including `root 53` `196 cp` and `root 157` `84 cp`), `Base R=8` and `PLN R=8/R=12` assign the exact same root rank to the Stockfish-best move, and on `depth=1` children (`N=519`) `Base R=8` leads `PLN R=12` (`ΔMRR = -0.0164`, `p_two = 0.0141` raw, `p_holm = 0.0705`), matching root `bench200` (`ΔMRR = -0.0197`, `p_two = 0.1775`).
+  2. **Sign Flips at Interior `depth=2..4` (`N=800`):** On deeper multi-ply MCTS leaves, ranking flips in favor of `PLN R=12` and `Blend50` — `PLN R=12 vs PLN R=8` Top-1 `+1.50 pp` (`53.00%` vs. `51.50%`, `p_two = 0.0424` raw, `p_holm = 0.2120`), `Blend50 vs Base R=8` MRR `+0.0089` (`0.6824` vs. `0.6734`, `p_two = 0.0459` raw, `p_holm = 0.2295`), `depth=3` (`N=267`) `PLN R=12 vs PLN R=8` `ΔMRR = +0.0153` (`p_two = 0.0409` raw, `p_holm = 0.2045`) and `PLN R=12 vs Base R=8` `ΔTop-1 = +4.12 pp` (`p_two = 0.0717` raw, `p_holm = 0.2869`), `quiet` leaves (`N=546`) `PLN R=12 vs PLN R=8` `ΔTop-1 = +2.20 pp` (`p_two = 0.0358` raw, `p_holm = 0.1790`), and `from_discordant_roots` (`N=253`) `+0.0164` MRR / `+3.56 pp` Top-1 (`p_two = 0.208` / `0.132`) vs. virtually flat on `from_concordant_roots` (`N=547`, `+0.0016` MRR).
+  3. **Honest Holm Caveat:** **No individual interior move-ranking contrast survives 5-contrast Holm-Bonferroni correction (`p_holm >= 0.179`)**, showing modest per-node interior ranking improvements that compound across multi-ply MCTS expansion rather than a single-node root blowout — directly explaining why `MCTS-16` (1-ply) stays null while `MCTS-64` (multi-ply) crosses over.
+
+#### B. Part 16B-ii: Zero-Gradient 50/50 Policy-Logit Blend (`Blend50 = 0.5·Base_R8 + 0.5·PLN_R12`) — Honest Partial Rescue
+
+Evaluating `BlendedPolicyValueBackend` (`0.5·Base_R8 + 0.5·PLN_R12` raw legal policy logits) across all 3 value sources (`Base Val`, `PLN12 Val`, `50/50 Blended Val`) inside Gumbel `MCTS-64 (N=32)` and `MCTS-16 (N=100)`:
+
+| Variant / Reference | `MCTS-64 (N=32)` Mean CP ↓ | `MCTS-64` Blunders `>=100cp` | `MCTS-64` SF Top-1 | `MCTS-64` Δ vs. `Base R=8` (`p_two` / `p_holm`) | `MCTS-64` Δ vs. `PLN R=12` (`p_two` / `p_holm`) | `MCTS-16 (N=100)` Mean CP (`vs Base` / `vs PLN`) |
+|---|---:|---:|---:|---|---|---:|
+| **Pure `Base R=8` (ref)** | `15.1875` | `1/32` (`3.12%`) | `18/32` (`56.25%`) | — | `+13.0625` (`0.0156`) | `21.71` (`—` / `+1.53`) |
+| **Pure `PLN R=12` (ref)** | **`2.1250`** | **`0/32` (`0.00%`)** | **`21/32` (`65.62%`)** | `-13.0625` (`0.0156`) | — | **`20.18`** (`-1.53` / `—`) |
+| **`blend50_pol_base_val`** | `8.7188` | `1/32` (`3.12%`) | `19/32` (`59.38%`) | `-6.4688` (`0.125` / `0.375`) | `+6.5938` (`0.250` / `0.750`) | `21.96` (`+0.25` / `+1.78`) |
+| **`blend50_pol_blend50_val`** | `8.7188` | `1/32` (`3.12%`) | `19/32` (`59.38%`) | `-6.4688` (`0.125` / `0.375`) | `+6.5938` (`0.250` / `0.750`) | `20.86` (`-0.85` / `+0.68`) |
+| **`blend50_pol_pln12_val`** | `10.2812` | `1/32` (`3.12%`) | `19/32` (`59.38%`) | `-4.9062` (`0.125` / `0.375`) | `+8.1562` (`0.250` / `0.750`) | `20.18` (`-1.53` / `0.00`) |
+
+- **Honest Verdict (`beats_both_numerically = false` on both budgets):** Despite achieving the highest interior `depth=2..4` MRR (`0.6824`), **`Blend50` fails to beat pure `PLN R=12` across all 3 value sources**. On `MCTS-64 (N=32)`, the best blend variants (`blend50_pol_base_val` and `blend50_pol_blend50_val`, tied at `8.7188 cp`) deliver an honest **partial rescue of `Base R=8` (`-6.4688 cp`, recovering `49.5%` of `PLN R=12`'s gain)** — fixing `roots 45` (`56->0 cp`), `54` (`27->12 cp`), `140` (`52->0 cp`), and `157` (`84->0 cp`) — but **re-introduce `Base R=8`'s exact `196.0 cp` blunder on `root 53`** (capture motif `e1e7` vs. `h3h4`, where `PLN R=8`, `PLN R=12`, `PB8`, and `PB12` all score `0.0 cp`) under all 3 value pairings. On `MCTS-16 (N=100)`, all three blends are statistically null (`p_two >= 0.25`).
+
+#### Unified Mechanistic Conclusion (`INTERP #13B → #14A/B → #15A/B → #16A/B`) & Honest Caveats
+
+- **Complete Causal Chain:** `PLN R=12`'s `MCTS-64` advantage over `Base R=8` (`-13.06 cp`, `p_two = 0.0156`) is **(1) NOT WDL value calibration** (falsified at both roots in `INTERP #13B` and `N=800` interior leaves in `INTERP #14A`), **(2) `88.0%` Policy-head driven** (`INTERP #15A`, `p_holm = 0.0469`), **(3) NOT scalar policy temperature sharpening** (`INTERP #15B`, `p_slope = 0.5625`), and **(4) `96.4%` (`93.3%` policy-isolated) driven by PLN randomized-horizon weight training already instantiated at `R=8`** rather than extra `R=9..12` unrolling (`3.6%`), operating via multi-ply interior (`depth=2..4`) move-ranking shifts that cannot be improved further by naive 50/50 logit averaging with `Base R=8`.
+- **Honest Caveats:**
+  1. **Interim H2H #1 (`68/100g`):** Final `16` opening pairs (`34..49`, `32g`) are actively running in Chunk `c3` to seal `100/100g`; permutation inference switched cleanly from exact `2^{11}` enumeration (`c1`) to deterministic `monte_carlo_100000` (`seed=42`) at `n_nz = 20`.
+  2. **`MCTS-64 (N=32)` Component Multiplicity & `MCTS-16 (N=100)` Null:** On `MCTS-64 (N=32)`, the 2-component Holm-adjusted p-value for the `-12.59 cp` Full-Model Weight effect (`n_nonzero = 5`, `5W/0L`) is `p_holm = 0.125` (`p_one = 0.03125`, `p_two = 0.0625`), and the Policy-Isolated Weight effect (`n_nonzero = 4`, `4W/0L`) is `p_holm = 0.250`, while the combined `PLN R=12 − Base R=8` total (`n_nonzero = 7`, `7W/0L`) is `p_two = 0.01563`. Shallow 1-ply `MCTS-16 (N=100)` is null across every 16A & 16B-ii contrast (`p_two >= 0.25`).
+  3. **Interior Ranking Multiplicity:** Across `N=800` `depth=2..4` leaves, nominal `p_two < 0.05` contrasts (`PLN R=12 vs PLN R=8` Top-1 `p=0.0424`, `depth=3` MRR `p=0.0409`, `quiet` Top-1 `p=0.0358`, `Blend50 vs Base R=8` MRR `p=0.0459`) do not survive 5-contrast Holm correction (`p_holm >= 0.179`).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp16.py --n-mcts16 100 --n-mcts64 32 --sf-depth 12 --n-perm 10000 --n-boot 2000
+  venv/bin/python -m pytest tests/test_interp16.py
+  ```
+
