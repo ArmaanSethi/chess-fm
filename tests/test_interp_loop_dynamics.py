@@ -162,11 +162,24 @@ def test_interp_public_exports_all_116():
         "tune_ridge_lambda_cv",
         "wilson_proportion_ci",
     }
+    expected_interp18 = {
+        "CANONICAL_INTERP18A_CONDITIONS",
+        "CANONICAL_INTERP18B_MODELS",
+        "RootOverrideMCTSBackend",
+        "blend_platonic_states",
+        "compute_legal_policy_entropy",
+        "evaluate_interp18a_nodes1",
+        "evaluate_interp18b_mcts64_n64",
+        "select_entropy_gate_mask",
+        "verify_procrustes_map_integrity",
+        "verify_zero_fen4_overlap",
+    }
     exports = interp_pkg.__all__
-    assert len(exports) == 136
-    assert len(set(exports)) == 136
+    assert len(exports) == 146
+    assert len(set(exports)) == 146
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
+    assert expected_interp18.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"
