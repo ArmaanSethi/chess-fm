@@ -174,12 +174,65 @@ def test_interp_public_exports_all_116():
         "verify_procrustes_map_integrity",
         "verify_zero_fen4_overlap",
     }
+    expected_interp19 = {
+        "CHESS_SEMANTIC_ROUTING_METRICS",
+        "VALID_INTERVENTION_MODES",
+        "build_chess_semantic_masks",
+        "compute_gini_coefficient",
+        "compute_head_attention_routing_scores",
+        "decode_legal_top1_and_wdl",
+        "enumerate_core_heads",
+        "evaluate_interp19_head_localization",
+        "extract_core_head_outputs",
+        "format_head_id",
+        "get_head_output",
+        "parse_head_id",
+        "patch_heads_between_models",
+        "run_with_head_intervention",
+        "select_top_k_heads",
+    }
+    expected_interp20 = {
+        "CONTESTED_EVAL_CAP",
+        "CP_CLIP",
+        "MATERIAL_PLY_CHECKPOINTS",
+        "PHASES",
+        "ParsedGame",
+        "aggregate_pool_trajectories",
+        "analyze_game_trajectory",
+        "board_piece_counts",
+        "bootstrap_diff_ci",
+        "bootstrap_proportion_ci",
+        "bradley_terry_anchor_elo",
+        "classify_board_phase",
+        "classify_strict_fide_termination",
+        "collect_unique_nonterminal_fens",
+        "compute_anchor_level_comparison",
+        "compute_bimodal_sweep_dissection",
+        "compute_h2h_opening_subset_comparison",
+        "compute_loo_sf_ladder_sensitivity",
+        "compute_pentanomial",
+        "compute_structural_anatomy",
+        "exact_binomial_two_sided",
+        "exact_fisher_two_sided",
+        "material_balance_cp",
+        "parse_anchor_elo",
+        "parse_pair_index",
+        "parse_pgn_files",
+        "parse_pgn_stream",
+        "permutation_diff_pvalue",
+        "run_interp20_forensic_analysis",
+        "score_from_result",
+        "verify_no_forbidden_paths",
+        "wald_discrepancy_test",
+    }
     exports = interp_pkg.__all__
-    assert len(exports) == 146
-    assert len(set(exports)) == 146
+    assert len(exports) == 193
+    assert len(set(exports)) == 193
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     assert expected_interp18.issubset(set(exports))
+    assert expected_interp19.issubset(set(exports))
+    assert expected_interp20.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"

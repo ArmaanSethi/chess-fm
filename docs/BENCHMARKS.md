@@ -2311,5 +2311,139 @@ Does closed-form Orthogonal / Semi-Orthogonal Procrustes latent steering (*Plato
   venv/bin/python -m pytest tests/test_interp18.py tests/test_interp19.py
   ```
 
+---
+
+## 22. Phase 16: `INTERP #19` (48-Head Recurrent Circuit Localization), `INTERP #20` (424-Game Non-Transitivity Autopsy) & Direct `MCTS-256` H2H #3
+
+Phase 16 harvests and independently replays **`+14` new strict-FIDE `400`-ply games** (`Chunk c1` of Direct PUCT `MCTS-256` H2H #3 `LoopChess-50M R=8` vs. `Dense scale_50m`, advancing the cumulative Strict-FIDE corpus to **`5,478` audited games across `15` pools** with `0` violations at `$0.00` Modal spend); exports all public symbols of **`INTERP #19`** (`src/chessfm/interp/interp19.py`, `+15` exports) and **`INTERP #20`** (`src/chessfm/interp/interp20.py`, `+32` new exports) cleanly into `chessfm.interp.__all__` (**`193` strictly sorted unique exports**); completes the **`48`-head (`6L × 8`) recurrent attention-head causal circuit audit (`INTERP #19`)** on `LoopChess-50M` (`scripts/run_interp19.py`, `Stockfish 17.1 d=12`, `$0.00` local CPU); and resolves the `MCTS-64` indirect-vs-direct non-transitivity puzzle via a **`424`-game, `46,637`-FEN Stockfish 17.1 forensic PGN autopsy (`INTERP #20`)** (`scripts/run_interp20.py`, `tests/test_interp20.py`, `$0.00` local CPU).
+
+### 22.1 Direct PUCT `MCTS-256` H2H #3 (`14/100g` Interim Audit) & `5,478`-Game Strict-FIDE `400`-Ply Ledger (`15` Pools)
+
+#### A. Direct PUCT `MCTS-256` H2H #3 (`14/100g` Interim — `LoopChess-50M R=8` vs. `Dense scale_50m 58.18M`)
+
+Audited via independent move-by-move PGN replay on harvested Chunk `c1` (`results/phase16_kaggle_cpu/h2h256_loop_vs_dense_audit.json`, `2026-12-10T09:58:43Z`, status **`INTERIM_14G_OF_100G_HARVESTED`**; completed pairs `[0, 1, 2, 3, 4, 5, 7]`, `c1` wall-guard remaining `[6, 8, 9]`, `43` pairs remaining overall): **`14/14` games replayed (`7W / 7B`, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` result/color/opening/duplicate violations, `0` max-ply caps, `all_checks_passed = true`)**, **`9` checkmates (`64.29%`)**, `4` actual 3-fold repetitions, `1` insufficient material (mean `107.21` plies).
+
+| Matchup (`MCTS-256` PUCT, Strict-FIDE `400`-Ply) | Games (`Pairs`) | W-D-L (`Loop`) | Score (`%`) · W / B | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` (`SE`) | Exact Pair Perm `p_perm_two` (`Method`) |
+|---|---:|---|---:|---|---|---:|---:|
+| **`Loop-50M (R=8)` vs. `Dense scale_50m (58.2M)`** | `14/100` (`7/50`) | **`5–5–4`** | **`7.5/14` (`53.57%`)** · `4.5 / 3.0` | `[28.57%, 78.57%]` | **`1 / 2 / 1 / 1 / 2`** (`3W–1T–3L`) | **`+24.86` `[-190.85, +265.10]`** (`109.01`) | **`1.0000`** (`exact_64`) |
+
+- **Supporting Tests & Honest Early-Sample Caveat:**
+  - Exact opening-pair binomial (`3W–1T–3L`): **`p_two = 1.0000`** (`p_one = 0.65625`); game-level exact binomial (`5W–5D–4L`): **`p_two = 1.0000`** (`p_one = 0.5000`); exact sign-flip pair permutation: `p_one (Loop > Dense) = 0.5000`, `p_one (Dense > Loop) = 0.6875`, **`p_perm_two = 1.0000`**; pentanomial `SPRT(0, 50)` LLR = `-0.000065`.
+  - **Honest Caveat:** With only `7/50` opening pairs (`14/100g`, `SE = 109.01` Elo), H2H #3 is strongly underpowered and statistically indistinguishable from both `0` Elo parity and the indirect `MCTS-256` ladder margin (`2,940.33` vs. `2,892.18` = `+48.15` Elo). Chunks `c2..c5` (`80g`) and H2H #2's final `c6` top-up (`16g`) remain in flight across our `5/5` free Kaggle CPU slots at **`$0.00` Modal spend**.
+
+#### B. Updated `5,478`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`15` Pools, `0` Violations)
+
+Audited in `results/phase16_kaggle_cpu/phase16_cumulative_fide_summary.json` (`2026-12-10T10:01:55Z`, `strict_fide_rules_module = "src/chessfm/eval/match_rules.py"`, `max_plies = 400`, `all_pools_passed = true`):
+- **Exact Additive Formula (`15` pools, `+14g` over Phase 15's `5,464`):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 84 + 14 = 5,478` games (**`2,739W / 2,739B`**, `color_balanced = true`).
+- **Terminations:** **`4,333` checkmates (`79.10%`)**, `706` actual 3-fold repetitions, `155` insufficient material, `149` stalemates, `133` 50-move rule, **`2` genuine `400`-ply caps** (`4,333 + 706 + 155 + 149 + 133 + 2 = 5,478`).
+- **Forensic Audit:** **`0` illegal moves, `0` forced 2-fold draws, `0` forced `hm99` draws, `0` result mismatches, `0` color-balance mismatches**.
+
+---
+
+### 22.2 `INTERP #19` — 48-Head (`6L × 8`) Recurrent Attention-Head Causal Circuit Localization
+
+Opening the recurrent core of `LoopChess-50M` (`6` shared layers × `8` attention heads = **`48` heads** looped across `r = 1..8`), `INTERP #19` (`src/chessfm/interp/interp19.py`, `scripts/run_interp19.py`, `results/phase16_interp19/interp19_summary.json`, `$0.00` local CPU, `386.57 s`) combines (A) **chess-semantic attention routing forensics** on all `N = 200` `bench200` boards (`5` perspective-canonicalized 64×64 chess relations + per-loop Shannon entropy), (B) **all-48 single-head causal zero-ablations and `PLN → Base` activation patches** on `N = 32` `nodes=1` positions scored by verified **`Stockfish 17.1` `depth=12`** (`cp_clip = 1000.0`), and (C) **cumulative top-`k` circuit curves (`k ∈ {1, 2, 4, 8, 12, 16}`)**.
+
+**Verification & Parity Manifest (All Programmatically Asserted `PASSED`):**
+- **Coverage & Integrity:** `48/48` core heads verified (`all_heads_verified = true`), `no_nan_inf = true`, zero model-weight mutation.
+- **FP32 Hook Parity (`atol = 1e-4`):** `base_vs_ref` max abs diff `7.06e-05` (policy) / `1.19e-06` (WDL); vs. Phase 4 `bench200` `.npz` (`N=200`, `R=8`): `Base` `1.14e-05` / `7.15e-07`, `PLN` `1.34e-05` / `9.54e-07` (`passed = true`).
+- **Stage B Baselines (`N = 32`, `nodes=1`):** `Base R=8` `11.22 cp` (`0/32` blunders, `56.25%` SF Top-1, `Brier3 = 0.32923`, `H = 1.295`); `PLN R=8` `14.34 cp` (`1/32` blunders, `56.25%` Top-1, `Brier3 = 0.33082`, `H = 1.304`); `Base ↔ PLN` top-1 agreement `96.88%` (`31/32`).
+
+#### A. Stage A (`N = 200`): Semantic Role Taxonomy, Loop-Depth Entropy & `Base ↔ PLN` Structural Conservation
+
+- **Dominant Semantic Roles Across All `48` Heads:** **`25` `piece_capture`**, **`16` `king_safety`**, **`3` `tactical_ray`**, **`2` `attacker_defender`**, **`2` `self_square`**.
+- **Loop-Depth Attention Entropy (`Base R=8`, `r = 1..8`):** `2.7138 → 2.7569 → 2.7255 → 2.6891 → 2.6489 (min @ r=5) → 2.6557 → 2.6670 → 2.6741` (modest mid-loop focusing followed by late-loop stabilization).
+- **Near-Total Structural Conservation Under PLN (`Base R=8` vs. `PLN R=8`):** Only **`2/48`** heads flip dominant semantic role (`mean ΔH = +0.00096`), and all 48 head rankings preserve Spearman **`ρ = 0.9987` (`p = 1.11e-133`)** overall (`attacker_defender ρ = 0.9983`, `tactical_ray ρ = 0.9974`, `entropy_mean ρ = 0.9955`, `king_safety ρ = 0.9949`, `self_square ρ = 0.9890`, `piece_capture ρ = 0.9881`).
+
+#### B. Stage B (`N = 32`): Circuit Sparsity, Top-5 Indispensable Heads, Layer-1 Hub & Structure–Function Coupling
+
+- **High Circuit Sparsity (Gini Concentration):** Positive CP degradation **`Gini = 0.6757`** (`top-8/48` = `16.7%` of heads account for **`59.52%`** of positive CP impact; `31/48` positive heads; bottom-8 mean `ΔCP = -0.97 cp`). Absolute impacts show matching concentration: **`|ΔCP|` `Gini = 0.6390`** (`top-8 = 57.27%`) and **`|ΔBrier|` `Gini = 0.6473`** (`top-8 = 65.91%`).
+
+| Rank / Layer | Head / Layer | Dominant Semantic Role | Zero-Ablation `ΔCP` `[95% CI]` | `p_two` (`p_holm_48`) | Zero-Ablation `ΔWDL Brier` (`p_two` / `p_holm_48`) | Top-1 Move Flip % | `PLN→Base` Patch `ΔCP` / `ΔBrier` |
+|---|---|---|---:|---:|---:|---:|---:|
+| `#1` (CP) | **`L1H4`** | `piece_capture` | **`+36.91 cp`** `[+0.50, +91.58]` | `0.0938` (`1.000`) | `+0.01837` (`0.0991` / `1.000`) | `31.25%` (`10/32`) | `+0.69` / `-0.00013` |
+| `#2` (CP) | **`L2H2`** | `king_safety` | **`+19.59 cp`** `[+0.75, +44.78]` | `0.0938` (`1.000`) | `+0.01609` (`0.0680` / `1.000`) | `31.25%` (`10/32`) | `0.00` / `-0.00007` |
+| `#3` (CP) | **`L4H2`** | `king_safety` | **`+18.34 cp`** `[+4.03, +36.78]` | **`0.0156`** (`0.750`) | `+0.00007` (`0.9920` / `1.000`) | `25.00%` (`8/32`) | `0.00` / `-0.00086` |
+| `#4` (CP) | **`L4H7`** | `piece_capture` | `+12.38 cp` `[-7.59, +44.72]` | `1.0000` (`1.000`) | `+0.00355` (`0.1968` / `1.000`) | `9.38%` (`3/32`) | `0.00` / `-0.00023` |
+| `#5` (CP) | **`L5H5`** | `piece_capture` | `+12.00 cp` `[-0.56, +32.97]` | `0.2500` (`1.000`) | `+0.00012` (`0.9595` / `1.000`) | `12.50%` (`4/32`) | `0.00` / `-0.00074` |
+| `#1` (Brier) | **`L1H7`** | `attacker_defender` | `+7.16 cp` | `0.2188` (`1.000`) | **`+0.03602`** (**`0.0488`** / `1.000`) | `31.25%` (`10/32`) | `+5.41` / `+0.00193` |
+| `#1` (Flips) | **`L1H3`** | `piece_capture` | `+11.00 cp` | `0.2905` (`1.000`) | `+0.00551` (`0.7121` / `1.000`) | **`43.75%`** (`14/32`) | `0.00` / `+0.00091` |
+| Min `p_holm` | **`L0H1`** | `piece_capture` | `+6.91 cp` | `1.0000` (`1.000`) | `+0.00863` (**`0.0015`** / `0.072`) | `6.25%` (`2/32`) | `0.00` / `-0.00054` |
+
+- **Per-Layer Causal Profile (`Base R=8` Zero Ablation, `8` Heads/Layer):** **`Layer 1` is the primary causal hub** (`mean ΔCP = +7.53 cp`, `max = 36.91 cp`, `mean |ΔBrier| = 0.00905`, `mean flip rate = 18.36%`), followed by `L4` (`+5.48 cp`, `8.20%` flips), `L3` (`+4.29 cp`, `6.64%`), `L2` (`+4.12 cp`, `11.33%`), `L0` (`+2.40 cp`, `0.00678` Brier, `6.64%`), and `L5` (`+2.37 cp`, `5.86%`).
+- **Structure–Function Coupling (`48` Heads):** Sharper (lower-entropy) attention heads are **strongly and significantly more causally indispensable**: `entropy_mean` correlates negatively with **`top1_flip_rate` (`ρ = -0.6258`, `p = 8.33e-07`)**, **`|ΔCP|` (`ρ = -0.3704`, `p = 0.0091`)**, and directionally `|ΔBrier|` (`ρ = -0.2705`, `p = 0.0627`). Among chess-semantic relations, `attacker_defender` enrichment tracks `top1_flip_rate` (`ρ = +0.3309`, `p = 0.0211`), while `piece_capture` tracks `PLN → Base` patch `|ΔCP|` (`ρ = +0.3000`, `p = 0.0378`).
+
+#### C. Stage C (`N = 32`): Cumulative Top-`k` Ablation vs. `PLN → Base` Patching Curves
+
+| Top-`k` Heads | Zero-Ablation `ΔCP` (`p_two`) | Zero-Ablation `ΔBrier` (`p_two`) | Zero-Ablation Flips (`Blund %`) | `PLN→Base` (`by_brier_improv`) `ΔCP` (`p_two`) | `PLN→Base` `ΔBrier` (`p_two`) | `PLN→Base` Flips |
+|---:|---:|---:|---:|---:|---:|---:|
+| `k = 1` | `+36.91 cp` (`0.09375`) | `+0.01837` (`0.09919`) | `10/32` (`12.5%`) | `+6.91 cp` (`1.0000`) | `-0.00120` (`0.1877`) | `1/32` |
+| **`k = 2`** | **`+55.38 cp`** (**`0.01123`**) | **`+0.06328`** (**`0.00370`**) | `15/32` (`18.8%`) | `+6.91 cp` (`1.0000`) | `-0.00213` (**`0.0162`**) | `1/32` |
+| **`k = 4`** | **`+54.09 cp`** (**`0.00757`**) | **`+0.05466`** (**`0.03080`**) | `15/32` (`18.8%`) | `+6.91 cp` (`1.0000`) | `-0.00310` (**`0.0407`**) | `1/32` |
+| **`k = 8`** | **`+70.56 cp`** (**`0.00060`**) | **`+0.03725`** (**`0.03740`**) | `22/32` (`25.0%`) | `+7.59 cp` (`0.5000`) | `-0.00417` (`0.0824`) | `2/32` |
+| **`k = 12`** | **`+57.00 cp`** (**`0.00090`**) | `+0.04778` (`0.05209`) | `23/32` (`18.8%`) | `+0.69 cp` (`1.0000`) | `-0.00363` (`0.1867`) | `1/32` |
+| **`k = 16`** | **`+73.56 cp`** (**`0.00010`**) | **`+0.07689`** (**`0.00410`**) | `26/32` (`21.9%`) | `+0.69 cp` (`1.0000`) | `-0.00308` (`0.3273`) | `1/32` |
+
+- **Honest Nulls & Caveats (`INTERP #19`):**
+  1. **48-Way Multiplicity at `N = 32`:** While cumulative ablations (`k >= 2`, `p = 0.0112 → 0.00010`), Gini concentration (`0.6757`), entropy–flip coupling (`ρ = -0.6258`, `p = 8.33e-07`), and `Base ↔ PLN` routing conservation (`ρ = 0.9987`, `p = 1.11e-133`) are decisively significant, **`0/48` individual single-head zero-ablations survive 48-way Holm-Bonferroni (`p_holm < 0.05`)** at `N = 32` (`L4H2` CP raw `p=0.0156 → p_holm=0.750`; `L0H1` Brier raw `p=0.0015 → p_holm=0.072`).
+  2. **Single-Head `PLN → Base` Patching Null:** Patching any individual head (`43/48` heads produce `0.0 cp` change; `0/48` Holm-significant) or top-`k` (`k = 1..16`) head bundle from `PLN R=8` into `Base R=8` leaves `ΔCP` statistically null (`p >= 0.25`) and yields only small, non-monotonic WDL Brier shifts — **corroborating `INTERP #17`'s full-stack co-adaptation verdict at individual attention-head granularity**.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp19.py --sf-bin <path_to_stockfish_17.1> --threads 2 --sf-depth 12
+  venv/bin/python -m pytest tests/test_interp19.py
+  ```
+
+---
+
+### 22.3 `INTERP #20` — 424-Game Forensic PGN Non-Transitivity & Blunder-Anatomy Autopsy
+
+Why did `LoopChess-50M-PLN (R=12)` lead `Base LoopChess-50M (R=8)` by `+73.36` Elo on Stockfish 17.1 `2400–3000` ladders at `MCTS-64` (`2,681.83` vs. `2,608.47`) yet tie dead-even in direct Strict-FIDE `MCTS-64` H2H #2 (`34W–15D–35L`, `ΔElo = -4.14`, `p_perm_two = 1.0000`), whereas `Dense scale_50m` beat `Base R=8` transitively across **both** SF ladders (`+133.99` Elo) and direct `100g` H2H #1 (`+138.99` Elo, `p_perm_two = 0.000070`)? `INTERP #20` (`src/chessfm/interp/interp20.py`, `scripts/run_interp20.py`, `results/phase16_interp20/interp20_summary.json`, `$0.00` local CPU, `325.76 s`) replays all **`424` games across `5` pools** (`344` core 4-pool games + `80g` `Dense-58M` SF comparator) and evaluates all **`46,637` unique non-terminal FENs** live with verified **`Stockfish 17.1` `depth=10`** (`zero_missing_fens = true`, `zero_nan_inf = true`, `zero_forbidden_paths = true`).
+
+#### A. Five-Pool Structural, Move-Quality & Conversion Autopsy (`424` Games, `46,637` Unique FENs)
+
+| Pool (`Focus` vs. `Opponent`) | Games | W–D–L (`Score %`) | Mean Plies (`CM %` · `EG %`) | Focus ACPL All / Contested (`B150 %`) | Opp ACPL All / Contested (`B150 %`) | Focus `>=+200cp` Conv (`EG Conv`) | Opp `>=+200cp` Conv | 1st Decisive `150cp` Blunder (`F / O`, `p_two`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| **`h2h_pln_vs_base`** (`PLN` vs. `Base`) | `84` | `34–15–35` (`49.40%`) | `116.13` (`82.1%` · `95.2%`) | `35.16` / **`33.41`** (`3.89%`) | `34.50` / **`33.67`** (`4.31%`) | **`70.83%`** (`34/48` · `82.05%`) | **`70.00%`** (`35/50`) | `33 / 32` (`1.0000`) |
+| **`h2h_loop_vs_dense`** (`Base` vs. `Dense`) | `100` | `23–16–61` (`31.00%`) | `111.39` (`84.0%` · `93.0%`) | `35.80` / **`34.55`** (`4.52%`) | `30.91` / **`30.30`** (`3.37%`) | **`46.94%`** (`23/49` · `75.86%`) | **`82.43%`** (`61/74`) | `40 / 32` (`0.4096`) |
+| `sf_base_r8` (`Base` vs. `SF 2400–3000`) | `80` | `26–13–41` (`40.62%`) | `122.05` (`83.8%` · `90.0%`) | `31.09` / `30.82` (`3.53%`) | `28.91` / `30.53` (`3.48%`) | `63.41%` (`26/41` · `77.78%`) | `89.13%` (`41/46`) | `27 / 22` (`0.5682`) |
+| `sf_pln_r12` (`PLN` vs. `SF 2400–3000`) | `80` | `34–9–37` (`48.12%`) | `122.95` (`88.8%` · `85.0%`) | `31.61` / `30.70` (`3.44%`) | `30.89` / `31.33` (`3.82%`) | `72.34%` (`34/47` · `89.29%`) | `82.22%` (`37/45`) | `22 / 24` (`0.8830`) |
+| `sf_dense_58m` (`Dense` vs. `SF 2400–3000`) | `80` | `37–13–30` (`54.38%`) | `122.66` (`83.8%` · `88.8%`) | `29.56` / `29.35` (`2.83%`) | `30.56` / `30.99` (`3.25%`) | `77.08%` (`37/48` · `87.88%`) | `85.71%` (`30/35`) | `19 / 24` (`0.5424`) |
+
+#### B. Pre-Registered 12-Contrast Holm-Bonferroni Audit & Transitivity Wald Tests
+
+| Pre-Registered Forensic Contrast | Estimate / Rates | Raw `p_two` | **`p_holm` (`m = 12`)** | Verdict |
+|---|---|---:|---:|---|
+| **`SF 2400` opp contested `>=150cp` blunder rate (`PLN` vs. `Base`)** | **`10.23%`** vs. **`4.09%`** (`2.50×`; `2.37×` vs. H2H #2 Base `4.31%`) | **`3.95e-05`** | **`0.000474`** | **HOLM-SIG (`H3` Supported)** |
+| **`H2H #1` `>=+200cp` conversion (`Base R=8` vs. `Dense-58M`)** | **`46.94%`** (`23/49`) vs. **`82.43%`** (`61/74`, `-35.49 pp`) | **`5.77e-05`** | **`0.000635`** | **HOLM-SIG (Transitive Control)** |
+| **`H2H #1` contested ACPL (`Base R=8 − Dense-58M`)** | **`+8.32 cp`** `[+4.60, +12.39]` | **`1.00e-04`** | **`0.001000`** | **HOLM-SIG (Transitive Control)** |
+| `SF 2400` paired score (`PLN R=12 − Base R=8`) | `+5.0 pts` (`20.0/20` vs. `15.0/20` = **`83.3%`** of total `+6.0` gap) | **`0.03125`** *(Fisher `0.0083`)* | `0.28125` | Raw-sig (`H0` Leverage) |
+| `SF` endgame `>=+200cp` conversion (`PLN` vs. `Base`) | `89.29%` (`25/28`) vs. `77.78%` (`21/27`, `+11.51 pp`) | `0.2955` | `1.0000` | Directional, n.s. |
+| `H2H #2` SF-shared (`9` op) vs. disjoint (`33` op) openings | `38.89%` (`7.0/18`) vs. `52.27%` (`34.5/66`, `-13.38 pp`) | `0.3736` | `1.0000` | **`H2` Falsified** (wrong sign) |
+| `H2H #1` 1st decisive `150cp` blunder (`Base` vs. `Dense`) | `40` vs. `32` (`55.56%`) | `0.4096` | `1.0000` | Directional, n.s. |
+| `SF` overall `>=+200cp` conversion (`PLN` vs. `Base`) | `72.34%` (`34/47`) vs. `63.41%` (`26/41`, `+8.93 pp`) | `0.4918` | `1.0000` | Directional, n.s. |
+| `SF` ladders contested ACPL (`PLN − Base`) | `-1.47 cp` `[-6.40, +3.24]` | `0.5484` | `1.0000` | Null parity |
+| `H2H #2` contested ACPL (`PLN − Base`) | `-0.47 cp` `[-4.38, +3.40]` | `0.8134` | `1.0000` | **Exact mirror parity** |
+| `H2H #2` `>=+200cp` conversion (`PLN` vs. `Base`) | `70.83%` (`34/48`) vs. `70.00%` (`35/50`, `+0.83 pp`) | `1.0000` | `1.0000` | **Exact mirror parity** |
+| `H2H #2` 1st decisive `150cp` blunder (`PLN` vs. `Base`) | `33` vs. `32` (`50.77%`) | `1.0000` | `1.0000` | **Exact mirror parity** |
+
+- **Direct-vs-Indirect Transitivity Wald Tests:**
+  - **`PLN R=12` vs. `Base R=8`:** Indirect SF `+73.36` (`SE = 50.94`) vs. Direct H2H #2 `-4.14` (`SE = 38.92`) → Discrepancy **`-77.50` Elo (`SE = 64.11`, `z = -1.2089`, `p_two = 0.2267`)** — **NOT statistically non-transitive**!
+  - **`Dense-58M` vs. `Base R=8` (Control):** Indirect SF `+133.99` (`SE = 48.35`) vs. Direct H2H #1 `+138.99` (`SE = 33.33`) → Discrepancy **`+5.00` Elo (`SE = 58.72`, `z = +0.0851`, `p_two = 0.9321`)** — textbook transitivity.
+
+#### C. Four-Hypothesis Synthesis & Honest Caveats
+
+1. **Resolution of the Non-Transitivity Puzzle (`H0` + `H3` Supported, `H2` Falsified):** There is no mysterious cyclic rock-paper-scissors pathology between `PLN R=12` and `Base R=8`. Instead, two clean mechanisms explain the entire `+73.36` vs. `-4.14` Elo apparent gap:
+   - **`H0` (Finite-Sample Variance + `SF 2400` Single-Anchor Leverage):** The indirect-vs-direct discrepancy is well within sampling noise (`z = -1.21`, `p_two = 0.2267`), and **`83.3%` (`+5.0 / +6.0` points)** of `PLN`'s entire SF-ladder score margin over `Base` comes from a single `20/20` sweep on `SF 2400` (while `Base` beats `PLN` `14.0` vs. `12.0` on `SF 2600`; leave-one-opening-out gap spans `54.25` Elo `[+47.46, +101.71]`).
+   - **`H3` (Opponent Blunder-Regime Asymmetry, Holm-Significant `p_holm = 0.000474`):** On `SF 2400`, Stockfish committed contested `>=150 cp` blunders at **`10.23%`** against `PLN R=12` vs. **`4.09%`** against `Base R=8` (`p_two = 3.95e-05`) — **`2.37×`** higher than `Base R=8`'s `4.31%` contested blunder rate in H2H #2. Once placed against a mirror-strength opponent that stops handing out `10%` blunders, `PLN` and `Base` perform identically across contested ACPL (`33.41` vs. `33.67`, `p = 0.813`), winning conversion (`70.83%` vs. `70.00%`, `p = 1.0`), first decisive blunders (`33` vs. `32`, `p = 1.0`), and bimodal `WW`/`LL` sweeps (`9` vs. `9` pairs, plies `p = 0.761`, endgame reach `p = 1.0`).
+   - **`H1` Transitivity Control Confirms Why `Dense-58M` Wins Transitively:** Unlike `PLN vs Base`, `Dense-58M` leads `Base R=8` across **all 4 SF anchors** (`+3.5 / +2.0 / +5.0 / +0.5` pts) and crushes `Base R=8` in H2H #1 via **Holm-significant advantages in both contested move accuracy (`-8.32 cp` ACPL, `p_holm = 0.0010`) and winning conversion (`82.43%` vs. `46.94%`, `+35.49 pp`, `p_holm = 0.000635`)**.
+   - **`H2` Falsified:** Opening-book reuse did not inflate `PLN`; `PLN` actually scored *lower* on the `9` SF-shared openings (`38.89%`) than on the `33` disjoint H2H #2 openings (`52.27%`, `p = 0.374`).
+- **Honest Caveats:** `H2H #2` covers `84/100g` (`c6` `16g` top-up still running); Stockfish evaluation depth is `depth=10` (chosen to score all `46,637` unique non-terminal FENs cleanly in `325.76 s` on `$0` local CPU); and the `SF 2400` opponent blunder-rate spike (`10.23%` vs. `4.09%`) combines both stochastic UCI `LimitStrength` variance over `20` games and position-dependent tactical sharpness induced by `PLN`'s lines.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp20.py --sf-bin <path_to_stockfish_17.1> --sf-depth 10 --threads 2 --include-dense-sf
+  venv/bin/python -m pytest tests/test_interp20.py
+  ```
+
+
 
 
