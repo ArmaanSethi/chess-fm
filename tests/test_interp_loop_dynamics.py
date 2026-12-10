@@ -163,8 +163,8 @@ def test_interp_public_exports_all_116():
         "wilson_proportion_ci",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 116
-    assert len(set(exports)) == 116
+    assert len(exports) == 136
+    assert len(set(exports)) == 136
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     for name in exports:
