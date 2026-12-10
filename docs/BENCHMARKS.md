@@ -2805,4 +2805,86 @@ Why did Random-Gated Procrustes (`M2`: `+66.82` Elo, `SPRT = +5.06`) match/edge 
   venv/bin/python -m pytest tests/test_interp25.py
   ```
 
+---
+
+## 26. Phase 20: Live `200/200g` 50M Plato's Key Autopsy (`+333.48` Elo Specificity), `84g` `H2H-256 #3` Pooled Closure, Universal `5/5` Tactical Motifs, Global `d_plat` Falsification → Localized `d_plat_move_sq` `3.125×` Pareto & `0.7039` AUROC Grafted Policy-Rejection Oracle (`INTERP #26`–`#28`, `6,262` Strict-FIDE Games)
+
+### 26.1 `INTERP #26` — Live `200/200g` 50M Plato's Key `SF 17.1 d=10` Autopsy & `84g` `H2H-256 #3` Pooled Closure
+
+Audited in `results/phase20_interp26/interp26_summary.json` (`$0.00` local CPU, `107.11 s`, `2` workers): replays all **`200` Strict-FIDE `400`-ply games (`15,166` plies, `1,777` overrides, `15,021` unique non-terminal FEN4s evaluated on `Stockfish 17.1` `depth=10`, `0` missing FENs, `0` `claim_draw=True`, `all_alignment_checks_passed = true`, `hygiene_passed = true`)** of same-scale zero-gradient Plato's Key (`Dense-58M L12 → Loop-50M r4`, `Linear α = 0.6`, `100%` trigger rate, `‖RᵀR − I‖_F = 9.07e-14`, `0` FEN4 overlap), alongside the **`84g` (`42/50` pairs, `c1..c5`)** pooled closure of Direct PUCT `MCTS-256` H2H #3.
+
+#### A. Live `200g` 50M Plato's Key H2H & Cross-Scale `1M → 50M` Specificity Amplification
+
+| Scale & Match (`nodes=1`, Strict-FIDE `400`-Ply, `100g` Each) | W-D-L (`Arm A`) | Score (`%`) | Paired BT `ΔElo [95% CI]` | Pair Perm `p_two` | `SPRT (0,50)` LLR | Overrides (`Rate`) | Mean `ΔCP_override` `[95% CI]` | `150 cp` Net (`R/C`, Coll `%`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **50M M1: `ZG-1A` Procrustes (`Lin α=0.6`)** | `31–51–18` | **`56.5%`** | **`+45.42`** `[-3.47, +92.55]` | `0.0852` | `+1.7685` | `487` (`11.72%`) | `+4.74 cp` `[-2.73, +12.14]` | **`+11`** (`27/16`, **`3.55%`**) |
+| **50M M2: 3-Seed Haar Ctrl (`Lin α=0.6`)** | `4–24–72` | `16.0%` | **`-288.06`** `[-372.25, -224.97]` | `<= 0.0001` | **`-7.3574` (H0)** | `1,290` (`37.77%`) | **`-47.44 cp`** `[-55.25, -39.59]` | **`-140`** (`36/176`, `14.33%`) |
+| **50M Specificity Gap (`M1 − M2`)** | — | **`+40.5 pp`** | **`+333.48` Elo** | — | — | `3.22×` fewer ov. | **`+52.18 cp`** `[+41.78, +62.77]` | Coll. Fisher **`p <= 2.0e-11`** |
+| *Ref 1M: Entropy-Procrustes vs. Haar (`§25.1`)* | `35–44–21` / `23–30–47` | `57.0%` / `38.0%` | `+48.96` vs. `-85.04` (**`+134.00`**) | `0.00105` | `+1.69` / `-4.81` | `599` / `1,004` | `+15.23` vs. `-24.32` (**`+39.55 cp`**) | `6.52%` vs. `11.89%` |
+| *Ref 1M: Random-Procrustes vs. Haar (`§25.1`)* | `34–51–15` / `23–30–47` | `59.5%` / `38.0%` | `+66.82` vs. `-85.04` (**`+151.86`**) | `0.00033` | `+5.06` / `-4.81` | `447` / `1,004` | `+18.75` vs. `-24.32` (**`+43.07 cp`**) | `6.42%` vs. `11.89%` |
+
+- **Scale Amplification (`1M → 50M`):** Scaling recipient capacity `44×` (`1M → 50M`) amplifies the live Procrustes−Haar specificity gap by **`2.20×` (vs. 1M Random `+151.86`) to `2.49×` (vs. 1M Entropy `+134.00`)** to **`+333.48` Elo** (`+199.48` / `+181.62` Elo amplification), driven by catastrophic Haar collapse at 50M (`-288.06` Elo, `-61,194 cp` total) while aligned Procrustes maintains `+45.42` Elo (`+2,309 cp` total, contested ACPL `38.08` vs. `41.81 cp` = `-3.73 cp`, `300 cp` rescue `100.0%` [`9/9`] vs. Haar `54.5%` [`6/11`], Fisher `p_two = 0.0379`).
+- **Pre-Registered 6-Contrast Holm Suite (`C1`–`C6`, `m = 6`):** **`3/6` contrasts survive 6-way Holm (`p_two_holm <= 0.00060`)**: `C2` (`M2` Haar harm `-47.44 cp`, `p_two_holm <= 0.00060`), `C3` (`M1 − M2` override gap `+52.18 cp`, `p_two_holm <= 0.00060`; opening-pair `+56.34 cp`), and `C5` (`M1 − M2` contested `>=150 cp` blunder gap `-6.28 pp`, `p_two_holm <= 0.00060`, ply Fisher `p <= 2.3e-10`). Honest caveats: standalone `C1` (`M1 ΔCP_override = +4.74 cp`, `p_two = 0.2117`, `p_holm = 0.4234`), `C4` (`M1` paired contested ACPL `-3.77 cp`, raw `p_one = 0.0252`, `p_two = 0.0514`, `p_holm = 0.1542`), and `C6` (`Q4` high-entropy `+3.91 cp`, `p_two = 0.4088`, `p_holm = 0.4234`) are directional/non-significant after 6-way Holm.
+
+#### B. `84g` (`42/50` Pairs, `c1..c5`) Direct PUCT `MCTS-256` H2H #3 Pooled Closure & `6,262`-Game Strict-FIDE Ledger (`18` Pools)
+
+- **`H2H-256 #3` Pooled Closure (`c1..c5`, `84g` / `42` Pairs):** Harvesting `c5` (`+20g`, `10` pairs `[40..49]`: `2W–7D–11L = 5.5/20 = 27.5%`, `13` CM, `7` actual 3-fold, `ΔElo = -168.40`) brings `LoopChess-50M (R=8)` vs. `Dense scale_50m (58.2M)` at `MCTS-256` PUCT to **`15W–33D–36L` (`31.5/84 = 37.50%`)**, pentanomial **`{LL:7, LD:16, WL_DD:13, WD:3, WW:3}`**, paired BT **`ΔElo = -88.74 [-149.16, -29.02]` (`SE = 30.96`)**, opening-pair permutation **`p_two = 0.00790`**, game binomial **`p_two = 0.00460`**, and **`SPRT (0, 50) LLR = -4.8809` (`H0_accepted` at `α = β = 0.01`)** — decisively closing the `MCTS-256` direct H2H hypothesis in favor of `Dense-58M` (`16g` / `8` wall-guarded pairs remain if full `100g` symmetry is desired).
+- **`6,262`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`18` Pools, `$0.00` Modal):** Adding `+220` Phase 20 games (`+200g` Pool 18 50M Plato's Key H2H [`125` CM, `66` 3-fold, `6` insuff. mat., `3` stalemate] + `+20g` Pool 15 `H2H-256 #3 c5` [`13` CM, `7` 3-fold]):
+  - **Additive Formula (`18` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 = 6,262` games (**`3,131W / 3,131B`**, exact color balance).
+  - **Terminations:** **`4,831` checkmates (`77.15%`)**, `951` actual 3-fold repetitions, `176` stalemates, `169` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`4,831 + 951 + 176 + 169 + 133 + 2 = 6,262`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+
+---
+
+### 26.2 `INTERP #27` — Global `d_plat` Blunder-Oracle Falsification & Universal `5/5` Tactical Motif Autopsy
+
+Audited in `results/phase20_interp27/interp27_summary.json` (`$0.00` local CPU, `hygiene_passed = true`) across `500` unique 50M FEN4s (`400` 1M FEN4s) and all **`3,827` live overrides (`1,777` 50M + `2,050` 1M)**:
+
+- **Honest Falsification of Global Board-Averaged `d_plat`:** Averaging Platonic latent disagreement across all `64` squares (`d_plat_global`) is **no better than chance** as a pre-move blunder oracle: `50M >=100 cp` (`47/500 = 9.4%`) AUROC **`0.4772`** (significantly *below* `policy_entropy` `0.6069`, `Δ = -0.1297`, `p_two = 0.0210`; `d_haar = 0.5077`); `50M >=150 cp` (`21/500`) AUROC `0.4820` vs. entropy `0.5558`; `1M >=100 cp` (`46/400`) AUROC `0.5278` vs. entropy `0.5784`; `1M >=150 cp` (`22/400`) AUROC `0.4643` vs. entropy `0.6139`. On the 50M gating Pareto curve, `d_plat_global` collapses to **`-135 cp`** at `30%` budget and **`-422 cp`** at `50%` budget.
+- **Universal `5/5` Tactical Motif Autopsy (`3,827` Overrides):** Across all **`5/5` chess motifs** at both **`50M` (`1,777` overrides)** and **`1M` (`2,050` overrides)**, Procrustes outperforms Haar on mean `ΔCP_override` with largest margins on acute tactics:
+
+| Chess Motif (`5/5` Positive at Both Scales) | 50M Procr. `ΔCP` (`n`) | 50M Haar `ΔCP` (`n`) | **50M Gap `Procr − Haar`** | 1M Procr. `ΔCP` (`n`) | 1M Haar `ΔCP` (`n`) | **1M Gap `Procr − Haar`** |
+|---|---:|---:|---:|---:|---:|---:|
+| **Tactical Capture** | `+9.15 cp` (`33`) | `-88.32 cp` (`130`) | **`+97.47 cp`** | `+30.78 cp` (`137`) | `-45.24 cp` (`102`) | **`+76.02 cp`** |
+| **Hanging / Winning Capture** | `-12.85 cp` (`33`) | `-101.81 cp` (`123`) | **`+88.96 cp`** | `+22.88 cp` (`58`) | `-39.48 cp` (`52`) | **`+62.36 cp`** |
+| **Mate / Forcing Check** | `+11.84 cp` (`120`) | `-51.25 cp` (`300`) | **`+63.09 cp`** | `+18.35 cp` (`204`) | `-14.28 cp` (`142`) | **`+32.63 cp`** |
+| **Quiet Positional** | `+7.20 cp` (`167`) | `-32.10 cp` (`541`) | **`+39.30 cp`** | `+22.44 cp` (`347`) | `-32.01 cp` (`381`) | **`+54.45 cp`** |
+| **Endgame Conversion** | `-1.43 cp` (`134`) | `-22.69 cp` (`196`) | **`+21.26 cp`** | `+1.43 cp` (`300`) | `-10.78 cp` (`327`) | **`+12.21 cp`** |
+
+---
+
+### 26.3 `INTERP #28` — Localization Rescue: `d_plat_move_sq` `3.125×` Pareto & `0.7039` AUROC Grafted Policy-Rejection Oracle
+
+Diagnosing *why* `d_plat_global` failed in `INTERP #27` (spatial dilution across ~62 irrelevant squares), `INTERP #28` (`results/phase20_interp28/interp28_summary.json`, `$0.00` local CPU, `38.71 s`, `hygiene_passed = true`) evaluates **square-localized Platonic disagreement (`d_plat_move_sq` on native move's origin+destination squares)** and **grafted policy-head divergence (`kl_graft_native`, `js_graft_native`, `graft_reject_prob`)** on the exact same `500` (50M) and `400` (1M) positions:
+
+#### A. Blunder-Oracle AUROC Rescue (`INTERP #27 → #28`)
+
+| Signal | `50M >=100 cp` (`n=47`) AUROC `[95% CI]` | `50M >=150 cp` (`n=21`) AUROC `[95% CI]` | `1M >=100 cp` (`n=46`) AUROC `[95% CI]` | `1M >=150 cp` (`n=22`) AUROC `[95% CI]` | Key Paired Contrast (`p_two`) |
+|---|---:|---:|---:|---:|---|
+| `d_plat_global` *(INTERP #27)* | `0.4772` `[0.394, 0.560]` | `0.4820` `[0.357, 0.610]` | `0.5278` `[0.441, 0.607]` | `0.4643` `[0.350, 0.583]` | Falsified (`<= 0.53` everywhere) |
+| `kl_haar_native` *(Ctrl)* | `0.5323` `[0.455, 0.607]` | `0.6044` `[0.496, 0.710]` | `0.5481` `[0.471, 0.627]` | `0.5023` `[0.392, 0.616]` | Negative control |
+| `policy_entropy` *(Baseline)* | `0.6069` `[0.528, 0.681]` | `0.5558` `[0.456, 0.655]` | `0.5784` `[0.503, 0.654]` | `0.6139` `[0.502, 0.725]` | Standard single-model baseline |
+| **`d_plat_move_sq`** *(Localized)* | `0.5628` `[0.480, 0.646]` | **`0.6105`** `[0.494, 0.731]` | `0.5250` `[0.436, 0.614]` | `0.5139` `[0.375, 0.652]` | **Best `50M >=150 cp` (`+0.1285` vs. global)** |
+| **`js_graft_native`** | `0.6329` `[0.555, 0.705]` | `0.5999` `[0.496, 0.698]` | `0.6395` `[0.553, 0.720]` | `0.6419` `[0.527, 0.748]` | `50M 100cp` vs. Haar `p_two = 0.0460` |
+| **`graft_reject_prob`** *(Best Oracle)* | **`0.6349`** `[0.557, 0.710]` | `0.5898` `[0.497, 0.682]` | **`0.7039`** `[0.632, 0.775]` | **`0.6953`** `[0.585, 0.799]` | **`1M 100cp`: `+0.1256` vs. entropy (`p_two <= 0.0010`), `+0.1558` vs. Haar (`p_two <= 0.0040`); `1M 150cp` vs. Haar `p_two <= 0.0030`** |
+
+#### B. 50M Gating Pareto Frontier (`N = 500`, Full `100%` Call Gain = `+136 cp`, `+1` Net `150 cp`)
+
+| Donor Call Budget | **`d_plat_move_sq`** Total `ΔCP` (`Mult`, Net `150cp`) | `d_plat_global` Total `ΔCP` | `policy_entropy` Total `ΔCP` | `graft_reject_prob` Total `ΔCP` | Random Expected `ΔCP` |
+|---:|---:|---:|---:|---:|---:|
+| **`10%` (`50` calls)** | `+41 cp` (`0.301×`, `0`) | `+61 cp` | `-52 cp` | `-111 cp` | `+13.6 cp` |
+| **`20%` (`100` calls)** | **`+66 cp`** (`0.485×`, `0`) | `+17 cp` | `-49 cp` | `-90 cp` | `+27.2 cp` |
+| **`30%` (`150` calls)** | **`+425 cp` (`3.125×` full, `+2` net)** | `-135 cp` | `-137 cp` | `-138 cp` | `+40.8 cp` |
+| **`50%` (`250` calls)** | **`+421 cp` (`3.096×` full, `+2` net)** | `-422 cp` | `-210 cp` | `+164 cp` | `+68.0 cp` |
+| **`100%` (`500` calls)** | `+136 cp` (`1.000×`, `+1` net) | `+136 cp` | `+136 cp` | `+136 cp` | `+136.0 cp` |
+
+- **Mechanistic Takeaway:** Spatial localization (`d_plat_move_sq`) rescues Platonic disagreement from global dilution — at just **`30%` donor-call budget (`70%` compute saved)**, `d_plat_move_sq` achieves **`+425 cp` (`3.125×` the `+136 cp` full-gating gain, `+2` net `>=150 cp` rescues)** by pruning collateral-damage calls, whereas both `policy_entropy` (`-137 cp`) and `d_plat_global` (`-135 cp`) are strongly negative. Meanwhile, for standalone blunder detection, **`graft_reject_prob`** (probability mass shifted away from native's chosen move after grafting) delivers **`0.7039` AUROC (`AUPRC 0.2922` vs. `0.115` base rate)** on 1M (`+0.1256` over entropy, `p_two <= 0.0010`; `+0.1558` over Haar, `p_two <= 0.0040`) and `0.6349` on 50M (`>=100 cp`).
+- **Honest Caveats (`INTERP #28`):** On `50M`, paired AUROC gains of `graft_reject_prob` / `d_plat_move_sq` over `policy_entropy` are directional (`+0.028` to `+0.055`, `p_two >= 0.275`) due to `n = 47` / `n = 21` blunder counts; and `graft_reject_prob` requires evaluating the donor+graft forward pass (so it is a post-graft safety filter / selective acceptance rule rather than a donor-free pre-filter, whereas `d_plat_move_sq` gates donor application at `30%` budget).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp26.py --output-dir results/phase20_interp26
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp27.py --output-dir results/phase20_interp27
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp28.py --output-dir results/phase20_interp28
+  ```
+
+
 
