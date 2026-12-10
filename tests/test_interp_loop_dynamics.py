@@ -225,14 +225,92 @@ def test_interp_public_exports_all_116():
         "verify_no_forbidden_paths",
         "wald_discrepancy_test",
     }
+    expected_interp21 = {
+        "CBMatchSpec",
+        "CONTESTED_EVAL_CAP_CP",
+        "CounterfactualMCTSRow",
+        "DepthSensitivityRow",
+        "Loop1MInferenceRow",
+        "PHASE5_LOGGED_CB_ESC_M1",
+        "PHASE5_LOGGED_CB_ESC_M2",
+        "PHASE5_LOGGED_CB_ESC_M3",
+        "PHASE5_LOGGED_P_RAND_M1",
+        "PHASE5_LOGGED_P_RAND_M2",
+        "PHASE5_MATCH_SPECS",
+        "PRIMARY_BLUNDER_THRESHOLDS_CP",
+        "ParsedCBGame",
+        "PlyMicroRecord",
+        "TAU_30_PREREG",
+        "build_ply_micro_records",
+        "collect_unique_pre_move_fens",
+        "collect_unique_sf_fens",
+        "compute_counterfactual_mcts_rescue",
+        "compute_depth_sensitivity_agreement",
+        "compute_monitor_micro_stats",
+        "compute_rescue_micro_stats",
+        "parse_phase5_cb_pgn_file",
+        "parse_phase5_cb_pgn_stream",
+        "predict_zero_fit_competing_risks",
+        "run_interp21_microaudit",
+        "summarize_match_macro",
+        "verify_subset_macro_representativeness",
+    }
+    expected_interp22 = {
+        "CheckpointSpec",
+        "K4_CANONICAL_REGIMES",
+        "ORTHO_TOL_STRICT",
+        "StratifiedBoardSplit",
+        "analyze_regime_trajectory_geometry",
+        "bootstrap_mean_ci",
+        "classify_trajectory_geometry_regime",
+        "compute_cp_loss_deltas",
+        "compute_jacobian_spectrum_and_horizon",
+        "decode_legal_top1_uci",
+        "default_checkpoint_specs",
+        "discover_local_checkpoints",
+        "encode_fens_and_masks",
+        "evaluate_pairwise_regime_alignment",
+        "extract_model_trajectory_states",
+        "load_checkpoint_from_spec",
+        "make_disjoint_fen_split",
+        "paired_permutation_mean_diff_test",
+        "run_loop_order_perturbation_suite",
+        "run_loop_skip_ablation",
+        "stratify_quiet_vs_sharp_positions",
+        "two_sample_permutation_diff_test",
+    }
+    expected_interp23 = {
+        "TRACKED_LOCALIZATION_FIELDS",
+        "TRACKED_METRIC_FIELDS",
+        "VALID_SOURCE_TYPES",
+        "VALID_TRACKS",
+        "build_interp23_summary",
+        "build_track_comparison_row",
+        "compute_efficiency_ratios",
+        "compute_mar50_from_cp_losses",
+        "compute_pln_r12_bench200_cp_losses",
+        "extract_harmonized_rows_from_repo",
+        "make_derived_ref",
+        "make_doc_ref",
+        "make_raw_ref",
+        "make_unmeasured_ref",
+        "parse_benchmarks_md_section32",
+        "parse_nominal_param_string",
+        "render_markdown_comparison_table",
+        "resolve_json_key_path",
+        "validate_traceability_manifest",
+    }
     exports = interp_pkg.__all__
-    assert len(exports) == 193
-    assert len(set(exports)) == 193
+    assert len(exports) == 262
+    assert len(set(exports)) == 262
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     assert expected_interp18.issubset(set(exports))
     assert expected_interp19.issubset(set(exports))
     assert expected_interp20.issubset(set(exports))
+    assert expected_interp21.issubset(set(exports))
+    assert expected_interp22.issubset(set(exports))
+    assert expected_interp23.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"
