@@ -323,9 +323,33 @@ def test_interp_public_exports_all_116():
         "run_interp24b_mcts256_autopsy",
         "verify_no_nan_inf",
     }
+    expected_interp25 = {
+        "ArmRole",
+        "DEFAULT_INTERP18A_STATIC",
+        "MATCH_1_ID",
+        "MATCH_2_ID",
+        "MATCH_3_ID",
+        "MATCH_META",
+        "MATCH_ORDER",
+        "PlatosParsedGame",
+        "PlatosPlyRecord",
+        "PlyTelemetryRow",
+        "TAU_H_CALIB",
+        "build_compact_interp25_summary",
+        "build_match_ply_records",
+        "compute_cross_match_override_contrasts",
+        "compute_match2_entropy_stratification",
+        "compute_match_full_game_autopsy",
+        "compute_match_override_anatomy",
+        "compute_override_anatomy_block",
+        "compute_preregistered_holm_suite",
+        "compute_static_to_live_reconciliation",
+        "parse_match_pgn_and_telemetry",
+        "run_interp25_autopsy",
+    }
     exports = interp_pkg.__all__
-    assert len(exports) == 283
-    assert len(set(exports)) == 283
+    assert len(exports) == 305
+    assert len(set(exports)) == 305
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     assert expected_interp18.issubset(set(exports))
@@ -335,6 +359,7 @@ def test_interp_public_exports_all_116():
     assert expected_interp22.issubset(set(exports))
     assert expected_interp23.issubset(set(exports))
     assert expected_interp24.issubset(set(exports))
+    assert expected_interp25.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"

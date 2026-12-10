@@ -2712,3 +2712,97 @@ To close **Gap G5**, `INTERP #24B` (`results/phase18_interp24/interp24_summary.j
   venv/bin/python -m pytest tests/test_interp24.py
   ```
 
+---
+
+## 25. Phase 19: Live `300/300g` Zero-Gradient Plato's Key 1M H2H (`+66.82` Elo, `SPRT = +5.06` H1, `+151.86` Elo vs. Haar), `INTERP #25` Move-by-Move Override & Natural Logit-Margin Self-Gating Autopsy (Closing NeurIPS Gap G3), `64/100g` `H2H-256 #3` (`SPRT = -3.00` H0 Crossed), & `6,042`-Game Strict-FIDE Milestone
+
+### 25.1 Live Strict-FIDE `400`-Ply Harvests: Sealed `300/300g` `INTERP #22A` Zero-Gradient Plato's Key 1M H2H, `64/100g` Direct PUCT `MCTS-256` H2H #3 & `6,042`-Game Cumulative Ledger (`17` Pools)
+
+#### A. Sealed `300/300g` `INTERP #22A` Live Zero-Gradient Plato's Key `1M` H2H (`scale_50m:L12 → loop_1m:r8`, `nodes=1`)
+
+Audited via independent move-by-move PGN, per-ply JSONL telemetry, and `.npz` orthogonality replay (`results/phase19_kaggle_cpu/interp22a_platos_key_1m_h2h_audit.json`, `2026-12-10T17:09:19Z`, status `COMPLETE_300G_STRICT_FIDE_400PLY_SEALED`): **`300/300` Strict-FIDE `400`-ply games across `3 × 100g` color-balanced matches (`150W / 150B`, `50` canonical disjoint opening pairs per match, `24,213` total plies == `24,213` telemetry rows, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` max-ply caps, `0` entropy-gate mismatches, `0` untriggered overrides, `0` `claim_draw=True`, `all_checks_passed = true`)**. The frozen float64 semi-orthogonal Procrustes key (`512 × 128`, scale `6.7096`, `SLERP α = 0.4`, calibrated entropy threshold `τ_H = 1.480528`, fit `R² = 0.5960`, cosine `0.8671`, **`0` FEN4 overlap** with eval openings) passes exact orthogonality (`‖RᵀR − I‖_F = 3.09e-14`, `max|RᵀR − I| = 1.78e-15`; 3-seed Haar controls `101/202/303` all `<= 6.52e-15`, `max_abs <= 1.23e-15`), `fast_l12_parity = 0.0`, and `self_graft_r8_max_abs_diff <= 1.91e-06`. Terminations across `300g`: **`175` checkmates (`58.33%`)**, `109` actual 3-fold repetitions, `12` stalemates, `4` insufficient material (`175 + 109 + 12 + 4 = 300`).
+
+| Match (`nodes=1`, Strict-FIDE `400`-Ply, `50` Openings) | Games (`W/B`) | W-D-L (`Arm A`) | Score (`%`) | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` (`SE`) | Pair Perm `p_two` (`p_one`) | `SPRT (0, 50)` LLR | Trigger / Override Rate (`CM %`) |
+|---|---:|---|---:|---|---|---:|---:|---:|---:|
+| **M1: `ZG-1B` Entropy-Procrustes** vs. Native `1M` | `100` (`50/50`) | `35–44–21` | `57.0` (`57.00%`) | `[50.0%, 64.5%]` | `3 / 8 / 17 / 16 / 6` (`22W–17T–11L`) | **`+48.96`** `[-3.47, +103.73]` (`27.15`) | `0.0937` (`0.0472`) | `+1.6884` | `52.84%` / `28.76%` (`56.0%`) |
+| **M2: Random-Procrustes** vs. Native `1M` | `100` (`50/50`) | `34–51–15` | **`59.5` (`59.50%`)** | `[54.0%, 65.0%]` | `1 / 4 / 22 / 21 / 2` (`23W–22T–5L`) | **`+66.82`** `[+27.85, +103.73]` (`19.84`) | **`0.0022`** (`0.0010`) | **`+5.0577` (H1)** | `53.44%` / `19.83%` (`49.0%`) |
+| **M3: 3-Seed Entropy-Haar** *(Ctrl)* vs. Native `1M` | `100` (`50/50`) | `23–30–47` | `38.0` (`38.00%`) | `[29.5%, 46.5%]` | `12 / 15 / 11 / 9 / 3` (`12W–11T–27L`) | **`-85.04`** `[-151.35, -24.36]` (`32.28`) | **`0.0111`** (`0.0055` B>A) | **`-4.8064` (H0)** | `52.53%` / `48.39%` (`70.0%`) |
+
+- **Cross-Match Paired Opening Contrasts (`50` Shared Openings, `100,000` Monte Carlo Sign-Flips):**
+  - **M1 (Procrustes Entropy) vs. M3 (Haar Entropy):** **`+19.00 pp`** (`+19.0` pts), **`+134.00` BT Elo** (`indep SE = 42.18`, `z = 3.177`, `p_two = 0.00149`), paired openings **`27W–14T–9L`**, **`p_perm_two = 0.00105`** (`p_perm_one = 0.00049`).
+  - **M2 (Procrustes Random) vs. M3 (Haar Entropy):** **`+21.50 pp`** (`+21.5` pts), **`+151.86` BT Elo** (`indep SE = 37.89`, `z = 4.008`, `p_two = 6.13e-05`), paired openings **`29W–11T–10L`**, **`p_perm_two = 0.00033`** (`p_perm_one = 0.00017`).
+  - **M1 (Procrustes Entropy) vs. M2 (Procrustes Random):** **`-2.50 pp`** (`-2.5` pts), **`-17.86` BT Elo** (`indep SE = 33.63`, `z = -0.531`, `p_two = 0.5953`), paired openings `10W–22T–18L`, **`p_perm_two = 0.6448`** (honest non-significant parity — Random-Gated matches/edges Entropy-Gated at matched `~53%` donor call rate, mechanistically explained by Natural Logit-Margin Self-Gating in §25.2).
+- **Supporting Match Statistics:** White/Black splits confirm zero color bias (`M1: 29.0/28.0`, `M2: 29.5/30.0`, `M3: 21.5/16.5`); `M2` crosses both `SPRT (0, 50) = +5.0577` (`> +2.9444` at `α = β = 0.05` and `> +4.5951` at `α = β = 0.01`) and `SPRT (0, 25) = +3.1861` (`> +2.9444`), with opening-pair binomial `p_two = 0.000912` and game binomial `p_two = 0.00940`; `M1` has opening-pair binomial `p_two = 0.0801` (`p_one = 0.0401`) and `SPRT (-50, 0) = +4.5891`. This is the **first live, zero-gradient, cross-scale (`62.7×`) representation graft to achieve statistically decisive Elo gains in full strict-FIDE chess games**.
+
+#### B. `64/100g` Interim Direct PUCT `MCTS-256` H2H #3 (`LoopChess-50M R=8` vs. `Dense scale_50m 58.18M` — `SPRT = -3.00` H0 Crossed)
+
+Harvesting chunk `c4` (`+18g`, `9` pairs `[30..37, 39]`, `3W–9D–6L = 7.5/18`, `9` checkmates, `8` actual 3-fold, `1` insufficient material; `pair 38` wall-guarded) advances `H2H-256 #3` (`c1+c2+c3+c4`) to **`64/100g` (`32/50` canonical pairs)** (`results/phase19_kaggle_cpu/h2h256_loop_vs_dense_audit.json`, `2026-12-10T17:09:24Z`, status `INTERIM_64G_OF_100G_HARVESTED`): **`64/64` games independently replayed (`32W / 32B`, mean `108` plies, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` duplicate slots, `0` max-ply caps, `all_checks_passed = true`)**. Terminations: **`38` checkmates (`59.38%`)**, `23` actual 3-fold repetitions, `2` insufficient material, `1` stalemate (`38 + 23 + 2 + 1 = 64`).
+
+| Matchup (PUCT `MCTS-256`, Strict-FIDE `400`-Ply) | Games (`Pairs`) | W-D-L (`Loop`) | Score (`%`) | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` (`SE`) | Pair Perm `p_two` (`p_one Dense>Loop`) | `SPRT (0, 50)` LLR |
+|---|---:|---|---:|---|---|---:|---:|---:|
+| **`Loop-50M (R=8)` vs. `Dense scale_50m (58.2M)`** | `64/100` (`32/50`) | **`13–26–25`** | **`26.0/64` (`40.63%`)** | `[31.25%, 50.78%]` | **`5 / 11 / 10 / 3 / 3`** (`6W–10T–16L`) | **`-65.92`** `[-143.33, +5.43]` (`37.15`) | `0.1053` (`0.0532`) | **`-2.9967` (H0)** |
+
+- **Supporting Tests, `SPRT H0` Crossing & Remaining Queue:** White `15.0/32`, Black `11.0/32`; opening-pair binomial `p_two = 0.0525`, game binomial `p_two = 0.0730`. **`SPRT (0, 50) LLR = -2.9967` (`-3.00`) strictly crosses the standard `α = β = 0.05` H0 lower threshold (`-2.9444`)**, rejecting the hypothesis that `Loop-50M R=8` leads `Dense-58M` by `+50` Elo in direct PUCT `MCTS-256` play (consistent with the indirect `SF-256` `+48.15 ± 46.41` Elo gap falling outside the direct 95% CI `[-143.33, +5.43]`, though the two-sided indirect-vs-direct Wald test `-114.07 ± 59.45` Elo remains borderline at `z = -1.919`, `p_two = 0.0550`, `consistent_at_alpha_0_05 = true`). **`36g` (`18` pairs) remain** (`c5` pairs `40..49` actively running + `8` wall-guarded cleanup pairs `[6, 8, 9, 18, 19, 28, 29, 38]` queued).
+
+#### C. `6,042`-Game Cumulative Strict-FIDE `400`-Ply Milestone (`17` Pools) & `$0.00` Compute Snapshot
+
+Audited in `results/phase19_kaggle_cpu/phase19_cumulative_fide_summary.json` (`2026-12-10T17:39:14Z`, `+318` Phase 19 games = `+300g` Pool 17 `INTERP #22A` + `+18g` Pool 15 `H2H-256 #3 c4`):
+- **Additive Formula (`17` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 64 + 200 + 300 = 6,042` games (**`3,021W / 3,021B`**, exact color balance).
+- **Terminations:** **`4,693` checkmates (`77.67%`)**, `878` actual 3-fold repetitions, `173` stalemates, `163` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`4,693 + 878 + 173 + 163 + 133 + 2 = 6,042`).
+- **Forensic Audit & `$0.00` Discipline:** **`0` illegal moves, `0` forced 2-fold draws, `0` `hm99` draws, `0` result mismatches, `0` color mismatches (`all_pools_passed = true`)**; Modal spend **`$0.00`** (`modal_apps = []`), **`5/5` free Kaggle CPU slots `RUNNING`** (`INTERP #22B` 50M Plato's Key H2H `200g`, `H2H-256 #3 c5`, `H2H-256 #4 PLN-R12 vs Dense c1/c2/c3`), sole free `TPU VM v5e-8` slot `QUEUED` untouched (`0` duplicates).
+
+---
+
+### 25.2 `INTERP #25` — Move-by-Move Override & Natural Logit-Margin Self-Gating Autopsy of `300g` Live Zero-Gradient Plato's Key 1M H2H (Closing NeurIPS Gap G3)
+
+To mechanistically close **NeurIPS Area Chair Gap G3** at `$0.00` local CPU (`163.63 s`, `2` workers), `INTERP #25` ([`src/chessfm/interp/interp25.py`](../src/chessfm/interp/interp25.py), `97.2%` cov, `6` unit tests in [`tests/test_interp25.py`](../tests/test_interp25.py), [`scripts/run_interp25.py`](../scripts/run_interp25.py), `results/phase19_interp25/interp25_summary.json`) replays all **`300` Strict-FIDE `INTERP #22A` games (`24,213` plies)** and evaluates every pre-move FEN4, played post-move FEN4, and counterfactual `m_native` post-move FEN4 across all **`2,050` overridden plies** on **`Stockfish 17.1` `depth=10`** (`21,532` unique non-terminal FEN4s: `1,322` seed-cache hits + `20,210` newly evaluated, **`0` missing FENs**, **`0` alignment/move/arm/gate mismatches**, `0` NaN/Inf, `0` forbidden paths, `0` `claim_draw=True`, `hygiene_passed = true`).
+
+#### A. Part 1 — Unconfounded Per-Override Counterfactual Anatomy (`ΔCP_override = CP_loss(m_native) − CP_loss(m_grafted)`)
+
+| Match (`nodes=1`, `SLERP α=0.4`) | Overrides (`Rate | Trig`) | Mean `ΔCP_override` `[95% CI]` | Perm `p_two` (`p_two_holm`) | Total CP Saved | `>=150 cp` Rescued / Coll. (`Net`, Rescue `%`) | `>=200 cp` Rescued / Coll. (`Net`, Rescue `%`, Coll. `%`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **M1: Entropy-Procrustes** | `599` (`28.76%`) | **`+15.23 cp`** `[+4.96, +25.76]` | `0.0052` (**`0.0208`**) | **`+9,123 cp`** | `42 / 35` (`+7`, `67.74%`) | `33 / 23` (**`+10`**, `76.74%`, `4.14%`) |
+| **M2: Random-Procrustes** | `447` (`19.83%`) | **`+18.75 cp`** `[+6.68, +32.73]` | `0.0036` (**`0.0180`**) | **`+8,381 cp`** | `36 / 26` (`+10`, **`85.71%`**) | `28 / 8` (**`+20`**, **`84.85%`**, **`1.93%`**) |
+| **M3: Entropy-Haar** *(Ctrl)* | `1,004` (`48.39%`) | **`-24.32 cp`** `[-32.40, -16.65]` | `0.0001` (**`0.0008`**) | **`-24,415 cp`** | `49 / 109` (`-60`, `56.32%`) | `29 / 73` (`-44`, `59.18%`, `7.64%`) |
+| **Gap: `M1 − M3` (`C4`)** | `599 vs 1,004` | **`+39.55 cp`** `[+27.45, +52.59]` | `0.0001` (**`0.0008`**) | Pair-paired `+40.39 cp` | Coll. Fisher `p_two = 0.00100` | Coll. Fisher `p_two = 0.00834` |
+| **Gap: `M2 − M3` (`C5`)** | `447 vs 1,004` | **`+43.07 cp`** `[+29.05, +57.32]` | `0.0001` (**`0.0008`**) | Pair-paired `+41.99 cp` | Rescue `p = 0.00132`, Coll. `0.00218` | Rescue `p = 0.0154`, Coll. **`9.66e-06`** |
+
+- **Contested Overrides (`|eval| <= 300 cp`):** Match 1 rises to **`+25.81 cp [+11.67, +39.61]`** (`n = 345`, `p_two = 0.00030`, `58.26%` improved vs `34.78%` worsened). By contrast, Match 3 Haar overrides `48.39%` of triggered moves (`1.68×` Match 1, `2.44×` Match 2) and injects `109` (`>=150 cp`) / `73` (`>=200 cp`) collateral blunders (`7.64%` collateral rate vs `1.93%` in Match 2, Fisher `p_two = 9.66e-06`).
+
+#### B. Part 2 — Match 2 Entropy Stratification & Natural Logit-Margin Self-Gating
+
+Why did Random-Gated Procrustes (`M2`: `+66.82` Elo, `SPRT = +5.06`) match/edge Entropy-Gated Procrustes (`M1`: `+48.96` Elo, `p_perm_two = 0.6448`) despite triggering on `1,099` low-entropy (`H < τ_H = 1.480528`) moves untouched by `M1`? Stratifying Match 2's `2,254` triggered moves exposes **Natural Logit-Margin Self-Gating**:
+
+| Match 2 Stratum (`τ_H = 1.480528`) | Triggered | Overrides | Override Rate `[95% CI]` | Mean `ΔCP_override` `[95% CI]` | Perm `p_two` | `150 cp` Net (`R/C`) | `200 cp` Net (`R/C`) | Total CP Saved (`Share`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Confident Zone (`H < τ_H`, `C6`)** | `1,099` | `111` | **`10.10%`** `[8.37%, 11.92%]` | `+8.05 cp` `[-14.84, +33.48]` | `0.5703` (n.s.) | `-4` (`6/10`) | `+1` (`5/4`) | `+893 cp` (`10.66%`) |
+| **Uncertain Zone (`H >= τ_H`)** | `1,155` | `336` | **`29.09%`** `[26.49%, 31.69%]` | **`+22.29 cp`** `[+7.95, +37.76]` | **`0.0022`** | **`+14`** (`30/16`) | **`+19`** (`23/4`) | **`+7,488 cp` (`89.34%`)** |
+| Quartile `Q1` (`[0.000, 0.957]`) | `564` | `24` | **`4.26%`** `[2.66%, 6.03%]` | `+26.42 cp` `[-43.75, +133.03]` | `0.8042` | `-2` (`1/3`) | — | `+634 cp` |
+| Quartile `Q2` (`[0.957, 1.501]`) | `563` | `91` | `16.16%` | `+3.48 cp` | `0.7170` | `-2` | — | — |
+| Quartile `Q3` (`[1.501, 1.929]`) | `563` | `130` | `23.09%` | `+26.15 cp` | `0.0744` | `+8` | — | — |
+| Quartile `Q4` (`[1.929, 2.987]`) | `564` | `202` | **`35.82%`** | **`+19.95 cp`** | **`0.0162`** | `+6` | — | — |
+
+- **Mechanistic Takeaway (Natural Logit-Margin Self-Gating):** Under fixed `SLERP α = 0.4`, the override probability scales **`2.88×`** from Confident (`10.10%`) to Uncertain (`29.09%`, matching Match 1's `28.76%`) and **`8.42×`** monotonically across entropy quartiles `Q1 (4.26%) → Q4 (35.82%)` (**`Spearman ρ(H, override) = +0.3008`**, `Pearson r = +0.2981`), while `ρ(H, native_blunder_150) = +0.0949` and `ρ(H, ΔCP_override) = +0.0398`. When `LoopChess-1M` is confident, its wide native logit margin absorbs the aligned `α = 0.4` Procrustes state blend without flipping `89.90%` of moves (`95.74%` in `Q1`), automatically concentrating **`75.17%` of overrides (`336/447`)** and **`89.34%` of total CP saved (`+7,488 / +8,381 cp`)** in the Uncertain Zone (`+22.29 cp`, `p_two = 0.0022`) without inflicting net harm in the Confident Zone (`+8.05 cp`, `p_two = 0.5703` n.s.). Thus explicit external entropy gating adds compute efficiency (`~47%` donor calls skipped vs. always-on), not an Elo advantage over random gating at matched `53%` trigger rate (`p_perm_two = 0.6448`).
+
+#### C. Parts 3 & 4 — Full-Game Contested Metrics & Static-to-Live Reconciliation (`INTERP #18A` vs. `300g` Live H2H)
+
+| Match (`100g` Each) | Contested ACPL (`Arm A` vs. `Native B`, `Δ`) | Contested `>=150 cp` / `>=200 cp` Blunders (`A` vs. `B`) | `>=+200 cp` Win Conversion (`A` vs. `B`, Fisher `p_two`) | Static `18A` `100%` ACPL `Δ` | Live CF per-Trigger ACPL `Δ` (`Transfer %`) | Live All-Move CF ACPL `Δ` |
+|---|---:|---:|---:|---:|---:|---:|
+| **M1: Entropy-Procrustes** | `42.17` vs. `47.62` (**`-5.46 cp`**) | `6.57%` vs. `7.15%` / `3.89%` vs. `4.88%` | `52.24%` (`35/67`) vs. `36.84%` (`21/57`, `0.104`) | `-5.73 cp` | **`-4.38 cp`** (`76.4%`) | `-2.31 cp` |
+| **M2: Random-Procrustes** | `40.93` vs. `45.86` (**`-4.93 cp`**) | `5.90%` vs. `6.28%` / `2.95%` vs. `4.04%` | **`50.00%`** (`34/68`) vs. **`28.30%`** (`15/53`, **`0.0246`**) | `-5.73 cp` | **`-3.72 cp`** (`64.9%`) | `-1.99 cp` |
+| **M3: Entropy-Haar** | `54.81` vs. `47.86` (**`+6.95 cp`**) | `9.36%` vs. `7.77%` / `5.81%` vs. `4.44%` | `41.07%` (`23/56`) vs. `58.02%` (`47/81`, `0.0576`) | `+11.12 cp` | **`+11.77 cp`** (`105.8%`) | `+6.18 cp` |
+
+- **Static-to-Live Procrustes − Haar Transfer (`100%` Direction Match `3/3`):** On `INTERP #18A`'s static `bench200`, Procrustes beat Haar by **`-16.85 cp`** (`30.77` vs. `47.62 cp`). Live per-trigger counterfactual ACPL gaps reproduce **`-16.15 cp` (`95.8%` transfer)** for `M1 − M3` and **`-15.48 cp` (`91.9%` transfer)** for `M2 − M3` (live contested Arm A gaps `-12.65 cp` / `-13.89 cp`), proving static single-ply benchmarks quantitatively forecast live multi-ply tournament strength when trigger rate and geometry are held matched.
+- **Pre-Registered Holm-Bonferroni Suite (`C1`–`C8`, `m = 8`):** **`5/8` contrasts survive 8-way Holm (`p_two_holm <= 0.0208`)**: `C1` (`M1 ΔCP_override = +15.23 cp`, `p_two_holm = 0.0208`), `C2` (`M2 ΔCP_override = +18.75 cp`, `p_two_holm = 0.0180`), `C3` (`M3 Haar harm = -24.32 cp`, `p_two_holm = 0.0008`), `C4` (`M1 − M3 = +39.55 cp`, `p_two_holm = 0.0008`), and `C5` (`M2 − M3 = +43.07 cp`, `p_two_holm = 0.0008`).
+- **Honest Caveats (Phase 19 & `INTERP #25`):**
+  1. **`C6` Confident Zone Individually Non-Significant:** Match 2's Confident Zone (`H < τ_H`, `n = 111` overrides) yields `+8.05 cp [-14.84, +33.48]` (`p_two = 0.5703`, `p_two_holm = 0.5703`, n.s.), with `6` rescued vs. `10` collateral `>=150 cp` blunders (net `-4`) and `5` vs. `4` at `>=200 cp` (net `+1`); the benefit of `M2` comes overwhelmingly from the Uncertain Zone (`89.34%` of CP saved) protected by Natural Logit-Margin Self-Gating rather than strong standalone Confident-Zone rescue.
+  2. **Random-Gated Matching/Edging Entropy-Gated (`p = 0.645`):** At matched `~53%` trigger rate, Match 1 (`+48.96` Elo) does not outperform Match 2 (`+66.82` Elo; paired contrast `-17.86` Elo, `p_perm_two = 0.6448`), so external entropy gating is justified for donor-call savings rather than higher Elo over random gating at `53%`.
+  3. **Cluster-Level `C7` / `C8` Do Not Survive 8-Way Holm:** Across `50` opening pairs, Match 2 paired contested ACPL (`C7`: `-5.55 cp [-11.53, +0.73]`, raw `p_one = 0.0440`, `p_two = 0.0850`, **`p_two_holm = 0.1700`**) and Match 2 vs. Match 3 contested `>=150 cp` blunder gap (`C8`: `-2.53 pp [-4.66, -0.28 pp]`, raw `p_two = 0.0397`, **`p_two_holm = 0.1191`**; ply-level Fisher `p_two = 4.71e-05`) are directional/nominally significant at the raw level but non-significant after 8-way Holm at the 50-opening cluster level.
+  4. **`H2H-256 #3` Interim Status (`36g` / `18` Pairs Remaining):** Although `SPRT (0, 50) = -2.9967` crossed the `-2.9444` H0 threshold at `64/100g`, `36g` (`18` pairs: `c5` + `8` wall-guarded cleanup pairs) remain before `100/100g` seals.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp25.py --output-dir results/phase19_interp25
+  venv/bin/python -m pytest tests/test_interp25.py
+  ```
+
+

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-10T17:15:00Z",
+  "updated_utc": "2026-12-10T18:10:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -9,7 +9,7 @@
     "notes": "Initial $30 Modal Starter allocation covered Phase I-II ($24.20 across E0-E2b). Subsequent Phase III-IV.5 extensions added $13.72 ($7.66 Phase III E3a/E3b/pass@k/norep-BT + $5.47 Phase IV E5 4B Coach/26B Anchor/GGUF + $0.59 Phase IV.5 Mech-Interp A100 suite) = $37.92 total cumulative gross across all experiments."
   },
   "test_summary": {
-    "python_tests_note": "1,475 unit/integration tests passing (2 skipped, 0 failed; 95.41% coverage, CI gate >= 80%)",
+    "python_tests_note": "1,481 unit/integration tests passing (2 skipped, 0 failed; 95.46% coverage, CI gate >= 80%)",
     "js_tests_passed": 72,
     "js_tests_files": 11
   },
@@ -17,16 +17,17 @@
     {
       "id": "v2-loopchess",
       "track": "v2",
-      "title": "ChessFM v2 — Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "2940/2904/2892 Sealed Super-GM · INTERP #21-#24 (G1/G4/G5/G6/G7) · 5,724 Strict-FIDE Games",
-      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 5,724 strict-FIDE 400-ply games across 16 pools (all three MCTS-256 ladders sealed 80/80: 2940.33 Base Looped, 2904.20 PLN R=12, 2892.18 Dense; sealed 160/160 PLN-R8 nodes=1 ablation 2205.91; SEALED 100/100g Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense -138.99 Elo p_perm_two=0.000070; pooled 98/100g H2H #2 PLN-R12 vs Base -7.09 Elo p_perm_two=0.9204 parity; Direct PUCT MCTS-256 H2H #3 46/100g -68.86 Elo [-161.83, +22.88] p_perm_two=0.2027 paired LOO z_jack=1.610 n.s.; SEALED 200/200g INTERP #21B CB-64 vs Always-MCTS-4 +12.17 Elo [-27.85, +52.51] p_perm_two=0.6106 parity at 4.56x GFLOPs/move; 2694.37 928K MCTS-256; 5x4 Iso-FLOP Law; 1,400g 4-Match Circuit-Breaker Frontier; 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A..ZG-4), INTERP #12-#24 (283 sorted exports; closing NeurIPS Gaps G4 via INTERP #21 + #24A 1,400g frontier & live 200g micro-closure, G5 via INTERP #24B 206g MCTS-256 LOO opening-jackknife autopsy SF-256 VIF=1.720x / z_jack=1.610 n.s. / 0/10 Holm, G6/G1 via INTERP #22 Scale-Emergent Tactical Jacobian Focusing & 15/15 Platonic alignment p_holm=0.0015, and G7 via INTERP #23 16-row/464-cell Track 1 vs Track 2 audit), and 4-graph WebGPU ONNX.",
+      "title": "ChessFM v2 \u2014 Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
+      "badge": "2940/2904/2892 Sealed Super-GM \u00b7 +66.82 Elo Live Plato's Key 1M \u00b7 INTERP #21-#25 (G1/G3/G4/G5/G6/G7) \u00b7 6,042 Strict-FIDE Games",
+      "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 6,042 strict-FIDE 400-ply games across 17 pools (all three MCTS-256 ladders sealed 80/80: 2940.33 Base Looped, 2904.20 PLN R=12, 2892.18 Dense; SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H Random-Procrustes +66.82 Elo [+27.85, +103.73] SPRT=+5.06 H1 +151.86 vs Haar p_perm_two=0.00033, Entropy-Procrustes +48.96 Elo +134.00 vs Haar, 3-Seed Haar -85.04 Elo; sealed 160/160 PLN-R8 nodes=1 ablation 2205.91; SEALED 100/100g Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense -138.99 Elo p_perm_two=0.000070; pooled 98/100g H2H #2 PLN-R12 vs Base -7.09 Elo p_perm_two=0.9204 parity; Direct PUCT MCTS-256 H2H #3 64/100g -65.92 Elo [-143.33, +5.43] p_perm_two=0.1053 SPRT(0,50)=-3.00 H0 crossed 36g remaining; SEALED 200/200g INTERP #21B CB-64 vs Always-MCTS-4 +12.17 Elo [-27.85, +52.51] p_perm_two=0.6106 parity at 4.56x GFLOPs/move; 2694.37 928K MCTS-256; 5x4 Iso-FLOP Law; 1,400g 4-Match Circuit-Breaker Frontier; 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A..ZG-4), INTERP #12-#25 (305 sorted exports; closing NeurIPS Gaps G3 via INTERP #25 300g/2,050-override SF 17.1 d=10 autopsy 95.8% static-to-live transfer & Natural Logit-Margin Self-Gating 8.42x Q1->Q4, G4 via INTERP #21 + #24A 1,400g frontier & live 200g micro-closure, G5 via INTERP #24B 206g MCTS-256 LOO opening-jackknife autopsy SF-256 VIF=1.720x / z_jack=1.610 n.s. / 0/10 Holm, G6/G1 via INTERP #22 Scale-Emergent Tactical Jacobian Focusing & 15/15 Platonic alignment p_holm=0.0015, and G7 via INTERP #23 16-row/464-cell Track 1 vs Track 2 audit), and 4-graph WebGPU ONNX.",
       "highlights": [
-        "Strict-FIDE 400-Ply Sealed Super-GM Trifecta, SEALED 100/100g Direct MCTS-64 H2H #1, 98/100g H2H #2, 46/100g Direct MCTS-256 H2H #3, SEALED 200/200g INTERP #21B Crossover & 5,724-Game Audit (16 pools, 2,862W/2,862B, 0 illegal/2-fold, 4,509 checkmates = 78.77%): all three MCTS-256 ladders are SEALED 80/80 — Base LoopChess-50M R=8 2940.33 [2874.12, 3007.49] (SE=33.66, a3190 37.5%), LoopChess-50M-PLN R=12 2904.20 [2837.82, 2964.55] (SE=31.62, 28W-25D-27L = 50.625%, a3190 30.0%, +12.02 vs Dense p_two=0.789, -36.13 vs Base p_two=0.434, 0 violations), and Dense scale_50m 2892.18 [2831.73, 2952.57] (SE=31.95, a3190 25.0%); SEALED 100/100g Direct Gumbel MCTS-64 H2H #1 (Loop-50M R=8 vs Dense 58.2M) confirms cleanly that Dense leads: Loop 31.0/100 (23W-16D-61L = 31.00%, dElo=-138.99 [-209.91, -77.71], pair perm p_perm_two=0.000070, pentanomial {LL:18, LD:9, WL_DD:18, WD:3, WW:2}, 84.0% CM); pooled 98/100g H2H #2 (PLN-R12 vs Base-R8, 49/50 pairs) confirms exact statistical parity: 48.0/98 (40W-16D-42L = 48.98%, dElo=-7.09 [-75.72, +64.55], SE=35.19, p_perm_two=0.9204, 83.67% CM, only pair [48] 2g remaining); Direct PUCT MCTS-256 H2H #3 (Loop-50M R=8 vs Dense 58.2M, c1+c2+c3 46/100g, 23/50 pairs) sits at 10W-17D-19L (18.5/46 = 40.22%, dElo=-68.86 [-161.83, +22.88], SE=48.29, p_perm_two=0.2027, 63.04% CM, paired LOO z_jack=1.610 p_two=0.1074 vs SF-256, 54g remaining at $0.00 Modal spend); SEALED 200/200g INTERP #21B (CB-64 vs Always-MCTS-4, 100/100 openings) confirms out-of-sample crossover parity at 75W-57D-68L (103.5/200 = 51.75%, dElo=+12.17 [-27.85, +52.51], SE=20.44, p_perm_two=0.6106, 71.50% CM, 4.56x GFLOPs/move); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
+        "Strict-FIDE 400-Ply Sealed Super-GM Trifecta, SEALED 300/300g Live Zero-Grad Plato's Key 1M H2H, SEALED 100/100g Direct MCTS-64 H2H #1, 98/100g H2H #2, 64/100g Direct MCTS-256 H2H #3, SEALED 200/200g INTERP #21B Crossover & 6,042-Game Audit (17 pools, 3,021W/3,021B, 0 illegal/2-fold, 4,693 checkmates = 77.67%): all three MCTS-256 ladders are SEALED 80/80 \u2014 Base LoopChess-50M R=8 2940.33 [2874.12, 3007.49] (SE=33.66, a3190 37.5%), LoopChess-50M-PLN R=12 2904.20 [2837.82, 2964.55] (SE=31.62, 28W-25D-27L = 50.625%, a3190 30.0%, +12.02 vs Dense p_two=0.789, -36.13 vs Base p_two=0.434, 0 violations), and Dense scale_50m 2892.18 [2831.73, 2952.57] (SE=31.95, a3190 25.0%); SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H (scale_50m:L12 -> loop_1m:r8, SLERP a=0.4, 0 grads): Random-Procrustes +66.82 [+27.85, +103.73] Elo (59.50%, 34W-51D-15L, SPRT=+5.06 H1, p_perm_two=0.0022, +151.86 vs Haar p_perm_two=0.00033), Entropy-Procrustes +48.96 [-3.47, +103.73] Elo (57.00%, +134.00 vs Haar p_perm_two=0.00105, vs Random p_perm_two=0.6448 n.s.), 3-Seed Haar -85.04 [-151.35, -24.36] Elo (38.00%, SPRT=-4.81 H0); SEALED 100/100g Direct Gumbel MCTS-64 H2H #1 (Loop-50M R=8 vs Dense 58.2M) confirms cleanly that Dense leads: Loop 31.0/100 (23W-16D-61L = 31.00%, dElo=-138.99 [-209.91, -77.71], pair perm p_perm_two=0.000070, pentanomial {LL:18, LD:9, WL_DD:18, WD:3, WW:2}, 84.0% CM); pooled 98/100g H2H #2 (PLN-R12 vs Base-R8, 49/50 pairs) confirms exact statistical parity: 48.0/98 (40W-16D-42L = 48.98%, dElo=-7.09 [-75.72, +64.55], SE=35.19, p_perm_two=0.9204, 83.67% CM, only pair [48] 2g remaining); Direct PUCT MCTS-256 H2H #3 (Loop-50M R=8 vs Dense 58.2M, c1..c4 64/100g, 32/50 pairs) sits at 13W-26D-25L (26.0/64 = 40.63%, dElo=-65.92 [-143.33, +5.43], SE=37.15, p_perm_two=0.1053, SPRT(0,50)=-3.00 H0 crossed, 59.38% CM, 36g / 18 pairs remaining at $0.00 Modal spend); SEALED 200/200g INTERP #21B (CB-64 vs Always-MCTS-4, 100/100 openings) confirms out-of-sample crossover parity at 75W-57D-68L (103.5/200 = 51.75%, dElo=+12.17 [-27.85, +52.51], SE=20.44, p_perm_two=0.6106, 71.50% CM, 4.56x GFLOPs/move); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
+        "INTERP #25 Move-by-Move Override & Natural Logit-Margin Self-Gating Autopsy (interp25.py 97.2% cov, 305 total sorted interp exports, Gap G3, $0 CPU): replaying all 300g live Plato's Key 1M H2H (24,213 plies, 2,050 counterfactual overrides, 21,532 SF 17.1 d=10 FENs, 0 missing) confirms 5/8 pre-registered Holm contrasts (p_two_holm<=0.0208): per-override dCP_override +15.23 cp (M1 Entropy-Procrustes, p_holm=0.0208) and +18.75 cp (M2 Random-Procrustes, p_holm=0.0180, 200cp rescue 84.85% vs 1.93% coll. = +20 net) vs -24.32 cp (M3 Haar, p_holm=0.0008; Procrustes-Haar +39.55/+43.07 cp, p_holm=0.0008), reproducing 95.8% (M1-M3) / 91.9% (M2-M3) of INTERP #18A's static -16.85 cp bench200 gap live; Match 2 stratification exposes Natural Logit-Margin Self-Gating (10.10% override rate in Confident Zone H<tau_H vs 29.09% Uncertain = 2.88x; 8.42x monotonic Q1 4.26% -> Q4 35.82%, Spearman rho=+0.3008) channeling 89.34% of CP saved (+7,488/+8,381 cp) into uncertain moves without confident-move harm (honest caveats: C6 Confident +8.05 cp p=0.57 n.s.; Random vs Entropy p=0.645 n.s.; cluster C7/C8 Holm p=0.17/0.12 n.s.)",
         "INTERP #24 1,400g Circuit-Breaker Frontier Micro-Closure & 206g Super-GM MCTS-256 LOO Autopsy (interp24.py 96% cov, 283 total sorted interp exports, Gaps G4 & G5, $0 CPU): Part 24A seals live Gap G4 across 200g INTERP #21B (18,332 plies, 0 join/threshold mismatches, r_live=46.62% p_holm=7.25e-15, 5/8 Holm contrasts p_holm<=0.0080 incl. Always-4 positional drift -2.35 cp/ply) and the full 1,400g 4-match frontier (300cp q_net 4/4 sign & 4/4 live 95% CI, Elo RMSE 17.92, honest caveat: q_4_live exceeds static counterfactual at 200/300cp); Part 24B closes Gap G5 across 206g / 24,752 SF 17.1 d=10 FENs (0 missing): delete-1 LOO opening jackknife uncovers SF-256 Loop VIF=1.720x (SE 33.66->44.14) and paired gap VIF=1.380x (SE 54.52), reducing the 117.01 Elo discrepancy to non-significant z_jack=1.610 (p_two=0.1074) with 0/10 Holm contrasts (p_two>=0.102, 54g remaining in H2H-256 #3)",
         "INTERP #20 424-Game Forensic PGN Non-Transitivity & Blunder-Anatomy Autopsy (interp20.py 97% cov, 193 total interp exports, 46,637 unique FENs live on SF 17.1 d=10, 0 missing FENs, $0 CPU): resolves why PLN R=12 led Base R=8 by +73.36 on SF anchors yet tied -4.14 in H2H #2: (1) indirect-vs-direct Wald discrepancy (-77.50 Elo, z=-1.21, p_two=0.2267) is NOT statistically non-transitive (vs Dense control +5.00 Elo p=0.932); (2) 83.3% (+5.0/+6.0 pts) of PLN's SF lead came from a 20/20 SF 2400 sweep where SF blundered >=150cp at 10.23% vs 4.09% against Base (p_two=3.95e-5, p_holm=0.000474, 2.37x Base's 4.31% H2H #2 rate); (3) H2H #2 shows exact mirror parity (contested ACPL 33.41 vs 33.67 p=0.813, >=+200cp conversion 70.83% vs 70.00% p=1.0, 1st decisive blunder 33 vs 32 p=1.0) while H2 opening reuse is falsified (38.89% SF-shared vs 52.27% disjoint p=0.374); (4) transitive H2H #1 control proves Dense-58M wins via Holm-significant -8.32 cp contested ACPL (p_holm=0.0010) and +35.49 pp conversion (82.43% vs 46.94%, p_holm=0.000635)",
         "INTERP #19 48-Head (6L x 8) Recurrent Attention-Head Causal Circuit Localization (interp19.py 98% cov, 48/48 heads verified, SF 17.1 d=12, FP32 parity <=7.06e-5, $0 CPU): (1) strong circuit concentration (positive CP Gini=0.6757, top-8/48 = 59.52% CP & 65.91% |dBrier| share) centered on a Layer 1 hub (L1H4 +36.91 cp, L2H2 +19.59 cp, L4H2 +18.34 cp raw p=0.0156, L1H7 dBrier +0.0360 raw p=0.0488, L1H3 43.75% flips; cumulative top-k zero-ablation k=2 +55.38 cp p=0.0112, k=8 +70.56 cp p=0.00060, k=16 +73.56 cp p=0.00010, 81.2% flips); (2) sharper heads strongly predict move flips (rho=-0.6258, p=8.33e-7) & |dCP| (rho=-0.3704, p=0.0091); (3) near-total Base<->PLN routing conservation (rho=0.9987, p=1.11e-133, only 2/48 role flips); (4) honest nulls: 0/48 single-head ablations survive 48-way Holm at N=32, and single/cumulative PLN->Base head patching stays null on dCP (p>=0.25), corroborating full-stack co-adaptation at head resolution",
         "INTERP #18 Zero-Gradient Platonic Transfer Beyond Puzzles & High-Power N=64 MCTS-64 (interp18.py 100% cov, SF 17.1 d=12, 0 calib overlap, ortho_err<=9.55e-14, exact 32/32 Phase 13 replay parity): (1) Full-game bench200 (N=200, nodes=1) proves geometric specificity: platonic_50m_lin_a09 (21.89 cp, 54.0% Top-1) crushes matched Haar (230.02 cp) by -208.13 cp (p_holm=0.0020, +51.0 pp Top-1) and cross-scale 62.7x platonic_1m_slerp_a04 cuts Loop-1M CP loss 36.50->30.77 cp (-5.73 cp, 69.3% gap to Dense, p_two=0.1484 n.s.) while crushing Haar (47.62 cp) by -16.85 cp (p_holm=0.0020); (2) Doubling MCTS-64 to N=64 uncovers a major PLN stability reversal (nested_n32 PLN R=12 2.12 vs Base 15.19 cp -> unseen new_n32 PLN R=12 25.19 vs Base 12.22 cp -> pooled N=64 dead heat 13.66 vs 13.70 cp, Delta=-0.05 cp, p_two=0.9954), cleanly reconciling mechanistic probes with 84/100g H2H #2 (-4.14 Elo, p_perm_two=1.0000); (3) Root-Only Platonic MCTS (64 root hits vs 3,890 interior Base evals = 1.62% overhead) leaves Base R=8 95.3% unchanged (13.66 cp, p_two=1.0000), proving interior-tree dominance while shielding against Haar root collapse (+24.56 cp, p_holm=0.0039)",
-        "INTERP #17 Causal Module-Level Weight Surgery & Zero-Gradient Linear Weight Soups (interp17.py 97% cov, 136 total interp exports, 12 iso-FLOP R=8 models, SF 17.1 d=12, 0.00e+00 trunk-sharing parity, 32/32 Phase 13 MCTS-64 parity): Dual Dissociation & Regime-Dependent Mode Connectivity — (1) PLN R=8's WDL Brier tax (+0.00505, p_holm=0.0176) localizes 80.0% to recurrent core (+0.00404, p_two=0.0102) + 27.3% value_head (+0.00138, p_two=0.0060), while prelude/coda/policy_head add ~0%; (2) NO single-module graft (<=27.5%), subset graft (graft_core_coda_pol 12.09 cp), or linear weight soup (soup_025/050/075 13.09-13.56 cp, 4.38-4.84 cp worse than Phase 13 logit Blend50 8.72 cp) recovers PLN R=8's MCTS-64 gain (2.59 cp, 0/32 blunders; 11-contrast p_holm=0.6875 vs Base, 1.0 for hybrids), proving full-stack prelude<->core<->coda<->policy_head co-adaptation; (3) zero-search disjoint tactics (N=500) show suggestive directional positive mode connectivity: soup_050 74.40% (372/500, ply1 80.60%, exact McNemar p_two=0.2100 vs Base 73.00%, 0.4421 vs PLN 73.40%, n.s.)",
+        "INTERP #17 Causal Module-Level Weight Surgery & Zero-Gradient Linear Weight Soups (interp17.py 97% cov, 136 total interp exports, 12 iso-FLOP R=8 models, SF 17.1 d=12, 0.00e+00 trunk-sharing parity, 32/32 Phase 13 MCTS-64 parity): Dual Dissociation & Regime-Dependent Mode Connectivity \u2014 (1) PLN R=8's WDL Brier tax (+0.00505, p_holm=0.0176) localizes 80.0% to recurrent core (+0.00404, p_two=0.0102) + 27.3% value_head (+0.00138, p_two=0.0060), while prelude/coda/policy_head add ~0%; (2) NO single-module graft (<=27.5%), subset graft (graft_core_coda_pol 12.09 cp), or linear weight soup (soup_025/050/075 13.09-13.56 cp, 4.38-4.84 cp worse than Phase 13 logit Blend50 8.72 cp) recovers PLN R=8's MCTS-64 gain (2.59 cp, 0/32 blunders; 11-contrast p_holm=0.6875 vs Base, 1.0 for hybrids), proving full-stack prelude<->core<->coda<->policy_head co-adaptation; (3) zero-search disjoint tactics (N=500) show suggestive directional positive mode connectivity: soup_050 74.40% (372/500, ply1 80.60%, exact McNemar p_two=0.2100 vs Base 73.00%, 0.4421 vs PLN 73.40%, n.s.)",
         "INTERP #16 Weight vs Depth (R=8->R=12) Decomposition & Structural Move-Ranking / Policy-Blend Audit (interp16.py 96% cov, 116 total interp exports, SF 17.1 d=12, 0.0 telescoping error, 100% Phase 12 parity): 16A proves 96.4% (-12.5938 / -13.0625 cp, 5W/0L, p_one=0.03125, p_two=0.0625, p_holm=0.125) of Full-Model and 93.3% (-10.375 / -11.125 cp) of Policy-Isolated MCTS-64 gains come from PLN randomized-horizon weights already at R=8 (0/32 blunders) vs 3.6% (-0.4688 cp) / 6.7% (-0.75 cp) from extra R=9..12 depth, with MCTS-16 (N=100) honestly null (p_two>=0.25); 16B-i shows Base R=8 leads on roots & depth-1 (N=519) while PLN R=12/Blend50 overtake at interior depth 2-4 (N=800, p_holm>=0.179); 16B-ii shows zero-gradient Blend50 partially rescues Base R=8 (-6.47 cp to 8.72 cp) but fails to beat pure PLN R=12 (2.13 cp) due to re-introducing Base's 196 cp blunder on root 53",
         "INTERP #15 Causal 2x2 Policy x Value Swap & Temperature Intervention (interp15.py 96% cov, SF 17.1 d=12, 264/264 100% Phase 11 parity): 15A proves PLN R=12's Policy head causally drives 88.0% (-11.50 cp, p_two=0.0156, p_holm=0.0469 across 3 factorial effects) of the MCTS-64 (N=32) crossover (-13.06 cp), while Value (-1.56 cp, p=0.375) and Interaction (-0.75 cp, p=0.625) are null, hybrid PB (4.06 cp) recovers 85.2% over BB but does NOT beat pure PP (2.13 cp, +1.94 cp, p=0.50), and MCTS-16 (N=100) is null (p>=0.227); 15B falsifies scalar temperature sharpening on Base R=8 (tau in {0.75..1.15}: flat slope -3.22 cp/unit tau p=0.5625, tau=0.75/0.85 still lose by +12.84/+11.75 cp p=0.03125; 3,403 shared interior depth 1-4 nodes show identical entropy PLN H=1.2191 vs Base H=1.2165)",
         "INTERP #14 Interior Tree-Leaf Calibration & Paired Gumbel MCTS Crossover (interp14.py 99% cov, SF 17.1 UCI_ShowWDL d=12, 0 overlap): 14A delivers a second decisive falsification on N=800 balanced depth 2-4 interior MCTS leaves (PLN R=12 Brier3 0.30806 vs Base R=8 0.30470, Delta=+0.00336, p_two=0.00060, p_two_holm_all=0.00540; ~80% PLN weights / ~20% R=12 via PLN R=8 tap); 14B reproduces the paired bench200 search crossover (N=200 nodes=1 +3.60 -> MCTS-16 -1.99 cp across all 3 phases; N=32 MCTS-64 PLN 14.34->9.13->2.13 cp vs Base 15.19 cp, direct -13.06 cp p_two=0.01563 [7/7], DiD -16.19 cp p_two=0.00781, p_holm_within=0.03125, 8/8 pairs)",
@@ -40,7 +41,7 @@
       "id": "p1-rl-llm",
       "track": "P1",
       "title": "Chess-Playing RLVR & Mech-Interp (Qwen/Qwen3-4B v1)",
-      "badge": "Modal A100/L4 · DAPO + Interp",
+      "badge": "Modal A100/L4 \u00b7 DAPO + Interp",
       "summary": "Piece-by-Square SFT (All-Linear LoRA r=64 sweeping Full-FT) followed by anti-hack sharp_wdl DAPO RLVR, repetition-aware 5-anchor Bradley-Terry Elo, stratified pass@k, and a 4-part Mechanistic Interpretability suite (board probes, LoRA QR-SVD, <think> sabotage, and Layer 26-29 Piece-Tracker head ablation).",
       "highlights": [
         "Anti-hack sharp_wdl DAPO (+10.3 pp legal, +10.0 pp emergent CoT V2, 60.3% -> 1.5% a-pawns)",
@@ -51,8 +52,8 @@
     {
       "id": "p2-layer-a",
       "track": "P2",
-      "title": "Layer A — Zero-Cost Static Browser Coach",
-      "badge": "$0 Hosting · GitHub Pages",
+      "title": "Layer A \u2014 Zero-Cost Static Browser Coach",
+      "badge": "$0 Hosting \u00b7 GitHub Pages",
       "summary": "100% client-side chess coach powered by single-threaded Stockfish-19 WASM and Maia-2 INT8 ONNX (with instant calibrated fallback), zero server backend, and zero COOP/COEP headers required.",
       "highlights": [
         "Direct CORS Lichess & Chess.com public username import",
@@ -64,7 +65,7 @@
       "id": "p2-layer-b",
       "track": "P2",
       "title": "Local 4B Zero-Slop AI Chess Coach (E5 Q4_K_M GGUF)",
-      "badge": "92.0% All-Clean · Beats 26B Teacher",
+      "badge": "92.0% All-Clean \u00b7 Beats 26B Teacher",
       "summary": "Deterministic 11-pattern python-chess tactical-fact grounding + 4,518 spotless V2 traces + Stockfish-free Strict V2 Coach-GRPO on Qwen/Qwen3-4B, exported as a 2.50 GB Q4_K_M GGUF + Ollama Modelfile (superseding 0.6B WebGPU after Strict V2 exposed 79.8% boilerplate slop at 0.6B).",
       "highlights": [
         "Arm A Strict V2-GRPO: 92.0% All-Clean (+3.3 pp above 26B Teacher, 100% L1/L2 spoiler-free, 0% slop)",
@@ -167,7 +168,7 @@
       "summary": "Full Python pytest + coverage gate, ruff lint/format gate, 72/72 JS test suite, zero-secret/hygiene audit, 0 active Modal apps, and synced docs/BENCHMARKS.md + public GitHub Pages Coach, Dashboard & LoopChess Browser Lab.",
       "verified_metrics": [
         "ruff check & ruff format clean",
-        "1,475 Python tests (95.41% coverage, gate >= 80%)",
+        "1,481 Python tests (95.46% coverage, gate >= 80%)",
         "72/72 JS unit tests passing (11 files)",
         "0 running Modal apps; zero secret/PII leakage"
       ]
@@ -429,16 +430,25 @@
       }
     },
     "step1_mcts_sf171_bt_elo": {
-      "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, actual 3-fold/50-move), Stockfish 17.1 UCI_LimitStrength; 5,724 total audited games project-wide across 16 pools (960 M4 + 1,680 P4-A 1M + 320 CB pilot + 80 Wave 2 scale_50m MCTS-256 + 400 P5-C ONNX Elo + 1,200 P5-A Direct H2H CB Confirmation + 80 P7 Sealed LoopChess-50M R=8 MCTS-256 + 80 P7 Sealed LoopChess-50M-PLN R=12 MCTS-64 + 160 P8 Sealed LoopChess-50M-PLN R=12 nodes=1 + 160 P9 Sealed LoopChess-50M-PLN R=8 nodes=1 + 80 P9 Sealed LoopChess-50M-PLN R=12 MCTS-16 + 80 P12 Sealed LoopChess-50M-PLN R=12 MCTS-256 + 100 P12-P14 SEALED Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense 58.2M + 98 P14-P17 Pooled Direct MCTS-64 H2H #2 PLN-R12 vs Base-R8 + 46 P16-P18 Direct PUCT MCTS-256 H2H #3 Loop-50M R=8 vs Dense 58.2M + 200 P18 SEALED INTERP #21B CB-64 vs Always-MCTS-4; 2,862W / 2,862B, 4,509 checkmates = 78.77%, 0 illegal moves, 0 forced 2-fold draws, 2 genuine 400-ply caps)",
-      "total_strict_fide_games_audited": 5724,
+      "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, actual 3-fold/50-move), Stockfish 17.1 UCI_LimitStrength; 6,042 total audited games project-wide across 17 pools (960 M4 + 1,680 P4-A 1M + 320 CB pilot + 80 Wave 2 scale_50m MCTS-256 + 400 P5-C ONNX Elo + 1,200 P5-A Direct H2H CB Confirmation + 80 P7 Sealed LoopChess-50M R=8 MCTS-256 + 80 P7 Sealed LoopChess-50M-PLN R=12 MCTS-64 + 160 P8 Sealed LoopChess-50M-PLN R=12 nodes=1 + 160 P9 Sealed LoopChess-50M-PLN R=8 nodes=1 + 80 P9 Sealed LoopChess-50M-PLN R=12 MCTS-16 + 80 P12 Sealed LoopChess-50M-PLN R=12 MCTS-256 + 100 P12-P14 SEALED Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense 58.2M + 98 P14-P17 Pooled Direct MCTS-64 H2H #2 PLN-R12 vs Base-R8 + 64 P16-P19 Direct PUCT MCTS-256 H2H #3 Loop-50M R=8 vs Dense 58.2M + 200 P18 SEALED INTERP #21B CB-64 vs Always-MCTS-4 + 300 P19 SEALED INTERP #22A Live Zero-Gradient Plato's Key 1M H2H; 3,021W / 3,021B, 4,693 checkmates = 77.67%, 0 illegal moves, 0 forced 2-fold draws, 2 genuine 400-ply caps)",
+      "total_strict_fide_games_audited": 6042,
       "scale_50m": {
         "nodes1_elo": 2401.14,
-        "nodes1_ci_95": [2331.54, 2471.92],
+        "nodes1_ci_95": [
+          2331.54,
+          2471.92
+        ],
         "mcts16_elo": 2570.88,
-        "mcts16_ci_95": [2512.35, 2626.98],
+        "mcts16_ci_95": [
+          2512.35,
+          2626.98
+        ],
         "mcts16_gain": 169.74,
         "mcts64_elo": 2742.46,
-        "mcts64_ci_95": [2681.83, 2803.97],
+        "mcts64_ci_95": [
+          2681.83,
+          2803.97
+        ],
         "mcts64_gain": 341.32,
         "mcts64_vs_sf2400_pct": 92.5,
         "mcts64_vs_sf2600_pct": 80.0,
@@ -446,7 +456,10 @@
         "mcts64_vs_sf3000_pct": 10.0,
         "mcts256_games": 80,
         "mcts256_elo": 2892.18,
-        "mcts256_ci_95": [2831.73, 2952.57],
+        "mcts256_ci_95": [
+          2831.73,
+          2952.57
+        ],
         "mcts256_se": 31.95,
         "mcts256_gain": 491.04,
         "mcts256_record": "26W-27D-27L",
@@ -463,12 +476,21 @@
       },
       "loop_50m_r8": {
         "nodes1_elo": 2291.21,
-        "nodes1_ci_95": [2217.14, 2360.81],
+        "nodes1_ci_95": [
+          2217.14,
+          2360.81
+        ],
         "mcts16_elo": 2545.25,
-        "mcts16_ci_95": [2478.18, 2608.47],
+        "mcts16_ci_95": [
+          2478.18,
+          2608.47
+        ],
         "mcts16_gain": 254.04,
         "mcts64_elo": 2608.47,
-        "mcts64_ci_95": [2538.59, 2669.7],
+        "mcts64_ci_95": [
+          2538.59,
+          2669.7
+        ],
         "mcts64_gain": 317.26,
         "mcts64_vs_sf2400_pct": 75.0,
         "mcts64_vs_sf2600_pct": 70.0,
@@ -477,7 +499,10 @@
         "mcts256_status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
         "mcts256_games": 80,
         "mcts256_elo": 2940.33,
-        "mcts256_ci_95": [2874.12, 3007.49],
+        "mcts256_ci_95": [
+          2874.12,
+          3007.49
+        ],
         "mcts256_se": 33.66,
         "mcts256_gain": 649.12,
         "mcts256_delta_vs_dense": 48.15,
@@ -499,7 +524,10 @@
           "status": "COMPLETE_160G_STRICT_FIDE_400PLY_SEALED",
           "games": 160,
           "elo": 2205.91,
-          "ci_95": [2137.68, 2269.11],
+          "ci_95": [
+            2137.68,
+            2269.11
+          ],
           "se": 34.03,
           "record_wdl": "56-40-64",
           "score": 76.0,
@@ -513,15 +541,26 @@
         "nodes1_status": "COMPLETE_160G_STRICT_FIDE_400PLY_SEALED",
         "nodes1_games": 160,
         "nodes1_elo": 2224.6,
-        "nodes1_ci_95": [2156.79, 2291.3],
+        "nodes1_ci_95": [
+          2156.79,
+          2291.3
+        ],
         "nodes1_se": 35.05,
         "nodes1_delta_vs_base_r8": -66.61,
         "nodes1_p_two_vs_base_r8": 0.187569,
         "mcts16_status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
         "mcts16_games": 80,
-        "mcts16_anchors_harvested": [2400, 2600, 2800, 3000],
+        "mcts16_anchors_harvested": [
+          2400,
+          2600,
+          2800,
+          3000
+        ],
         "mcts16_elo": 2589.78,
-        "mcts16_ci_95": [2545.25, 2639.24],
+        "mcts16_ci_95": [
+          2545.25,
+          2639.24
+        ],
         "mcts16_se": 23.26,
         "mcts16_record_wdl": "25-12-43",
         "mcts16_checkmates": 68,
@@ -534,15 +573,26 @@
         "mcts64_status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
         "mcts64_games": 80,
         "mcts64_elo": 2681.83,
-        "mcts64_ci_95": [2614.66, 2754.65],
+        "mcts64_ci_95": [
+          2614.66,
+          2754.65
+        ],
         "mcts64_se": 37.27,
         "mcts64_delta_vs_base_r8": 73.36,
         "mcts64_p_two_vs_base_r8": 0.149859,
         "mcts256_status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
         "mcts256_games": 80,
-        "mcts256_anchors_harvested": [2600, 2800, 3000, 3190],
+        "mcts256_anchors_harvested": [
+          2600,
+          2800,
+          3000,
+          3190
+        ],
         "mcts256_elo": 2904.2,
-        "mcts256_ci_95": [2837.82, 2964.55],
+        "mcts256_ci_95": [
+          2837.82,
+          2964.55
+        ],
         "mcts256_se": 31.62,
         "mcts256_record_wdl": "28-25-27",
         "mcts256_checkmates": 55,
@@ -600,9 +650,9 @@
       },
       "onnx_4graph_n40": {
         "fp16_r8_top1": "40/40",
-        "fp16_r8_kl": 3.73e-7,
+        "fp16_r8_kl": 3.73e-07,
         "fp16_r12_top1": "40/40",
-        "fp16_r12_kl": 5.08e-7,
+        "fp16_r12_kl": 5.08e-07,
         "q4f16_r8_top1": "39/40",
         "q4f16_r12_top1": "37/40"
       }
@@ -630,18 +680,30 @@
         "protocol": "Strict-FIDE 400-ply (match_rules.py, claim_draw=False, 0 illegal / 0 premature 2-fold draws)",
         "nodes1_games": 160,
         "nodes1_elo": 2103.03,
-        "nodes1_ci_95": [2042.3, 2169.95],
+        "nodes1_ci_95": [
+          2042.3,
+          2169.95
+        ],
         "mcts16_games": 80,
         "mcts16_elo": 2164.52,
-        "mcts16_ci_95": [2056.9, 2263.62],
+        "mcts16_ci_95": [
+          2056.9,
+          2263.62
+        ],
         "mcts16_gain": 61.49,
         "mcts64_games": 80,
         "mcts64_elo": 2429.12,
-        "mcts64_ci_95": [2348.55, 2514.87],
+        "mcts64_ci_95": [
+          2348.55,
+          2514.87
+        ],
         "mcts64_gain": 326.09,
         "mcts256_games": 80,
         "mcts256_elo": 2694.37,
-        "mcts256_ci_95": [2641.87, 2750.35],
+        "mcts256_ci_95": [
+          2641.87,
+          2750.35
+        ],
         "mcts256_gain": 591.34,
         "mcts256_vs_sf2600_pct": 80.0,
         "illegal_moves": 0
@@ -649,7 +711,7 @@
       "onnx_4graph_n40": {
         "fp16_mb": 2.01,
         "fp16_top1": "40/40",
-        "fp16_kl_mean": 2.69e-6,
+        "fp16_kl_mean": 2.69e-06,
         "q4f16_kb": 799.48,
         "q4f16_top1": "32/40",
         "q4f16_kl_mean": 0.0576
@@ -715,12 +777,15 @@
       "illegal_moves": 0,
       "premature_2fold_draws": 0,
       "mcts256_loop1m_elo": 2694.37,
-      "mcts256_loop1m_ci_95": [2641.87, 2750.35],
+      "mcts256_loop1m_ci_95": [
+        2641.87,
+        2750.35
+      ],
       "band2_r8_n4_elo": 2261.24,
       "band2_r2_n16_elo": 1989.78,
       "band2_delta_elo": 271.46,
       "band2_z_score": 3.793,
-      "band2_p_value": 1.491e-4,
+      "band2_p_value": 0.0001491,
       "band2_nominal_flops_savings_pct": 20.9,
       "band2_empirical_flops_savings_pct": 15.2,
       "r12_cells_on_frontier": 0
@@ -730,7 +795,10 @@
       "top8_pv_sufficiency_50m_pln_r12_p": 1.16e-10,
       "top8_pv_sufficiency_50m_r8_pct": 91.5,
       "top8_pv_sufficiency_1m_r8_pct": 84.8,
-      "disjoint_puzzle_error_auroc_range": [0.869, 0.91],
+      "disjoint_puzzle_error_auroc_range": [
+        0.869,
+        0.91
+      ],
       "loop1m_bench200_100cp_oof_delta_auroc": 0.1525,
       "loop1m_bench200_100cp_oof_p": 0.0175,
       "dense_r1_12_ouro_cdf_100pct_peak_gflop_savings_puz_pct": -2.57,
@@ -774,7 +842,10 @@
         "calibration_val_shard_boards": 5000,
         "arm_a_cb_mcts16": {
           "elo": 2071.16,
-          "ci_95": [1971.27, 2164.52],
+          "ci_95": [
+            1971.27,
+            2164.52
+          ],
           "esc_rate_pct": 31.63,
           "override_rate_pct": 41.19,
           "emp_gflops_per_move": 3.276,
@@ -782,7 +853,10 @@
         },
         "arm_b_random_mcts16": {
           "elo": 2078.18,
-          "ci_95": [1979.88, 2164.52],
+          "ci_95": [
+            1979.88,
+            2164.52
+          ],
           "esc_rate_pct": 32.23,
           "override_rate_pct": 30.69,
           "emp_gflops_per_move": 3.141,
@@ -790,7 +864,10 @@
         },
         "arm_c_cb_mcts64": {
           "elo": 2293.94,
-          "ci_95": [2202.26, 2385.34],
+          "ci_95": [
+            2202.26,
+            2385.34
+          ],
           "esc_rate_pct": 30.41,
           "override_rate_pct": 47.64,
           "emp_gflops_per_move": 10.509,
@@ -800,7 +877,10 @@
         },
         "arm_d_random_mcts64": {
           "elo": 2170.88,
-          "ci_95": [2078.18, 2257.54],
+          "ci_95": [
+            2078.18,
+            2257.54
+          ],
           "esc_rate_pct": 30.37,
           "override_rate_pct": 36.46,
           "emp_gflops_per_move": 10.034,
@@ -818,7 +898,10 @@
         "arm_c_vs_arm_d_pair_perm_p_one_sided": 0.0628,
         "arm_c_vs_arm_d_pair_perm_p_two_sided": 0.1228,
         "arm_c_vs_arm_d_pair_t_stat": 1.681,
-        "arm_c_vs_arm_d_cluster_bootstrap_95ci": [-0.0189, 0.2688],
+        "arm_c_vs_arm_d_cluster_bootstrap_95ci": [
+          -0.0189,
+          0.2688
+        ],
         "arm_c_vs_arm_d_10fen_exact_perm_p_one_sided": 0.04,
         "arm_c_vs_arm_d_10fen_exact_perm_p_two_sided": 0.0801,
         "arm_c_vs_arm_d_bt_wald_p_two_sided": 0.057,
@@ -848,7 +931,11 @@
       }
     },
     "frozen_platonic_map_50m_to_1m": {
-      "shape": [8, 128, 512],
+      "shape": [
+        8,
+        128,
+        512
+      ],
       "overlap_pct": 0.0,
       "max_ortho_error_fro": 3.36e-14,
       "overlap_r7_r8": 0.9986,
@@ -904,13 +991,13 @@
       "halt_gate_bytes": 5866,
       "real_boards_n40_r8": {
         "fp16_legal_top1": "40/40",
-        "fp16_legal_kl_mean": 4.85e-7,
+        "fp16_legal_kl_mean": 4.85e-07,
         "q4f16_legal_top1": "40/40",
         "q4f16_legal_kl_mean": 0.00218
       },
       "synthetic_randn_fp16_kl": {
-        "r4_pass": 5.41e-6,
-        "r8": 1.24e-5
+        "r4_pass": 5.41e-06,
+        "r8": 1.24e-05
       }
     }
   },
@@ -927,7 +1014,10 @@
         "record_wdl": "151-130-119",
         "score_pct": 54.0,
         "logistic_delta_elo": 27.85,
-        "ci_95": [-0.0, 55.18],
+        "ci_95": [
+          -0.0,
+          55.18
+        ],
         "se": 14.13,
         "game_sign_p_one_sided": 0.029507,
         "game_sign_p_two_sided": 0.059013,
@@ -942,7 +1032,10 @@
         "record_wdl": "133-139-128",
         "score_pct": 50.625,
         "logistic_delta_elo": 4.34,
-        "ci_95": [-23.49, 32.23],
+        "ci_95": [
+          -23.49,
+          32.23
+        ],
         "se": 14.3,
         "pair_perm_p_one_sided": 0.40346,
         "pair_perm_p_two_sided": 0.80292,
@@ -950,7 +1043,10 @@
       },
       "paired_2x2_interaction": {
         "delta_elo": 23.51,
-        "ci_95": [-17.38, 65.36],
+        "ci_95": [
+          -17.38,
+          65.36
+        ],
         "pair_perm_p_one_sided": 0.143386,
         "pair_perm_p_two_sided": 0.279772
       },
@@ -959,7 +1055,10 @@
         "record_wdl": "129-118-153",
         "score_pct": 47.0,
         "logistic_delta_elo": -20.87,
-        "ci_95": [-50.74, 8.69],
+        "ci_95": [
+          -50.74,
+          8.69
+        ],
         "se": 15.09,
         "pair_perm_p_one_sided": 0.922308,
         "pair_perm_p_two_sided": 0.191381,
@@ -1044,12 +1143,18 @@
         "max_kl_r8": 0.0363,
         "max_kl_r12": 0.03308,
         "sf171_160g_elo": 2066.66,
-        "sf171_160g_ci_95": [2005.29, 2127.27],
+        "sf171_160g_ci_95": [
+          2005.29,
+          2127.27
+        ],
         "wald_p_two_sided_vs_fp32": 0.427421,
         "h2h_100g_vs_fp32_wdl": "35-44-21",
         "h2h_100g_vs_fp32_score_pct": 57.0,
         "h2h_100g_vs_fp32_delta_elo": 48.96,
-        "h2h_100g_vs_fp32_ci_95": [-0.0, 96.19],
+        "h2h_100g_vs_fp32_ci_95": [
+          -0.0,
+          96.19
+        ],
         "h2h_100g_vs_fp32_p_perm_two": 0.068319,
         "h2h_100g_vs_fp32_p_perm_one": 0.03455,
         "matched_40g_delta_pp_vs_naive_rtn": 21.25,
@@ -1066,7 +1171,10 @@
         "h2h_100g_vs_fp32_wdl": "26-53-21",
         "h2h_100g_vs_fp32_score_pct": 52.5,
         "h2h_100g_vs_fp32_delta_elo": 17.39,
-        "h2h_100g_vs_fp32_ci_95": [-20.87, 52.51],
+        "h2h_100g_vs_fp32_ci_95": [
+          -20.87,
+          52.51
+        ],
         "h2h_100g_vs_fp32_p_perm_two": 0.474025
       }
     },
@@ -1077,7 +1185,10 @@
       "record_wdl": "27-12-15",
       "score_pct": 61.11,
       "elo": 2879.16,
-      "ci_95": [2807.24, 2947.08],
+      "ci_95": [
+        2807.24,
+        2947.08
+      ],
       "se": 36.98,
       "checkmate_pct": 77.78,
       "illegal_moves": 0,
@@ -1103,7 +1214,10 @@
       "record_wdl": "30-23-23",
       "score_pct": 54.61,
       "elo": 2924.82,
-      "ci_95": [2856.14, 2994.9],
+      "ci_95": [
+        2856.14,
+        2994.9
+      ],
       "se": 34.76,
       "checkmates": 53,
       "checkmate_pct": 69.74,
@@ -1123,7 +1237,11 @@
       "games_audited": 20,
       "target_games": 80,
       "anchor_completed": 2400,
-      "anchors_in_flight": [2600, 2800, 3000],
+      "anchors_in_flight": [
+        2600,
+        2800,
+        3000
+      ],
       "record_wdl": "20-0-0",
       "score_pct": 100.0,
       "checkmates": 20,
@@ -1158,9 +1276,9 @@
         "matched_random_20seed_mean_pct": 68.41,
         "matched_random_20seed_std_pct": 0.5,
         "delta_vs_matched_random_pp": 4.59,
-        "vs_random_paired_perm_p_one": 1e-4,
-        "vs_random_paired_perm_p_two": 1e-4,
-        "vs_random_median_mcnemar_p_two": 1.28e-8
+        "vs_random_paired_perm_p_one": 0.0001,
+        "vs_random_paired_perm_p_two": 0.0001,
+        "vs_random_median_mcnemar_p_two": 1.28e-08
       },
       "zg2_latent_time_travel": {
         "status": "COMPLETE_1M_AND_50M",
@@ -1199,7 +1317,7 @@
         "scale50m_L12_to_loop1m_r8_haar_5seed_raw_legal_mean_pct": 2.76,
         "scale50m_L12_to_loop1m_r8_haar_5seed_raw_legal_std_pct": 2.6,
         "scale50m_L12_to_loop1m_r8_pk_vs_haar5_med_mcnemar_p_two": 9.51e-168,
-        "scale50m_L12_to_loop1m_r8_pk_vs_haar5_perm_p_two": 1e-4,
+        "scale50m_L12_to_loop1m_r8_pk_vs_haar5_perm_p_two": 0.0001,
         "native_wdl_exact_ties": 0
       }
     }
@@ -1226,7 +1344,10 @@
       "record_wdl": "31-25-24",
       "score_pct": 54.375,
       "elo": 2940.33,
-      "ci_95": [2874.12, 3007.49],
+      "ci_95": [
+        2874.12,
+        3007.49
+      ],
       "se": 33.66,
       "delta_vs_dense_58m": 48.15,
       "delta_vs_nodes1": 649.12,
@@ -1252,7 +1373,10 @@
       "record_wdl": "34-9-37",
       "score_pct": 48.125,
       "elo": 2681.83,
-      "ci_95": [2614.66, 2754.65],
+      "ci_95": [
+        2614.66,
+        2754.65
+      ],
       "se": 37.27,
       "delta_vs_base_r8_mcts64": 73.36,
       "delta_vs_dense_mcts64": -60.63,
@@ -1277,7 +1401,7 @@
       "eval_vs_train_overlap_ids": 0,
       "calib_vs_eval_key34_overlap": 0,
       "max_orthogonality_error": 9.082e-14,
-      "slerp_max_norm_err_float32": 5.099e-5,
+      "slerp_max_norm_err_float32": 5.099e-05,
       "native_loop50m_acc_pct": 74.4,
       "native_dense58m_acc_pct": 78.5,
       "full_graft_a1_acc_pct": 77.4,
@@ -1287,17 +1411,17 @@
       "linear_zero_dmg_a0_1_acc_pct": 75.3,
       "linear_zero_dmg_a0_2_acc_pct": 75.9,
       "linear_zero_dmg_a0_2_rec_dmg": "15/0",
-      "linear_zero_dmg_a0_2_p_two": 6.104e-5,
-      "linear_zero_dmg_a0_2_p_holm_g20": 1.135e-3,
+      "linear_zero_dmg_a0_2_p_two": 6.104e-05,
+      "linear_zero_dmg_a0_2_p_holm_g20": 0.001135,
       "linear_a0_6_acc_pct": 77.9,
-      "linear_a0_6_p_two": 3.312e-6,
-      "linear_a0_6_p_holm_g20": 6.624e-5,
+      "linear_a0_6_p_two": 3.312e-06,
+      "linear_a0_6_p_holm_g20": 6.624e-05,
       "linear_peak_a0_9_acc_pct": 78.1,
       "linear_peak_a0_9_elo": 1961.88,
       "linear_peak_a0_9_delta_pp": 3.7,
       "linear_peak_a0_9_delta_elo": 84.29,
       "linear_peak_a0_9_rec_dmg": "60/23",
-      "linear_peak_a0_9_p_holm_g20": 1.135e-3,
+      "linear_peak_a0_9_p_holm_g20": 0.001135,
       "linear_peak_a0_9_vs_dense_p_two": 0.775,
       "slerp_a0_9_acc_pct": 77.1,
       "slerp_peak_a1_0_acc_pct": 77.4,
@@ -1319,8 +1443,8 @@
       "dark65_r4": {
         "status": "complete_9pt_5seed",
         "combined_m16_holm_survived": "16/16",
-        "max_perm_p_h16": 4.8e-3,
-        "max_med_mc_p_h16": 6.35e-3,
+        "max_perm_p_h16": 0.0048,
+        "max_med_mc_p_h16": 0.00635,
         "k1_loop_delta_pv_pct": 18.46,
         "k1_plat_disagree_pct": 27.69,
         "k1_rand_5seed_pct": "3.38 +/- 1.51",
@@ -1328,44 +1452,44 @@
         "k4_plat_disagree_pct": 53.85,
         "k4_rand_5seed_pct": "8.92 +/- 1.79",
         "k4_bottom_k_pct": 1.54,
-        "k4_loop_delta_pv_med_mc_p_h16": 1.79e-7,
+        "k4_loop_delta_pv_med_mc_p_h16": 1.79e-07,
         "k32_loop_delta_pv_pct": 89.23,
         "k32_plat_disagree_pct": 95.38
       },
       "dark65_r6": {
         "status": "complete_9pt_5seed",
         "combined_m16_holm_survived": "16/16",
-        "max_perm_p_h16": 4.0e-3,
-        "max_med_mc_p_h16": 3.38e-2,
+        "max_perm_p_h16": 0.004,
+        "max_med_mc_p_h16": 0.0338,
         "k1_loop_delta_pv_pct": 20.0,
         "k4_loop_delta_pv_pct": 55.38,
         "k4_rand_5seed_pct": "8.00 +/- 2.26",
         "k4_bottom_k_pct": 0.0,
-        "k4_loop_delta_pv_med_mc_p_h16": 1.64e-7
+        "k4_loop_delta_pv_med_mc_p_h16": 1.64e-07
       },
       "unconditional_n1000_anchors_r4": {
         "native_acc_pct": 74.4,
         "loop_delta_pv_k4_acc_pct": 76.4,
         "loop_delta_pv_k4_delta_pp": 2.0,
         "loop_delta_pv_k4_pct_of_all64": 66.67,
-        "loop_delta_pv_k4_p_two": 1.69e-2,
-        "loop_delta_pv_k4_p_holm_m6": 6.39e-2,
+        "loop_delta_pv_k4_p_two": 0.0169,
+        "loop_delta_pv_k4_p_holm_m6": 0.0639,
         "loop_delta_pv_k8_acc_pct": 76.6,
         "loop_delta_pv_k8_pct_of_all64": 73.33,
         "loop_delta_pv_k16_acc_pct": 76.7,
         "loop_delta_pv_k16_pct_of_all64": 76.67,
         "all64_acc_pct": 77.4,
-        "all64_p_holm_m6": 2.11e-2
+        "all64_p_holm_m6": 0.0211
       },
       "unconditional_alpha1000_r4": {
         "a0_25_acc_pct": 75.7,
-        "a0_25_p_h4": 7.2e-3,
+        "a0_25_p_h4": 0.0072,
         "a0_50_acc_pct": 77.0,
-        "a0_50_p_h4": 8.89e-4,
+        "a0_50_p_h4": 0.000889,
         "a0_75_acc_pct": 77.0,
-        "a0_75_p_h4": 5.58e-3,
+        "a0_75_p_h4": 0.00558,
         "a1_00_acc_pct": 77.4,
-        "a1_00_p_h4": 7.04e-3
+        "a1_00_p_h4": 0.00704
       }
     },
     "tpu_4plus1_diagnostic": {
@@ -1400,10 +1524,16 @@
       "score": 78.5,
       "score_pct": 49.0625,
       "elo": 2224.6,
-      "ci_95": [2156.79, 2291.3],
+      "ci_95": [
+        2156.79,
+        2291.3
+      ],
       "se": 35.05,
       "delta_vs_base_r8_nodes1": -66.61,
-      "ci_95_diff": [-165.68, 32.46],
+      "ci_95_diff": [
+        -165.68,
+        32.46
+      ],
       "z_stat": -1.3178,
       "p_two_sided": 0.187569,
       "ci_95_overlap": true,
@@ -1423,19 +1553,31 @@
       "status": "INTERIM_40G_OF_80G_HARVESTED",
       "games_audited": 40,
       "target_games": 80,
-      "anchors_harvested": [2400, 2600],
-      "anchors_pending": [2800, 3000],
+      "anchors_harvested": [
+        2400,
+        2600
+      ],
+      "anchors_pending": [
+        2800,
+        3000
+      ],
       "white_games": 20,
       "black_games": 20,
       "record_wdl": "24-9-7",
       "score": 28.5,
       "score_pct": 71.25,
       "elo": 2670.03,
-      "ci_95": [2616.09, 2731.03],
+      "ci_95": [
+        2616.09,
+        2731.03
+      ],
       "se": 31.89,
       "base_r8_matched_anchors_elo": 2576.33,
       "delta_vs_base_r8_matched_anchors": 93.7,
-      "ci_95_diff_matched": [-8.14, 195.54],
+      "ci_95_diff_matched": [
+        -8.14,
+        195.54
+      ],
       "z_stat_matched": 1.8034,
       "p_two_sided_matched": 0.071327,
       "ci_95_overlap_matched": true,
@@ -1457,10 +1599,16 @@
       "status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
       "games_audited": 80,
       "elo": 2681.83,
-      "ci_95": [2614.66, 2754.65],
+      "ci_95": [
+        2614.66,
+        2754.65
+      ],
       "se": 37.27,
       "delta_vs_base_r8_mcts64": 73.36,
-      "ci_95_diff": [-26.49, 173.21],
+      "ci_95_diff": [
+        -26.49,
+        173.21
+      ],
       "z_stat": 1.44,
       "p_two_sided": 0.149859,
       "ci_95_overlap": true
@@ -1469,19 +1617,31 @@
       "status": "INTERIM_38G_OF_80G_HARVESTED",
       "games_audited": 38,
       "target_games": 80,
-      "anchors_harvested": [2600, 2800, 3000],
-      "anchors_pending": [3190],
+      "anchors_harvested": [
+        2600,
+        2800,
+        3000
+      ],
+      "anchors_pending": [
+        3190
+      ],
       "white_games": 19,
       "black_games": 19,
       "record_wdl": "21-8-9",
       "score": 25.0,
       "score_pct": 65.7895,
       "elo": 2868.17,
-      "ci_95": [2774.76, 2961.23],
+      "ci_95": [
+        2774.76,
+        2961.23
+      ],
       "se": 46.37,
       "base_r8_matched_anchors_elo": 2885.63,
       "delta_vs_base_r8_matched_anchors": -17.46,
-      "ci_95_diff_matched": [-134.26, 99.34],
+      "ci_95_diff_matched": [
+        -134.26,
+        99.34
+      ],
       "z_stat_matched": -0.293,
       "p_two_sided_matched": 0.769527,
       "ci_95_overlap_matched": true,
@@ -1547,7 +1707,10 @@
       "score": 76.0,
       "score_pct": 47.5,
       "elo": 2205.91,
-      "ci_95": [2137.68, 2269.11],
+      "ci_95": [
+        2137.68,
+        2269.11
+      ],
       "se": 34.03,
       "checkmates": 120,
       "checkmate_pct": 75.0,
@@ -1562,12 +1725,18 @@
         "se_diff_pln_r8_vs_base_r8": 49.84,
         "z_stat_pln_r8_vs_base_r8": -1.7113,
         "p_two_sided_pln_r8_vs_base_r8": 0.087021,
-        "ci_95_diff_pln_r8_vs_base_r8": [-182.99, 12.39],
+        "ci_95_diff_pln_r8_vs_base_r8": [
+          -182.99,
+          12.39
+        ],
         "r12_vs_r8_depth_effect_on_pln": 18.69,
         "se_diff_r12_vs_r8": 48.85,
         "z_stat_r12_vs_r8": 0.3826,
         "p_two_sided_r12_vs_r8": 0.70203,
-        "ci_95_diff_r12_vs_r8": [-77.06, 114.44],
+        "ci_95_diff_r12_vs_r8": [
+          -77.06,
+          114.44
+        ],
         "total_pln_r12_minus_base_r8": -66.61,
         "ci_95_overlap": true
       },
@@ -1582,7 +1751,12 @@
       "status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
       "games_audited": 80,
       "target_games": 80,
-      "anchors_harvested": [2400, 2600, 2800, 3000],
+      "anchors_harvested": [
+        2400,
+        2600,
+        2800,
+        3000
+      ],
       "anchors_pending": [],
       "white_games": 40,
       "black_games": 40,
@@ -1590,11 +1764,17 @@
       "score": 31.0,
       "score_pct": 38.75,
       "elo": 2589.78,
-      "ci_95": [2545.25, 2639.24],
+      "ci_95": [
+        2545.25,
+        2639.24
+      ],
       "se": 23.26,
       "delta_vs_base_r8_mcts16": 44.53,
       "se_diff_vs_base_r8": 40.73,
-      "ci_95_diff_vs_base_r8": [-35.29, 124.35],
+      "ci_95_diff_vs_base_r8": [
+        -35.29,
+        124.35
+      ],
       "z_stat_vs_base_r8": 1.0934,
       "p_two_sided_vs_base_r8": 0.274214,
       "ci_95_overlap_vs_base_r8": true,
@@ -1617,7 +1797,10 @@
       "status": "COMPLETE_80G_STRICT_FIDE_400PLY_SEALED",
       "games_audited": 80,
       "elo": 2681.83,
-      "ci_95": [2614.66, 2754.65],
+      "ci_95": [
+        2614.66,
+        2754.65
+      ],
       "se": 37.27,
       "delta_vs_base_r8_mcts64": 73.36,
       "p_two_sided": 0.149859,
@@ -1628,24 +1811,38 @@
       "games_audited": 50,
       "target_games": 80,
       "games_remaining_running": 30,
-      "anchors_harvested": [2600, 2800, 3000, 3190],
+      "anchors_harvested": [
+        2600,
+        2800,
+        3000,
+        3190
+      ],
       "white_games": 25,
       "black_games": 25,
       "record_wdl": "22-12-16",
       "score": 28.0,
       "score_pct": 56.0,
       "elo": 2896.6,
-      "ci_95": [2814.76, 2982.38],
+      "ci_95": [
+        2814.76,
+        2982.38
+      ],
       "se": 44.85,
       "delta_vs_dense_58m_mcts256": 4.42,
       "se_diff_vs_dense_58m": 55.07,
-      "ci_95_diff_vs_dense_58m": [-103.51, 112.35],
+      "ci_95_diff_vs_dense_58m": [
+        -103.51,
+        112.35
+      ],
       "z_stat_vs_dense_58m": 0.0803,
       "p_two_sided_vs_dense_58m": 0.936025,
       "ci_95_overlap_vs_dense_58m": true,
       "delta_vs_base_r8_mcts256": -43.73,
       "se_diff_vs_base_r8": 56.08,
-      "ci_95_diff_vs_base_r8": [-153.64, 66.18],
+      "ci_95_diff_vs_base_r8": [
+        -153.64,
+        66.18
+      ],
       "z_stat_vs_base_r8": -0.7798,
       "p_two_sided_vs_base_r8": 0.435488,
       "ci_95_overlap_vs_base_r8": true,
@@ -1673,7 +1870,10 @@
         "strict_fide_max_plies": 400,
         "claim_draw_true_count": 0,
         "mcts_nodes": 64,
-        "chunks_live": ["c1 (pairs 0..16, 34g)", "c2 (pairs 17..33, 34g)"],
+        "chunks_live": [
+          "c1 (pairs 0..16, 34g)",
+          "c2 (pairs 17..33, 34g)"
+        ],
         "games_live": 68,
         "pre_staged_refill_queue": "c3 (32g) + 100g PLN-R12 vs Base R=8 H2H (c1..c5)"
       },
@@ -1720,7 +1920,10 @@
           "oof_blunder_recall_pct": 59.09,
           "exact_30pct_blunder_recall_pct": 54.55,
           "auroc": 0.7051,
-          "auroc_ci_95": [0.591, 0.821],
+          "auroc_ci_95": [
+            0.591,
+            0.821
+          ],
           "raw_p_one": 0.0004,
           "bonferroni_p_adj": 0.008,
           "holm_p_adj": 0.008
@@ -1731,7 +1934,10 @@
           "oof_blunder_recall_pct": 59.09,
           "exact_30pct_blunder_recall_pct": 63.64,
           "auroc": 0.7103,
-          "auroc_ci_95": [0.597, 0.815],
+          "auroc_ci_95": [
+            0.597,
+            0.815
+          ],
           "cp_p_one": 0.11679,
           "recall_p_one": 0.0075
         },
@@ -1741,7 +1947,10 @@
           "auroc": 0.6065,
           "vs_all64_recall_gain_pp": 22.73
         },
-        "single_model_geometry_1m_auroc_range": [0.333, 0.4977],
+        "single_model_geometry_1m_auroc_range": [
+          0.333,
+          0.4977
+        ],
         "late_policy_flip_count_discrete_tie_overshoot": true
       },
       "task_regime_inversion_puzzles_1000": {
@@ -1930,7 +2139,10 @@
       "score": 37.5,
       "score_pct": 52.08,
       "bt_elo": 2882.09,
-      "bt_ci_95": [2817.54, 2947.42],
+      "bt_ci_95": [
+        2817.54,
+        2947.42
+      ],
       "std_error": 32.88,
       "checkmates": 51,
       "checkmate_pct": 70.83,
@@ -1938,33 +2150,81 @@
       "tt_reuse_pct": 45.8,
       "violations": 0,
       "all_checks_passed": true,
-      "anchors_sealed_20g": [2600, 2800, 3000],
-      "anchors_running": [3190],
+      "anchors_sealed_20g": [
+        2600,
+        2800,
+        3000
+      ],
+      "anchors_running": [
+        3190
+      ],
       "per_anchor": {
-        "sf_2600": { "games": 20, "sealed": true, "score": 18.0, "score_pct": 90.0, "bt_elo": 2981.7 },
-        "sf_2800": { "games": 20, "sealed": true, "score": 10.5, "score_pct": 52.5, "bt_elo": 2817.39 },
-        "sf_3000": { "games": 20, "sealed": true, "score": 6.0, "score_pct": 30.0, "bt_elo": 2852.81 },
-        "sf_3190": { "games": 12, "sealed": false, "score": 3.0, "score_pct": 25.0, "bt_elo": 2999.15 }
+        "sf_2600": {
+          "games": 20,
+          "sealed": true,
+          "score": 18.0,
+          "score_pct": 90.0,
+          "bt_elo": 2981.7
+        },
+        "sf_2800": {
+          "games": 20,
+          "sealed": true,
+          "score": 10.5,
+          "score_pct": 52.5,
+          "bt_elo": 2817.39
+        },
+        "sf_3000": {
+          "games": 20,
+          "sealed": true,
+          "score": 6.0,
+          "score_pct": 30.0,
+          "bt_elo": 2852.81
+        },
+        "sf_3190": {
+          "games": 12,
+          "sealed": false,
+          "score": 3.0,
+          "score_pct": 25.0,
+          "bt_elo": 2999.15
+        }
       },
       "vs_base_r8_mcts256": {
         "elo_diff": -58.24,
         "p_two_sided": 0.215819,
-        "ci_95": [-150.46, 33.98],
+        "ci_95": [
+          -150.46,
+          33.98
+        ],
         "ci_95_overlap": true
       },
       "vs_dense_58m_mcts256": {
         "elo_diff": -10.09,
         "p_two_sided": 0.825807,
-        "ci_95": [-99.95, 79.77],
+        "ci_95": [
+          -99.95,
+          79.77
+        ],
         "ci_95_overlap": true
       }
     },
     "interp14a_tree_leaf_calibration": {
       "stockfish_ground_truth": "Stockfish 17.1 UCI_ShowWDL depth=12",
       "n_leaves": 800,
-      "depth_counts": { "d2": 267, "d3": 267, "d4": 266 },
-      "origin_counts": { "shared": 268, "base_only": 266, "pln_only": 266 },
-      "stratum_counts": { "quiet": 412, "tactical_non_sac": 299, "sacrifice_or_imbalance": 89 },
+      "depth_counts": {
+        "d2": 267,
+        "d3": 267,
+        "d4": 266
+      },
+      "origin_counts": {
+        "shared": 268,
+        "base_only": 266,
+        "pln_only": 266
+      },
+      "stratum_counts": {
+        "quiet": 412,
+        "tactical_non_sac": 299,
+        "sacrifice_or_imbalance": 89
+      },
       "disjointness_overlaps": {
         "bench200_raw_fen4": 0,
         "bench200_stm_fen4": 0,
@@ -1973,13 +2233,37 @@
         "deepmind_10k_all_plies": 0
       },
       "models_overall": {
-        "base_r8": { "brier_wdl_3class": 0.3047, "brier_expected_score": 0.03859, "ece": 0.11717, "mae_ev": 0.14392, "spearman_wdl": 0.9429, "pearson_wdl": 0.87888 },
-        "pln_r8": { "brier_wdl_3class": 0.30739, "brier_expected_score": 0.03915, "ece": 0.11694, "mae_ev": 0.14569, "spearman_wdl": 0.94008, "pearson_wdl": 0.87678 },
-        "pln_r12": { "brier_wdl_3class": 0.30806, "brier_expected_score": 0.03932, "ece": 0.11647, "mae_ev": 0.14583, "spearman_wdl": 0.93858, "pearson_wdl": 0.87568 }
+        "base_r8": {
+          "brier_wdl_3class": 0.3047,
+          "brier_expected_score": 0.03859,
+          "ece": 0.11717,
+          "mae_ev": 0.14392,
+          "spearman_wdl": 0.9429,
+          "pearson_wdl": 0.87888
+        },
+        "pln_r8": {
+          "brier_wdl_3class": 0.30739,
+          "brier_expected_score": 0.03915,
+          "ece": 0.11694,
+          "mae_ev": 0.14569,
+          "spearman_wdl": 0.94008,
+          "pearson_wdl": 0.87678
+        },
+        "pln_r12": {
+          "brier_wdl_3class": 0.30806,
+          "brier_expected_score": 0.03932,
+          "ece": 0.11647,
+          "mae_ev": 0.14583,
+          "spearman_wdl": 0.93858,
+          "pearson_wdl": 0.87568
+        }
       },
       "pln_r12_minus_base_r8": {
         "brier_wdl_3class_diff": 0.00336,
-        "brier_wdl_3class_ci_95": [0.00128, 0.00555],
+        "brier_wdl_3class_ci_95": [
+          0.00128,
+          0.00555
+        ],
         "brier_wdl_3class_p_two": 0.0006,
         "brier_wdl_3class_p_holm_all": 0.0054,
         "mae_ev_diff": 0.00191,
@@ -2003,7 +2287,10 @@
       }
     },
     "interp14b_paired_mcts_bench200": {
-      "cp_clip_range": [-1000.0, 1000.0],
+      "cp_clip_range": [
+        -1000.0,
+        1000.0
+      ],
       "full_n200": {
         "base_r8_nodes1_cp": 20.11,
         "pln_r12_nodes1_cp": 23.71,
@@ -2018,16 +2305,34 @@
         "pln_mcts16_sf_top1_p_two": 0.0175
       },
       "stratified_n32": {
-        "phase_counts": { "opening": 8, "middlegame": 18, "endgame": 6 },
-        "base_r8_cp_progression": [11.22, 5.91, 15.19],
-        "pln_r12_cp_progression": [14.34, 9.13, 2.13],
+        "phase_counts": {
+          "opening": 8,
+          "middlegame": 18,
+          "endgame": 6
+        },
+        "base_r8_cp_progression": [
+          11.22,
+          5.91,
+          15.19
+        ],
+        "pln_r12_cp_progression": [
+          14.34,
+          9.13,
+          2.13
+        ],
         "pln_vs_base_mcts64_diff_cp": -13.06,
-        "pln_vs_base_mcts64_ci_95": [-28.88, -2.59],
+        "pln_vs_base_mcts64_ci_95": [
+          -28.88,
+          -2.59
+        ],
         "pln_vs_base_mcts64_p_one_less": 0.00781,
         "pln_vs_base_mcts64_p_two": 0.01563,
         "pln_vs_base_mcts64_p_holm_within": 0.0625,
         "did_mcts64_cp": -16.19,
-        "did_mcts64_ci_95": [-31.31, -3.81],
+        "did_mcts64_ci_95": [
+          -31.31,
+          -3.81
+        ],
         "did_mcts64_p_one_less": 0.00391,
         "did_mcts64_p_two": 0.00781,
         "did_mcts64_p_holm_within": 0.03125,
@@ -2078,9 +2383,18 @@
       "losses": 27,
       "score": 40.5,
       "score_pct": 50.625,
-      "pentanomial": { "LL": 4, "LD": 11, "WL_DD": 14, "WD": 2, "WW": 9 },
+      "pentanomial": {
+        "LL": 4,
+        "LD": 11,
+        "WL_DD": 14,
+        "WD": 2,
+        "WW": 9
+      },
       "bt_elo": 2904.2,
-      "bt_ci_95": [2837.82, 2964.55],
+      "bt_ci_95": [
+        2837.82,
+        2964.55
+      ],
       "std_error": 31.62,
       "checkmates": 55,
       "checkmate_pct": 68.75,
@@ -2089,20 +2403,72 @@
       "tt_reuse_pct": 46.0,
       "violations": 0,
       "all_checks_passed": true,
-      "anchors_sealed_20g": [2600, 2800, 3000, 3190],
+      "anchors_sealed_20g": [
+        2600,
+        2800,
+        3000,
+        3190
+      ],
       "anchors_pending": [],
       "per_anchor": {
-        "sf_2600": { "games": 20, "sealed": true, "record_wdl": "17-2-1", "score": 18.0, "score_pct": 90.0, "bt_elo": 2981.7, "ci_95": [2814.85, 3245.11] },
-        "sf_2800": { "games": 20, "sealed": true, "record_wdl": "7-7-6", "score": 10.5, "score_pct": 52.5, "bt_elo": 2817.39, "ci_95": [2692.46, 2947.19] },
-        "sf_3000": { "games": 20, "sealed": true, "record_wdl": "2-8-10", "score": 6.0, "score_pct": 30.0, "bt_elo": 2852.81, "ci_95": [2759.18, 2929.56] },
-        "sf_3190": { "games": 20, "sealed": true, "record_wdl": "2-8-10", "score": 6.0, "score_pct": 30.0, "bt_elo": 3042.81, "ci_95": [2920.63, 3119.56] }
+        "sf_2600": {
+          "games": 20,
+          "sealed": true,
+          "record_wdl": "17-2-1",
+          "score": 18.0,
+          "score_pct": 90.0,
+          "bt_elo": 2981.7,
+          "ci_95": [
+            2814.85,
+            3245.11
+          ]
+        },
+        "sf_2800": {
+          "games": 20,
+          "sealed": true,
+          "record_wdl": "7-7-6",
+          "score": 10.5,
+          "score_pct": 52.5,
+          "bt_elo": 2817.39,
+          "ci_95": [
+            2692.46,
+            2947.19
+          ]
+        },
+        "sf_3000": {
+          "games": 20,
+          "sealed": true,
+          "record_wdl": "2-8-10",
+          "score": 6.0,
+          "score_pct": 30.0,
+          "bt_elo": 2852.81,
+          "ci_95": [
+            2759.18,
+            2929.56
+          ]
+        },
+        "sf_3190": {
+          "games": 20,
+          "sealed": true,
+          "record_wdl": "2-8-10",
+          "score": 6.0,
+          "score_pct": 30.0,
+          "bt_elo": 3042.81,
+          "ci_95": [
+            2920.63,
+            3119.56
+          ]
+        }
       },
       "vs_dense_58m_mcts256": {
         "elo_diff": 12.02,
         "se_diff": 44.95,
         "z_stat": 0.2674,
         "p_two_sided": 0.789161,
-        "ci_95": [-76.08, 100.12],
+        "ci_95": [
+          -76.08,
+          100.12
+        ],
         "ci_95_overlap": true
       },
       "vs_base_r8_mcts256": {
@@ -2110,7 +2476,10 @@
         "se_diff": 46.18,
         "z_stat": -0.7823,
         "p_two_sided": 0.43402,
-        "ci_95": [-126.65, 54.39],
+        "ci_95": [
+          -126.65,
+          54.39
+        ],
         "ci_95_overlap": true
       }
     },
@@ -2130,10 +2499,22 @@
       "losses_p1": 20,
       "score_p1": 9.5,
       "score_pct_p1": 27.9412,
-      "cluster_score_ci_95": [0.161765, 0.397059],
-      "pentanomial": { "LL": 6, "LD": 4, "WL_DD": 6, "WD": 1, "WW": 0 },
+      "cluster_score_ci_95": [
+        0.161765,
+        0.397059
+      ],
+      "pentanomial": {
+        "LL": 6,
+        "LD": 4,
+        "WL_DD": 6,
+        "WD": 1,
+        "WW": 0
+      },
       "bt_elo_delta": -164.58,
-      "bt_elo_delta_ci_95": [-285.79, -72.57],
+      "bt_elo_delta_ci_95": [
+        -285.79,
+        -72.57
+      ],
       "bt_elo_delta_se": 53.54,
       "pair_perm_p_two": 0.00585938,
       "pair_perm_p_one_dense_gt_loop": 0.00292969,
@@ -2152,18 +2533,35 @@
       "algebraic_identity_max_abs_err": 0.0,
       "mcts64_n32": {
         "n_samples": 32,
-        "phase_counts": { "opening": 8, "middlegame": 18, "endgame": 6 },
+        "phase_counts": {
+          "opening": 8,
+          "middlegame": 18,
+          "endgame": 6
+        },
         "cells_mean_cp_loss": {
           "BB_base_pol_base_val": 15.1875,
           "BP_base_pol_pln_val": 14.0,
           "PB_pln_pol_base_val": 4.0625,
           "PP_pln_pol_pln_val": 2.125
         },
-        "cells_blunders_100cp": { "BB": 1, "BP": 1, "PB": 0, "PP": 0 },
-        "cells_sf_top1_pct": { "BB": 56.25, "BP": 56.25, "PB": 65.625, "PP": 65.625 },
+        "cells_blunders_100cp": {
+          "BB": 1,
+          "BP": 1,
+          "PB": 0,
+          "PP": 0
+        },
+        "cells_sf_top1_pct": {
+          "BB": 56.25,
+          "BP": 56.25,
+          "PB": 65.625,
+          "PP": 65.625
+        },
         "policy_main_effect_cp": -11.5,
         "policy_main_share_pct": 88.0,
-        "policy_main_ci_95": [-26.75, -1.66],
+        "policy_main_ci_95": [
+          -26.75,
+          -1.66
+        ],
         "policy_main_p_one": 0.0078125,
         "policy_main_p_two": 0.015625,
         "policy_main_p_holm_3_factorial": 0.046875,
@@ -2180,7 +2578,11 @@
       },
       "mcts16_n100": {
         "n_samples": 100,
-        "phase_counts": { "opening": 25, "middlegame": 55, "endgame": 20 },
+        "phase_counts": {
+          "opening": 25,
+          "middlegame": 55,
+          "endgame": 20
+        },
         "cells_mean_cp_loss": {
           "BB_base_pol_base_val": 21.71,
           "BP_base_pol_pln_val": 19.01,
@@ -2198,7 +2600,12 @@
       }
     },
     "interp15b_policy_temperature_intervention": {
-      "temperatures": [0.75, 0.85, 1.0, 1.15],
+      "temperatures": [
+        0.75,
+        0.85,
+        1.0,
+        1.15
+      ],
       "tau1_vs_bb_exact_match": true,
       "shared_interior_fen5_nodes": 3403,
       "interior_entropy_pln_r12": 1.2191,
@@ -2206,10 +2613,18 @@
       "interior_eff_branching_pln_r12": 4.202,
       "interior_eff_branching_base_r8_tau1": 4.177,
       "mcts64_n32": {
-        "mean_cp_loss_by_tau": { "0.75": 14.9688, "0.85": 13.875, "1.00": 15.1875, "1.15": 13.0625 },
+        "mean_cp_loss_by_tau": {
+          "0.75": 14.9688,
+          "0.85": 13.875,
+          "1.00": 15.1875,
+          "1.15": 13.0625
+        },
         "pln_r12_ref_mean_cp_loss": 2.125,
         "linear_slope_cp_per_unit_tau": -3.2185,
-        "linear_slope_ci_95": [-12.66, 4.93],
+        "linear_slope_ci_95": [
+          -12.66,
+          4.93
+        ],
         "linear_slope_p_two": 0.5625,
         "tau_0.75_vs_pln_diff_cp": 12.8438,
         "tau_0.75_vs_pln_p_two": 0.03125,
@@ -2219,8 +2634,18 @@
         "unexplained_gap_pct_at_best_tau": 83.7
       },
       "mcts16_n100": {
-        "mean_cp_loss_by_tau": { "0.75": 21.71, "0.85": 21.71, "1.00": 21.71, "1.15": 20.73 },
-        "flips_vs_tau1": { "0.75": 0, "0.85": 0, "1.00": 0, "1.15": 2 },
+        "mean_cp_loss_by_tau": {
+          "0.75": 21.71,
+          "0.85": 21.71,
+          "1.00": 21.71,
+          "1.15": 20.73
+        },
+        "flips_vs_tau1": {
+          "0.75": 0,
+          "0.85": 0,
+          "1.00": 0,
+          "1.15": 2
+        },
         "linear_slope_cp_per_unit_tau": -2.2667,
         "linear_slope_p_two": 0.5
       },
@@ -2273,10 +2698,22 @@
       "score_pct_p1": 33.8235,
       "white_score_p1": 12.5,
       "black_score_p1": 10.5,
-      "cluster_score_ci_95": [0.25, 0.433824],
-      "pentanomial": { "LL": 11, "LD": 5, "WL_DD": 14, "WD": 3, "WW": 1 },
+      "cluster_score_ci_95": [
+        0.25,
+        0.433824
+      ],
+      "pentanomial": {
+        "LL": 11,
+        "LD": 5,
+        "WL_DD": 14,
+        "WD": 3,
+        "WW": 1
+      },
       "bt_elo_delta": -116.59,
-      "bt_elo_delta_ci_95": [-197.73, -46.26],
+      "bt_elo_delta_ci_95": [
+        -197.73,
+        -46.26
+      ],
       "bt_elo_delta_se": 38.34,
       "pair_perm_p_two": 0.00353996,
       "pair_perm_p_one_dense_gt_loop": 0.00170998,
@@ -2290,19 +2727,35 @@
       "violations": 0,
       "all_checks_passed": true,
       "chunk_progression": {
-        "c1_pairs_0_16": { "games": 34, "record_wdl": "5-9-20", "score_pct": 27.9412, "bt_elo_delta": -164.58, "pair_perm_p_two": 0.00585938 },
-        "c2_pairs_17_33": { "games": 34, "record_wdl": "12-3-19", "score_pct": 39.7059, "bt_elo_delta": -72.57, "pair_perm_p_two": 0.25390625 }
+        "c1_pairs_0_16": {
+          "games": 34,
+          "record_wdl": "5-9-20",
+          "score_pct": 27.9412,
+          "bt_elo_delta": -164.58,
+          "pair_perm_p_two": 0.00585938
+        },
+        "c2_pairs_17_33": {
+          "games": 34,
+          "record_wdl": "12-3-19",
+          "score_pct": 39.7059,
+          "bt_elo_delta": -72.57,
+          "pair_perm_p_two": 0.25390625
+        }
       }
     },
     "interp16a_weight_vs_depth_decomposition": {
       "stockfish_ground_truth": "Stockfish 17.1 depth=12",
-      "fp32_root_parity_max_prob_diff": 6.557e-7,
+      "fp32_root_parity_max_prob_diff": 6.557e-07,
       "phase12_replay_parity_exact_match": true,
       "nested_superset_strict_subset": true,
       "telescoping_identity_max_abs_err": 0.0,
       "mcts64_n32": {
         "n_samples": 32,
-        "phase_counts": { "opening": 8, "middlegame": 18, "endgame": 6 },
+        "phase_counts": {
+          "opening": 8,
+          "middlegame": 18,
+          "endgame": 6
+        },
         "cells_mean_cp_loss": {
           "base_r8": 15.1875,
           "pln_r8": 2.59375,
@@ -2326,7 +2779,10 @@
         },
         "full_model_weight_effect_cp": -12.59375,
         "full_model_weight_share_pct": 96.41,
-        "full_model_weight_ci_95": [-27.875, -1.75],
+        "full_model_weight_ci_95": [
+          -27.875,
+          -1.75
+        ],
         "full_model_weight_p_one": 0.03125,
         "full_model_weight_p_two": 0.0625,
         "full_model_weight_p_holm": 0.125,
@@ -2350,7 +2806,11 @@
       },
       "mcts16_n100": {
         "n_samples": 100,
-        "phase_counts": { "opening": 25, "middlegame": 55, "endgame": 20 },
+        "phase_counts": {
+          "opening": 25,
+          "middlegame": 55,
+          "endgame": 20
+        },
         "cells_mean_cp_loss": {
           "base_r8": 21.71,
           "pln_r8": 20.96,
@@ -2377,11 +2837,36 @@
       "depth1_children_count": 519,
       "depth2_to_4_leaves_count": 800,
       "ranking_mrr": {
-        "roots_bench200_n200": { "base_r8": 0.6913, "pln_r8": 0.6806, "pln_r12": 0.6716, "blend50": 0.6904 },
-        "roots_mcts64_n32": { "base_r8": 0.7361, "pln_r8": 0.7432, "pln_r12": 0.7265, "blend50": 0.7422 },
-        "interior_depth1_n519": { "base_r8": 0.7877, "pln_r8": 0.7756, "pln_r12": 0.7713, "blend50": 0.7817 },
-        "interior_depth2_to_4_n800": { "base_r8": 0.6734, "pln_r8": 0.6753, "pln_r12": 0.6797, "blend50": 0.6824 },
-        "interior_depth1_to_4_n1319": { "base_r8": 0.7184, "pln_r8": 0.7148, "pln_r12": 0.7158, "blend50": 0.7214 }
+        "roots_bench200_n200": {
+          "base_r8": 0.6913,
+          "pln_r8": 0.6806,
+          "pln_r12": 0.6716,
+          "blend50": 0.6904
+        },
+        "roots_mcts64_n32": {
+          "base_r8": 0.7361,
+          "pln_r8": 0.7432,
+          "pln_r12": 0.7265,
+          "blend50": 0.7422
+        },
+        "interior_depth1_n519": {
+          "base_r8": 0.7877,
+          "pln_r8": 0.7756,
+          "pln_r12": 0.7713,
+          "blend50": 0.7817
+        },
+        "interior_depth2_to_4_n800": {
+          "base_r8": 0.6734,
+          "pln_r8": 0.6753,
+          "pln_r12": 0.6797,
+          "blend50": 0.6824
+        },
+        "interior_depth1_to_4_n1319": {
+          "base_r8": 0.7184,
+          "pln_r8": 0.7148,
+          "pln_r12": 0.7158,
+          "blend50": 0.7214
+        }
       },
       "interior_ranking_honest_holm_min_p": 0.179,
       "policy_blend_mcts64_n32": {
@@ -2457,17 +2942,32 @@
       "score_pct_p1": 31.0,
       "white_score_p1": 16.5,
       "black_score_p1": 14.5,
-      "cluster_score_ci_95_2k": [0.24, 0.39],
-      "cluster_score_ci_95_10k": [0.235, 0.39],
-      "pentanomial": { "LL": 18, "LD": 9, "WL_DD": 18, "WD": 3, "WW": 2 },
+      "cluster_score_ci_95_2k": [
+        0.24,
+        0.39
+      ],
+      "cluster_score_ci_95_10k": [
+        0.235,
+        0.39
+      ],
+      "pentanomial": {
+        "LL": 18,
+        "LD": 9,
+        "WL_DD": 18,
+        "WD": 3,
+        "WW": 2
+      },
       "bt_elo_delta": -138.99,
-      "bt_elo_delta_ci_95": [-209.91, -77.71],
+      "bt_elo_delta_ci_95": [
+        -209.91,
+        -77.71
+      ],
       "bt_elo_delta_se": 33.33,
-      "pair_perm_p_two": 0.00007,
-      "pair_perm_p_one_dense_gt_loop": 0.00004,
+      "pair_perm_p_two": 7e-05,
+      "pair_perm_p_one_dense_gt_loop": 4e-05,
       "pair_perm_method": "monte_carlo_100000",
       "pair_binomial_p_two": 0.00011307,
-      "game_binomial_p_two": 0.00004077,
+      "game_binomial_p_two": 4.077e-05,
       "sprt_0_50_llr": -6.182193,
       "checkmates": 84,
       "checkmate_pct": 84.0,
@@ -2475,9 +2975,27 @@
       "violations": 0,
       "all_checks_passed": true,
       "chunk_progression": {
-        "c1_pairs_0_16": { "games": 34, "record_wdl": "5-9-20", "score_pct": 27.9412, "bt_elo_delta": -164.58, "pair_perm_p_two": 0.00585938 },
-        "c2_pairs_17_33": { "games": 34, "record_wdl": "12-3-19", "score_pct": 39.7059, "bt_elo_delta": -72.57, "pair_perm_p_two": 0.25390625 },
-        "c3_pairs_34_49": { "games": 32, "record_wdl": "6-4-22", "score_pct": 25.0, "bt_elo_delta": -190.85, "pair_perm_p_two": 0.00927734 }
+        "c1_pairs_0_16": {
+          "games": 34,
+          "record_wdl": "5-9-20",
+          "score_pct": 27.9412,
+          "bt_elo_delta": -164.58,
+          "pair_perm_p_two": 0.00585938
+        },
+        "c2_pairs_17_33": {
+          "games": 34,
+          "record_wdl": "12-3-19",
+          "score_pct": 39.7059,
+          "bt_elo_delta": -72.57,
+          "pair_perm_p_two": 0.25390625
+        },
+        "c3_pairs_34_49": {
+          "games": 32,
+          "record_wdl": "6-4-22",
+          "score_pct": 25.0,
+          "bt_elo_delta": -190.85,
+          "pair_perm_p_two": 0.00927734
+        }
       }
     },
     "h2h64_pln_vs_base_interim_18g": {
@@ -2498,10 +3016,22 @@
       "score_pct_p1": 38.8889,
       "white_score_p1": 4.0,
       "black_score_p1": 3.0,
-      "cluster_score_ci_95": [0.222222, 0.583333],
-      "pentanomial": { "LL": 1, "LD": 4, "WL_DD": 3, "WD": 0, "WW": 1 },
+      "cluster_score_ci_95": [
+        0.222222,
+        0.583333
+      ],
+      "pentanomial": {
+        "LL": 1,
+        "LD": 4,
+        "WL_DD": 3,
+        "WD": 0,
+        "WW": 1
+      },
       "bt_elo_delta": -78.52,
-      "bt_elo_delta_ci_95": [-217.63, 58.45],
+      "bt_elo_delta_ci_95": [
+        -217.63,
+        58.45
+      ],
       "bt_elo_delta_se": 66.49,
       "pair_perm_p_two": 0.40625,
       "pair_perm_p_one_base_gt_pln": 0.203125,
@@ -2523,8 +3053,15 @@
       "total_chunks_staged": 5,
       "total_unique_opening_pairs": 50,
       "target_games": 100,
-      "chunks_running": ["c1"],
-      "chunks_queued": ["c2", "c3", "c4", "c5"]
+      "chunks_running": [
+        "c1"
+      ],
+      "chunks_queued": [
+        "c2",
+        "c3",
+        "c4",
+        "c5"
+      ]
     },
     "interp17_weight_surgery_and_linear_soups": {
       "iso_flop_loops": 8,
@@ -2533,8 +3070,8 @@
       "wall_clock_seconds": 423.06,
       "state_dict_tensors": 162,
       "total_params": 40821387,
-      "fp32_root_parity_max_policy_diff": 5.36e-7,
-      "fp32_root_parity_max_wdl_diff": 5.96e-8,
+      "fp32_root_parity_max_policy_diff": 5.36e-07,
+      "fp32_root_parity_max_wdl_diff": 5.96e-08,
       "trunk_sharing_max_abs_diff": 0.0,
       "phase13_mcts64_replay_exact_match": "32/32",
       "global_weight_diff": {
@@ -2545,11 +3082,41 @@
         "stable_rank_param_weighted": 27.17
       },
       "group_drift": {
-        "policy_head": { "params": 2235654, "frobenius_diff": 7.4102, "relative_drift_pct": 8.06, "cosine_similarity": 0.99682, "eff_rank": 370.23 },
-        "core": { "params": 22608385, "frobenius_diff": 26.5557, "relative_drift_pct": 6.34, "cosine_similarity": 0.997989, "eff_rank": 349.47 },
-        "prelude": { "params": 7451136, "frobenius_diff": 12.9909, "relative_drift_pct": 6.26, "cosine_similarity": 0.998043, "eff_rank": 228.65 },
-        "coda": { "params": 7361536, "frobenius_diff": 16.2972, "relative_drift_pct": 6.19, "cosine_similarity": 0.998093, "eff_rank": 309.67 },
-        "value_head": { "params": 1164676, "frobenius_diff": 6.9269, "relative_drift_pct": 6.15, "cosine_similarity": 0.998114, "eff_rank": 185.61 }
+        "policy_head": {
+          "params": 2235654,
+          "frobenius_diff": 7.4102,
+          "relative_drift_pct": 8.06,
+          "cosine_similarity": 0.99682,
+          "eff_rank": 370.23
+        },
+        "core": {
+          "params": 22608385,
+          "frobenius_diff": 26.5557,
+          "relative_drift_pct": 6.34,
+          "cosine_similarity": 0.997989,
+          "eff_rank": 349.47
+        },
+        "prelude": {
+          "params": 7451136,
+          "frobenius_diff": 12.9909,
+          "relative_drift_pct": 6.26,
+          "cosine_similarity": 0.998043,
+          "eff_rank": 228.65
+        },
+        "coda": {
+          "params": 7361536,
+          "frobenius_diff": 16.2972,
+          "relative_drift_pct": 6.19,
+          "cosine_similarity": 0.998093,
+          "eff_rank": 309.67
+        },
+        "value_head": {
+          "params": 1164676,
+          "frobenius_diff": 6.9269,
+          "relative_drift_pct": 6.15,
+          "cosine_similarity": 0.998114,
+          "eff_rank": 185.61
+        }
       },
       "wdl_brier_tax_localization_n200": {
         "base_r8": 0.30872,
@@ -2603,9 +3170,20 @@
         "honest_note": "Suggestive directional positive mode connectivity on zero-search tactics; not statistically significant at N=500 (p_two=0.2100)."
       },
       "pareto_frontiers": {
-        "nodes1_cp_vs_mcts64_cp": ["graft_value_head", "pln_r8"],
-        "nodes1_wdl_brier_vs_mcts64_cp": ["graft_policy_head", "graft_prelude", "pln_r8"],
-        "puzzles500_acc_vs_mcts64_cp": ["soup_050", "soup_075", "pln_r8"]
+        "nodes1_cp_vs_mcts64_cp": [
+          "graft_value_head",
+          "pln_r8"
+        ],
+        "nodes1_wdl_brier_vs_mcts64_cp": [
+          "graft_policy_head",
+          "graft_prelude",
+          "pln_r8"
+        ],
+        "puzzles500_acc_vs_mcts64_cp": [
+          "soup_050",
+          "soup_075",
+          "pln_r8"
+        ]
       },
       "verdict": "Dual Dissociation & Regime-Dependent Mode Connectivity: PLN R=8's bench200 WDL Brier tax (+0.00505, p_holm=0.0176) localizes 80.0% to recurrent core (+0.00404) + 27.3% to value_head (+0.00138), whereas NO single-module graft (<=27.5%), subset graft (<=24.6%), or linear weight soup (<=16.6%, 4.38-4.84 cp worse than logit Blend50) recovers PLN R=8's MCTS-64 gain (2.59 cp, 0/32 blunders), proving holistic prelude<->core<->coda<->policy_head co-adaptation; on zero-search disjoint tactics (N=500), soup_050 reaches 74.40% (suggestive directional bump, exact McNemar p_two=0.2100, n.s.)."
     },
@@ -2664,8 +3242,14 @@
       "score_rate_p1": 0.494048,
       "white_score_p1": 21.0,
       "black_score_p1": 20.5,
-      "cluster_ci95_10k": [0.386905, 0.60119],
-      "cluster_ci95_2k": [0.386905, 0.595238],
+      "cluster_ci95_10k": [
+        0.386905,
+        0.60119
+      ],
+      "cluster_ci95_2k": [
+        0.386905,
+        0.595238
+      ],
       "pentanomial": {
         "LL": 9,
         "LD": 7,
@@ -2691,13 +3275,67 @@
       "mean_plies": 116.13,
       "violations": 0,
       "all_checks_passed": true,
-      "remaining_pair_indices": [9, 16, 18, 19, 27, 28, 29, 48],
+      "remaining_pair_indices": [
+        9,
+        16,
+        18,
+        19,
+        27,
+        28,
+        29,
+        48
+      ],
       "chunk_progression": [
-        {"chunk": "c1", "phase": "Phase 14", "games": 18, "pairs": 9, "wdl": "4-6-8", "score_rate": 0.388889, "elo_delta": -78.52, "p_perm_two": 0.40625},
-        {"chunk": "c2", "phase": "Phase 15", "games": 14, "pairs": 7, "wdl": "6-2-6", "score_rate": 0.5, "elo_delta": 0.0, "p_perm_two": 1.0},
-        {"chunk": "c3", "phase": "Phase 15", "games": 14, "pairs": 7, "wdl": "5-2-7", "score_rate": 0.428571, "elo_delta": -49.98, "p_perm_two": 0.8125},
-        {"chunk": "c4", "phase": "Phase 15", "games": 20, "pairs": 10, "wdl": "11-1-8", "score_rate": 0.575, "elo_delta": 52.51, "p_perm_two": 0.726563},
-        {"chunk": "c5", "phase": "Phase 15", "games": 18, "pairs": 9, "wdl": "8-4-6", "score_rate": 0.555556, "elo_delta": 38.76, "p_perm_two": 0.8125}
+        {
+          "chunk": "c1",
+          "phase": "Phase 14",
+          "games": 18,
+          "pairs": 9,
+          "wdl": "4-6-8",
+          "score_rate": 0.388889,
+          "elo_delta": -78.52,
+          "p_perm_two": 0.40625
+        },
+        {
+          "chunk": "c2",
+          "phase": "Phase 15",
+          "games": 14,
+          "pairs": 7,
+          "wdl": "6-2-6",
+          "score_rate": 0.5,
+          "elo_delta": 0.0,
+          "p_perm_two": 1.0
+        },
+        {
+          "chunk": "c3",
+          "phase": "Phase 15",
+          "games": 14,
+          "pairs": 7,
+          "wdl": "5-2-7",
+          "score_rate": 0.428571,
+          "elo_delta": -49.98,
+          "p_perm_two": 0.8125
+        },
+        {
+          "chunk": "c4",
+          "phase": "Phase 15",
+          "games": 20,
+          "pairs": 10,
+          "wdl": "11-1-8",
+          "score_rate": 0.575,
+          "elo_delta": 52.51,
+          "p_perm_two": 0.726563
+        },
+        {
+          "chunk": "c5",
+          "phase": "Phase 15",
+          "games": 18,
+          "pairs": 9,
+          "wdl": "8-4-6",
+          "score_rate": 0.555556,
+          "elo_delta": 38.76,
+          "p_perm_two": 0.8125
+        }
       ],
       "honest_verdict": "Exact statistical tie at 84/100g (49.40%, DeltaElo=-4.14 [-79.97, +71.30], p_perm_two=1.0000); cleanly reconciled with INTERP #18B N=64 MCTS-64 (-0.05 cp, p_two=0.9954)."
     },
@@ -2835,7 +3473,10 @@
       "score_rate_p1": 0.535714,
       "white_score_p1": 4.5,
       "black_score_p1": 3.0,
-      "cluster_ci95_2k": [0.285714, 0.785714],
+      "cluster_ci95_2k": [
+        0.285714,
+        0.785714
+      ],
       "pentanomial": {
         "LL": 1,
         "LD": 2,
@@ -2855,7 +3496,7 @@
       "pair_perm_method": "exact_64",
       "pair_binomial_p_two": 1.0,
       "game_binomial_p_two": 1.0,
-      "sprt_0_50_llr": -0.000065,
+      "sprt_0_50_llr": -6.5e-05,
       "checkmates": 9,
       "checkmate_pct": 64.29,
       "mean_plies": 107.21,
@@ -2896,11 +3537,46 @@
         "attacker_defender_vs_flip_rate_p": 0.0211
       },
       "top5_indispensable_heads": [
-        {"head_id": "L1H4", "role": "piece_capture", "delta_cp_loss": 36.91, "p_two": 0.0938, "p_holm": 1.0, "flip_pct": 31.25},
-        {"head_id": "L2H2", "role": "king_safety", "delta_cp_loss": 19.59, "p_two": 0.0938, "p_holm": 1.0, "flip_pct": 31.25},
-        {"head_id": "L4H2", "role": "king_safety", "delta_cp_loss": 18.34, "p_two": 0.0156, "p_holm": 0.75, "flip_pct": 25.0},
-        {"head_id": "L4H7", "role": "piece_capture", "delta_cp_loss": 12.38, "p_two": 1.0, "p_holm": 1.0, "flip_pct": 9.38},
-        {"head_id": "L5H5", "role": "piece_capture", "delta_cp_loss": 12.0, "p_two": 0.25, "p_holm": 1.0, "flip_pct": 12.5}
+        {
+          "head_id": "L1H4",
+          "role": "piece_capture",
+          "delta_cp_loss": 36.91,
+          "p_two": 0.0938,
+          "p_holm": 1.0,
+          "flip_pct": 31.25
+        },
+        {
+          "head_id": "L2H2",
+          "role": "king_safety",
+          "delta_cp_loss": 19.59,
+          "p_two": 0.0938,
+          "p_holm": 1.0,
+          "flip_pct": 31.25
+        },
+        {
+          "head_id": "L4H2",
+          "role": "king_safety",
+          "delta_cp_loss": 18.34,
+          "p_two": 0.0156,
+          "p_holm": 0.75,
+          "flip_pct": 25.0
+        },
+        {
+          "head_id": "L4H7",
+          "role": "piece_capture",
+          "delta_cp_loss": 12.38,
+          "p_two": 1.0,
+          "p_holm": 1.0,
+          "flip_pct": 9.38
+        },
+        {
+          "head_id": "L5H5",
+          "role": "piece_capture",
+          "delta_cp_loss": 12.0,
+          "p_two": 0.25,
+          "p_holm": 1.0,
+          "flip_pct": 12.5
+        }
       ],
       "cumulative_zero_ablation": {
         "k1_dcp": 36.91,
@@ -3562,6 +4238,337 @@
       "black_games": 2862,
       "total_checkmates": 4509,
       "checkmate_pct": 78.77,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0,
+      "kaggle_cpu_slots_running": 5
+    }
+  },
+  "phase19_summary": {
+    "date_utc": "2026-12-10",
+    "snapshot_utc": "2026-12-10T17:39:14Z",
+    "modal_spend_usd": 0.0,
+    "library_module": "src/chessfm/interp/interp25.py",
+    "library_coverage_pct": {
+      "interp25": 97.2,
+      "repo_total": 95.46
+    },
+    "public_exports_added": 22,
+    "interp_total_exports": 305,
+    "unit_tests_added": 6,
+    "python_tests_passed": 1481,
+    "python_tests_skipped": 2,
+    "js_tests_passed": 72,
+    "repro_cli": "OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp25.py --output-dir results/phase19_interp25",
+    "interp22a_platos_key_1m_h2h_sealed_300g": {
+      "status": "COMPLETE_300G_STRICT_FIDE_400PLY_SEALED",
+      "total_games": 300,
+      "white_games": 150,
+      "black_games": 150,
+      "checkmates": 175,
+      "checkmate_pct": 58.33,
+      "slerp_alpha": 0.4,
+      "tau_h_calib": 1.480527585386259,
+      "procrustes_ortho_frob": 3.093579654023393e-14,
+      "max_haar_ortho_frob": 6.513824164252622e-15,
+      "overlap_fen4": 0,
+      "fast_l12_parity_max_abs_diff": 0.0,
+      "self_graft_r8_max_abs_diff": 1.9073486328125e-06,
+      "platos_key_fit_r2": 0.5960190346151526,
+      "platos_key_fit_cosine": 0.8670934813049567,
+      "matches": {
+        "match1_entropy_procrustes": {
+          "status": "COMPLETE_100G_STRICT_FIDE_400PLY_SEALED",
+          "games": 100,
+          "pairs": 50,
+          "wdl": "35W-44D-21L",
+          "score_arm_a": 57.0,
+          "score_rate_arm_a": 0.57,
+          "white_score_arm_a": 29.0,
+          "black_score_arm_a": 28.0,
+          "cluster_ci95": [
+            0.5,
+            0.645
+          ],
+          "pentanomial": {
+            "LL": 3,
+            "LD": 8,
+            "WL_DD": 17,
+            "WD": 16,
+            "WW": 6
+          },
+          "bt_elo_delta": 48.96,
+          "bt_elo_ci95": [
+            -3.47,
+            103.73
+          ],
+          "bt_elo_se": 27.15,
+          "pair_perm_p_one": 0.04715953,
+          "pair_perm_p_two": 0.09365906,
+          "pair_binomial_p_two": 0.08014331,
+          "game_binomial_p_two": 0.08142681,
+          "sprt_0_50_llr": 1.68837,
+          "sprt_0_25_llr": 1.278219,
+          "sprt_neg50_0_llr": 4.589079,
+          "checkmates": 56,
+          "checkmate_pct": 56.0,
+          "mean_plies": 78.75,
+          "total_plies": 7875,
+          "trigger_rate": 0.528412,
+          "override_rate_given_triggered": 0.287566,
+          "override_moves": 599,
+          "entropy_gate_mismatches": 0,
+          "all_forensic_checks_passed": true
+        },
+        "match2_random_procrustes": {
+          "status": "COMPLETE_100G_STRICT_FIDE_400PLY_SEALED",
+          "games": 100,
+          "pairs": 50,
+          "wdl": "34W-51D-15L",
+          "score_arm_a": 59.5,
+          "score_rate_arm_a": 0.595,
+          "white_score_arm_a": 29.5,
+          "black_score_arm_a": 30.0,
+          "cluster_ci95": [
+            0.54,
+            0.65
+          ],
+          "pentanomial": {
+            "LL": 1,
+            "LD": 4,
+            "WL_DD": 22,
+            "WD": 21,
+            "WW": 2
+          },
+          "bt_elo_delta": 66.82,
+          "bt_elo_ci95": [
+            27.85,
+            103.73
+          ],
+          "bt_elo_se": 19.84,
+          "pair_perm_p_one": 0.00101999,
+          "pair_perm_p_two": 0.00221998,
+          "pair_binomial_p_two": 0.00091223,
+          "game_binomial_p_two": 0.00939924,
+          "sprt_0_50_llr": 5.057712,
+          "sprt_0_25_llr": 3.186053,
+          "sprt_neg50_0_llr": 8.483121,
+          "checkmates": 49,
+          "checkmate_pct": 49.0,
+          "mean_plies": 84.28,
+          "total_plies": 8428,
+          "trigger_rate": 0.534376,
+          "override_rate_given_triggered": 0.198314,
+          "override_moves": 447,
+          "entropy_gate_mismatches": 0,
+          "all_forensic_checks_passed": true
+        },
+        "match3_haar3_entropy": {
+          "status": "COMPLETE_100G_STRICT_FIDE_400PLY_SEALED",
+          "games": 100,
+          "pairs": 50,
+          "wdl": "23W-30D-47L",
+          "score_arm_a": 38.0,
+          "score_rate_arm_a": 0.38,
+          "white_score_arm_a": 21.5,
+          "black_score_arm_a": 16.5,
+          "cluster_ci95": [
+            0.295,
+            0.465
+          ],
+          "pentanomial": {
+            "LL": 12,
+            "LD": 15,
+            "WL_DD": 11,
+            "WD": 9,
+            "WW": 3
+          },
+          "bt_elo_delta": -85.04,
+          "bt_elo_ci95": [
+            -151.35,
+            -24.36
+          ],
+          "bt_elo_se": 32.28,
+          "pair_perm_p_one": 0.99727003,
+          "pair_perm_p_two": 0.01106989,
+          "pair_binomial_p_two": 0.0237027,
+          "game_binomial_p_two": 0.00558267,
+          "sprt_0_50_llr": -4.806429,
+          "sprt_0_25_llr": -2.254673,
+          "sprt_neg50_0_llr": -3.045898,
+          "checkmates": 70,
+          "checkmate_pct": 70.0,
+          "mean_plies": 79.1,
+          "total_plies": 7910,
+          "trigger_rate": 0.525316,
+          "override_rate_given_triggered": 0.483855,
+          "override_moves": 1004,
+          "entropy_gate_mismatches": 0,
+          "all_forensic_checks_passed": true
+        }
+      },
+      "cross_match_contrasts": {
+        "m1_vs_m3": {
+          "delta_score_rate": 0.19,
+          "delta_bt_elo": 134.0,
+          "independent_z": 3.177,
+          "paired_perm_p_two": 0.00104999,
+          "paired_opening_wdl": "27W-14T-9L"
+        },
+        "m2_vs_m3": {
+          "delta_score_rate": 0.215,
+          "delta_bt_elo": 151.86,
+          "independent_z": 4.008,
+          "paired_perm_p_two": 0.00033,
+          "paired_opening_wdl": "29W-11T-10L"
+        },
+        "m1_vs_m2": {
+          "delta_score_rate": -0.025,
+          "delta_bt_elo": -17.86,
+          "independent_z": -0.531,
+          "paired_perm_p_two": 0.64480355,
+          "paired_opening_wdl": "10W-22T-18L"
+        }
+      },
+      "all_forensic_checks_passed": true
+    },
+    "interp25_live_override_and_self_gating_autopsy_gap_g3": {
+      "gap_closed": "NeurIPS Gap G3 (Mechanistic Anatomy of Live Zero-Gradient Platonic Thought-Grafting)",
+      "compute_cost_usd": 0.0,
+      "total_games": 300,
+      "total_plies": 24213,
+      "total_overrides_evaluated": 2050,
+      "unique_fens_sf171_d10": 21532,
+      "missing_sf_fens": 0,
+      "hygiene_passed": true,
+      "override_headline": {
+        "m1_entropy_procrustes": {
+          "n_overrides": 599,
+          "mean_delta_cp_override": 15.2304,
+          "ci95": [
+            4.9578,
+            25.7551
+          ],
+          "p_two": 0.005199,
+          "p_two_holm": 0.020798,
+          "total_cp_saved": 9123.0,
+          "net_blunder_reduction_150cp": 7,
+          "net_blunder_reduction_200cp": 10
+        },
+        "m2_random_procrustes": {
+          "n_overrides": 447,
+          "mean_delta_cp_override": 18.7494,
+          "ci95": [
+            6.6823,
+            32.7293
+          ],
+          "p_two": 0.0036,
+          "p_two_holm": 0.017998,
+          "total_cp_saved": 8381.0,
+          "net_blunder_reduction_150cp": 10,
+          "net_blunder_reduction_200cp": 20,
+          "rescue_rate_200cp": 0.848485,
+          "collateral_rate_200cp": 0.019324
+        },
+        "m3_haar3_entropy": {
+          "n_overrides": 1004,
+          "mean_delta_cp_override": -24.3177,
+          "ci95": [
+            -32.3959,
+            -16.6451
+          ],
+          "p_two": 0.0001,
+          "p_two_holm": 0.0008,
+          "total_cp_saved": -24415.0,
+          "net_blunder_reduction_150cp": -60,
+          "net_blunder_reduction_200cp": -44
+        }
+      },
+      "natural_logit_margin_self_gating": {
+        "tau_h_calib": 1.480527585386259,
+        "confident_zone_override_rate": 0.101001,
+        "uncertain_zone_override_rate": 0.290909,
+        "uncertain_to_confident_override_ratio": 2.8803,
+        "q1_override_rate": 0.042553,
+        "q4_override_rate": 0.358156,
+        "q4_to_q1_override_ratio": 8.4167,
+        "spearman_entropy_vs_override": 0.300823,
+        "confident_zone_mean_delta_cp": 8.045,
+        "confident_zone_p_two": 0.570343,
+        "uncertain_zone_mean_delta_cp": 22.2857,
+        "uncertain_zone_p_two": 0.0022,
+        "uncertain_zone_cp_saved_share": 0.893449
+      },
+      "static_to_live_transfer": {
+        "static_18a_procrustes_minus_haar_cp": -16.8467,
+        "m1_minus_m3_cf_per_trigger_cp": -16.146,
+        "m2_minus_m3_cf_per_trigger_cp": -15.4845,
+        "m1_minus_m3_transfer_pct": 95.84,
+        "m2_minus_m3_transfer_pct": 91.91,
+        "all_3_matches_direction_match": true
+      },
+      "holm_significant_contrasts": "5/8",
+      "max_sig_p_two_holm": 0.020798,
+      "caveat": "C6 Confident Zone (H < tau_H) is individually non-significant (+8.05 cp, p_two=0.5703; 150cp net -4, 200cp net +1); Random-gated matches/edges Entropy-gated at ~53% trigger rate (p_perm_two=0.6448 n.s.), explained by Natural Logit-Margin Self-Gating rather than explicit entropy gating outperforming random gating; cluster-level C7 (M2 paired contested ACPL -5.55 cp, p_two_holm=0.1700) and C8 (M2 vs M3 contested >=150cp blunder gap -2.53 pp, p_two_holm=0.1191; ply Fisher p=4.71e-5) do not survive 8-way Holm."
+    },
+    "h2h256_loop_vs_dense_interim_64g": {
+      "status": "INTERIM_64G_OF_100G_HARVESTED",
+      "chunks_harvested": [
+        "c1",
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "games": 64,
+      "target_games": 100,
+      "pairs": 32,
+      "remaining_games": 36,
+      "remaining_pairs": 18,
+      "wdl": "13W-26D-25L",
+      "score_loop": 26.0,
+      "score_rate_loop": 0.40625,
+      "white_score_loop": 15.0,
+      "black_score_loop": 11.0,
+      "cluster_ci95": [
+        0.3125,
+        0.507812
+      ],
+      "pentanomial": {
+        "LL": 5,
+        "LD": 11,
+        "WL_DD": 10,
+        "WD": 3,
+        "WW": 3
+      },
+      "bt_elo_delta": -65.92,
+      "bt_elo_ci95": [
+        -143.33,
+        5.43
+      ],
+      "bt_elo_se": 37.15,
+      "pair_perm_p_two": 0.10531895,
+      "pair_perm_p_one_dense_gt_loop": 0.05318947,
+      "pair_binomial_p_two": 0.05247879,
+      "sprt_0_50_llr": -2.996724,
+      "sprt_h0_crossed_alpha_0_05": true,
+      "checkmates": 38,
+      "checkmate_pct": 59.38,
+      "mean_plies": 108,
+      "transitivity_discrepancy_elo": -114.07,
+      "transitivity_z": -1.919,
+      "transitivity_p_two": 0.055,
+      "all_forensic_checks_passed": true
+    },
+    "live_free_compute_and_fide_snapshot": {
+      "snapshot_utc": "2026-12-10T17:39:14Z",
+      "pool_count": 17,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 64 + 200 + 300 = 6042",
+      "total_strict_fide_games_audited": 6042,
+      "white_games": 3021,
+      "black_games": 3021,
+      "total_checkmates": 4693,
+      "checkmate_pct": 77.67,
       "max_plies_cap_games": 2,
       "violations": 0,
       "all_pools_passed": true,
