@@ -2364,8 +2364,8 @@ Opening the recurrent core of `LoopChess-50M` (`6` shared layers × `8` attentio
 | `#1` (CP) | **`L1H4`** | `piece_capture` | **`+36.91 cp`** `[+0.50, +91.58]` | `0.0938` (`1.000`) | `+0.01837` (`0.0991` / `1.000`) | `31.25%` (`10/32`) | `+0.69` / `-0.00013` |
 | `#2` (CP) | **`L2H2`** | `king_safety` | **`+19.59 cp`** `[+0.75, +44.78]` | `0.0938` (`1.000`) | `+0.01609` (`0.0680` / `1.000`) | `31.25%` (`10/32`) | `0.00` / `-0.00007` |
 | `#3` (CP) | **`L4H2`** | `king_safety` | **`+18.34 cp`** `[+4.03, +36.78]` | **`0.0156`** (`0.750`) | `+0.00007` (`0.9920` / `1.000`) | `25.00%` (`8/32`) | `0.00` / `-0.00086` |
-| `#4` (CP) | **`L4H7`** | `piece_capture` | `+12.38 cp` `[-7.59, +44.72]` | `1.0000` (`1.000`) | `+0.00355` (`0.1968` / `1.000`) | `9.38%` (`3/32`) | `0.00` / `-0.00023` |
-| `#5` (CP) | **`L5H5`** | `piece_capture` | `+12.00 cp` `[-0.56, +32.97]` | `0.2500` (`1.000`) | `+0.00012` (`0.9595` / `1.000`) | `12.50%` (`4/32`) | `0.00` / `-0.00074` |
+| `#4` (CP) | **`L4H7`** | `piece_capture` | `+12.38 cp` `[-7.59, +44.72]` | `1.0000` (`1.000`) | `+0.00355` (`0.1968` / `1.000`) | `9.38%` (`3/32`) | `0.00` / `-0.00020` |
+| `#5` (CP) | **`L5H5`** | `piece_capture` | `+12.00 cp` `[-0.56, +32.97]` | `0.2500` (`1.000`) | `+0.00012` (`0.9595` / `1.000`) | `12.50%` (`4/32`) | `0.00` / `-0.00079` |
 | `#1` (Brier) | **`L1H7`** | `attacker_defender` | `+7.16 cp` | `0.2188` (`1.000`) | **`+0.03602`** (**`0.0488`** / `1.000`) | `31.25%` (`10/32`) | `+5.41` / `+0.00193` |
 | `#1` (Flips) | **`L1H3`** | `piece_capture` | `+11.00 cp` | `0.2905` (`1.000`) | `+0.00551` (`0.7121` / `1.000`) | **`43.75%`** (`14/32`) | `0.00` / `+0.00091` |
 | Min `p_holm` | **`L0H1`** | `piece_capture` | `+6.91 cp` | `1.0000` (`1.000`) | `+0.00863` (**`0.0015`** / `0.072`) | `6.25%` (`2/32`) | `0.00` / `-0.00054` |
@@ -2386,7 +2386,7 @@ Opening the recurrent core of `LoopChess-50M` (`6` shared layers × `8` attentio
 
 - **Honest Nulls & Caveats (`INTERP #19`):**
   1. **48-Way Multiplicity at `N = 32`:** While cumulative ablations (`k >= 2`, `p = 0.0112 → 0.00010`), Gini concentration (`0.6757`), entropy–flip coupling (`ρ = -0.6258`, `p = 8.33e-07`), and `Base ↔ PLN` routing conservation (`ρ = 0.9987`, `p = 1.11e-133`) are decisively significant, **`0/48` individual single-head zero-ablations survive 48-way Holm-Bonferroni (`p_holm < 0.05`)** at `N = 32` (`L4H2` CP raw `p=0.0156 → p_holm=0.750`; `L0H1` Brier raw `p=0.0015 → p_holm=0.072`).
-  2. **Single-Head `PLN → Base` Patching Null:** Patching any individual head (`43/48` heads produce `0.0 cp` change; `0/48` Holm-significant) or top-`k` (`k = 1..16`) head bundle from `PLN R=8` into `Base R=8` leaves `ΔCP` statistically null (`p >= 0.25`) and yields only small, non-monotonic WDL Brier shifts — **corroborating `INTERP #17`'s full-stack co-adaptation verdict at individual attention-head granularity**.
+  2. **Single-Head `PLN → Base` Patching Null:** Patching any individual head (`39/48` heads produce `0.0 cp` change; `0/48` Holm-significant) or top-`k` (`k = 1..16`) head bundle from `PLN R=8` into `Base R=8` leaves `ΔCP` statistically null (`p >= 0.25`) and yields only small, non-monotonic WDL Brier shifts — **corroborating `INTERP #17`'s full-stack co-adaptation verdict at individual attention-head granularity**.
 - **Reproducibility CLI (`$0.00` Local CPU):**
   ```bash
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp19.py --sf-bin <path_to_stockfish_17.1> --threads 2 --sf-depth 12
