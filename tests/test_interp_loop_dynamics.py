@@ -300,9 +300,32 @@ def test_interp_public_exports_all_116():
         "resolve_json_key_path",
         "validate_traceability_manifest",
     }
+    expected_interp24 = {
+        "BLUNDER_THRESHOLDS_CP",
+        "CircuitBreakerMatchSpec",
+        "FORBIDDEN_PATH_TOKENS",
+        "M4ArmId",
+        "M4ParsedGame",
+        "M4PlyMicroRecord",
+        "M4TelemetryRow",
+        "aggregate_pool_trajectories_256",
+        "analyze_game_trajectory_256",
+        "build_compact_interp24_summary",
+        "build_m4_micro_records",
+        "collect_m4_unique_pre_fens",
+        "collect_m4_unique_sf_fens",
+        "compute_four_match_frontier",
+        "compute_loo_h2h_opening_jackknife",
+        "compute_m4_live_micro_closure",
+        "compute_paired_loo_sf_gap",
+        "logistic_elo_from_score",
+        "parse_m4_pgn_and_telemetry",
+        "run_interp24b_mcts256_autopsy",
+        "verify_no_nan_inf",
+    }
     exports = interp_pkg.__all__
-    assert len(exports) == 262
-    assert len(set(exports)) == 262
+    assert len(exports) == 283
+    assert len(set(exports)) == 283
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     assert expected_interp18.issubset(set(exports))
@@ -311,6 +334,7 @@ def test_interp_public_exports_all_116():
     assert expected_interp21.issubset(set(exports))
     assert expected_interp22.issubset(set(exports))
     assert expected_interp23.issubset(set(exports))
+    assert expected_interp24.issubset(set(exports))
     for name in exports:
         obj = getattr(interp_pkg, name, None)
         assert obj is not None, f"Missing export {name!r} on chessfm.interp"

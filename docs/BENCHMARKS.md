@@ -2606,3 +2606,109 @@ To close **Gap G7**, `INTERP #23` ([`src/chessfm/interp/interp23.py`](../src/che
   venv/bin/python scripts/run_interp23.py --output-dir results/phase17_interp23
   venv/bin/python -m pytest tests/test_interp23.py
   ```
+
+---
+
+## 24. Phase 18: Live `200/200g` `INTERP #21B` Out-of-Sample Crossover (`CB-64 vs Always-MCTS-4`), `46/100g` Direct `MCTS-256` H2H #3 (`5,724g` Strict-FIDE Ledger), and `INTERP #24` `1,400g` Frontier Micro-Closure & `206g` Super-GM Non-Transitivity / LOO Jackknife Autopsy (Closing Gap G5 & Sealing Live Gap G4)
+
+### 24.1 Live Strict-FIDE `400`-Ply Harvests: Sealed `200/200g` `INTERP #21B`, `46/100g` Direct `MCTS-256` H2H #3 & `5,724`-Game Cumulative Ledger (`16` Pools)
+
+#### A. Sealed `200/200g` `INTERP #21B` (`CB-64` vs. `Always-MCTS-4` — Out-of-Sample Crossover Confirmation)
+
+Audited via independent move-by-move PGN and per-ply telemetry replay (`results/phase18_kaggle_cpu/interp21b_cb64_vs_always4_audit.json`, `2026-12-10T16:38:06Z`, status `COMPLETE_200G_STRICT_FIDE_400PLY_SEALED`): **`200/200` games replayed across `100` balanced openings (`100W / 100B`, `18,332` total plies == `18,332` telemetry rows, mean `91.66` plies/game, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` threshold mismatches against pre-registered `τ_30 = 0.048834193`, `0` max-ply caps, `all_checks_passed = true`)**. Terminations: **`143` checkmates (`71.50%`)**, `44` actual 3-fold repetitions, `11` stalemates, `2` insufficient material (`143 + 44 + 11 + 2 = 200`).
+
+| Matchup (Strict-FIDE `400`-Ply, `LoopChess-1M`) | Games (`Pairs`) | W-D-L (`CB-64`) | Score (`%`) | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` | Pair Perm `p_two` (`p_one`) | Compute Ratio (`CB-64 / Always-4`) |
+|---|---:|---|---:|---|---|---:|---:|---:|
+| **`CB-64` (`|V_8−V_1|>=τ_30 → N64`) vs. `Always-MCTS-4`** | **`200/200`** (`100/100`) | **`75–57–68`** | **`103.5/200` (`51.75%`)** | `[46.00%, 57.50%]` | **`8 / 25 / 35 / 16 / 16`** (`32W–35T–33L` pairs) | **`+12.17` `[-27.85, +52.51]`** (`SE=20.44`) | **`0.6106`** (`0.3043`) | **`4.56×` GF** (`4.55×` evals, `3.34×` ms) |
+
+- **Telemetry & Supporting Tests:** White `50.5/100`, Black `53.0/100`; opening-pair binomial `p_two = 1.0000` (`32W–35T–33L`), game binomial `p_two = 0.6160`; SPRT `(0, 50) LLR = -1.4989`, `(-50, 0) LLR = +4.2563`, `(0, 25) LLR = -0.0192`. Live `CB-64` triggered on `2,805 / 9,169` moves (`30.59%`), overrode on `1,070` triggered moves (`38.15%` of triggered / `11.67%` overall), and averaged `17.5821` NN evals/move (`10.6984` emp GF/move, `603.89 ms/move`) vs. `Always-MCTS-4`'s `3.8624` NN evals/move (`2.3452` emp GF/move, `180.98 ms/move`) — exact ratios **`4.5619×` GFLOPs/move** (`>= 4.56×`), **`4.5521×` NN evals/move** (`>= 4.55×`), and **`3.3368×` wall ms/move** (`>= 3.33×`).
+- **Pre-Registered Out-of-Sample Bracket Confirmation (`INTERP #21` §23.2):** Live `+12.17 [-27.85, +52.51]` Elo (`51.75%`, statistically indistinguishable from parity `0` Elo) brackets BOTH primary zero-fit predictions from `INTERP #21`: **`300 cp q_net` (`+4.18` Elo / `50.60%`, `live − pred = +7.99` Elo, `z = 0.391`, `p_two = 0.6957`, inside live 95% CI)** and **`200 cp q_net` (`-14.66` Elo / `47.89%`, `live − pred = +26.83` Elo, `z = 1.312`, `p_two = 0.1894`, inside live 95% CI)**, while the pessimistic `150 cp` memoryless thresholds (`-30.79` `q_net`, `z = 2.102`, `p_two = 0.0356`; `-53.16` `q_gross`, `z = 3.196`, `p_two = 0.0014`) fall outside the live 95% CI. Live draw rate (`28.50%`) lands cleanly between `200 cp` (`16.90%`) and `300 cp` (`40.64%`).
+
+#### B. `46/100g` Interim Direct PUCT `MCTS-256` H2H #3 (`LoopChess-50M R=8` vs. `Dense scale_50m 58.18M`)
+
+Audited via independent PGN replay across `3` harvested chunks (`c1: 14g + c2: 16g + c3: 16g = 46/100g`, `23/50` canonical opening pairs; `results/phase18_kaggle_cpu/h2h256_loop_vs_dense_audit.json`, `2026-12-10T16:40:19Z`, status `INTERIM_46G_OF_100G_HARVESTED`): **`46/46` games replayed (`23W / 23B`, mean `110.35` plies, `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` duplicate slots, `0` max-ply caps, `all_checks_passed = true`)**. Terminations: **`29` checkmates (`63.04%`)**, `15` actual 3-fold repetitions, `1` stalemate, `1` insufficient material.
+
+| Matchup (PUCT `MCTS-256`, Strict-FIDE `400`-Ply) | Games (`Pairs`) | W-D-L (`Loop`) | Score (`%`) | Cluster `95% CI` | Pentanomial (`LL/LD/WL_DD/WD/WW`) | Paired BT `ΔElo [95% CI]` | Exact Pair Perm `p_two` (`p_one Dense>Loop`) |
+|---|---:|---|---:|---|---|---:|---:|
+| **`Loop-50M (R=8)` vs. `Dense scale_50m (58.2M)`** | `46/100` (`23/50`) | **`10–17–19`** | **`18.5/46` (`40.22%`)** | `[28.26%, 53.26%]` | **`4 / 9 / 5 / 2 / 3`** (`5W–5T–13L` pairs) | **`-68.86` `[-161.83, +22.88]`** (`SE=48.29`) | **`0.2027`** (`0.1013`) |
+
+- **Supporting Tests & Indirect-vs-Direct Transitivity:** White `11.5/23`, Black `7.0/23`; opening-pair binomial `p_two = 0.0963`, game binomial `p_two = 0.1360`, SPRT `(0, 50) LLR = -1.9046`. Comparing against the sealed `80/80` indirect `SF-256` ladder gap (`Loop 2,940.33 ± 33.66` vs. `Dense 2,892.18 ± 31.95` → `+48.15 ± 46.41` Elo) yields a `-117.01` Elo discrepancy that is **not statistically significant at `α = 0.05`** under either naive bootstrap SE (`SE = 66.98`, `z = -1.747`, `p_two = 0.0806`) or paired LOO opening-jackknife SE (`SE = 72.67`, **`z = 1.610`**, **`p_two = 0.1074`**; §24.3). `27` pairs (`54g`) remain (`c4`/`c5` running for pairs `30..49` + `7` wall-guarded pairs `[6, 8, 9, 18, 19, 28, 29]` queued for cleanup).
+
+#### C. Updated `5,724`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`16` Pools) & `$0.00` Compute Snapshot
+
+Audited in `results/phase18_kaggle_cpu/phase18_cumulative_fide_summary.json` (`2026-12-10T16:40:20Z`, `+232` Phase 18 games = `+200g` Pool 16 `INTERP #21B` + `+32g` Pool 15 `H2H-256 #3 c2+c3`):
+- **Additive Formula (`16` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 46 + 200 = 5,724` games (**`2,862W / 2,862B`**, exact color balance).
+- **Terminations:** **`4,509` checkmates (`78.77%`)**, `761` actual 3-fold repetitions, `161` stalemates, `158` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`4,509 + 761 + 161 + 158 + 133 + 2 = 5,724`).
+- **Forensic Audit & `$0.00` Discipline:** **`0` illegal moves, `0` forced 2-fold draws, `0` `hm99` draws, `0` result mismatches, `0` color mismatches (`all_pools_passed = true`)**; Modal spend **`$0.00`** (`modal_apps = []`), **`5/5` free Kaggle CPU slots `RUNNING`** (`INTERP #22A`, `INTERP #22B`, `H2H-256 #4 c1`, `H2H-256 #3 c4/c5`), sole free `TPU VM v5e-8` slot `QUEUED` untouched (`0` duplicates).
+
+---
+
+### 24.2 `INTERP #24A` — Live `200g` `CB-64 vs. Always-MCTS-4` Micro-Closure & Complete `1,400g` 4-Match Circuit-Breaker Frontier (Sealing Live Gap G4)
+
+To seal **Gap G4** on actual live out-of-sample crossover games, `INTERP #24A` ([`src/chessfm/interp/interp24.py`](../src/chessfm/interp/interp24.py), [`scripts/run_interp24.py`](../scripts/run_interp24.py), `results/phase18_interp24/interp24_summary.json`, `$0.00` local CPU, `28.0 s` total for Parts 24A+24B) replays all **`200` strict-FIDE `INTERP #21B` games (`18,332` plies, `9,340` contested)** against **`16,507` `LoopChess-1M` pre-move FEN4s** and **`19,677` `Stockfish 17.1` `depth=10` FEN4s** (`0` missing FENs, `0` join mismatches, `0` threshold mismatches, `99.95%` FEN4 trigger agreement, `99.99%` fast-move agreement, `mean |ΔV_swing| = 0.000104`, `0` NaN/Inf, `0` forbidden paths).
+
+#### A. Complete `1,400g` (`700`-Pair) 4-Match Circuit-Breaker Elo-per-GFLOP Frontier (`M1`–`M4`)
+
+| Match (`LoopChess-1M`, Strict-FIDE `400`-Ply) | Games (`Pairs`) | W-D-L (`Arm 1`) | Score (`%`) | Paired BT `ΔElo [95% CI]` | Pair Perm `p_two` (`p_one`) | Emp GF/mv (`Arm1` vs. `Arm2`) | GF Ratio (`A1/A2`) | Elo / Extra GF (`Elo / 2×`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| **`M1`: `CB-64` vs. `Rand-64`** (Iso-FLOP) | `400` (`200`) | `151–130–119` | `54.00%` | **`+27.85` `[-0.00, +55.18]`** | `0.0585` (`0.0302`) | `11.00` vs. `10.67` | `1.031×` | **`+84.74`** (`—`) |
+| **`M2`: `CB-16` vs. `Rand-16`** (Iso-FLOP) | `400` (`200`) | `133–139–128` | `50.63%` | `+4.34` `[-23.49, +32.23]` | `0.8029` (`0.4035`) | `3.29` vs. `3.27` | `1.007×` | `—` (`—`) |
+| **`M3`: `CB-64` vs. `Always-16`** (Uniform) | `400` (`200`) | `129–118–153` | `47.00%` | **`-20.87` `[-50.74, +8.69]`** | `0.1914` (`0.9223`) | `11.18` vs. `9.03` | `1.239×` | **`-9.67`** (`-67.48`) |
+| **`M4`: `CB-64` vs. `Always-4`** *(Prospective)* | `200` (`100`) | `75–57–68` | `51.75%` | **`+12.17` `[-27.85, +52.51]`** | `0.6106` (`0.3043`) | `10.70` vs. `2.35` | **`4.562×`** | **`+1.46`** (`+5.56`) |
+
+#### B. Zero-Fit (`0` Fitted Macro Params) 4-Match Validation Across All `1,400` Games
+
+| Micro Regime (`0` Macro Params) | `M4` Pred vs. Obs (`+12.17`) | `M4` `z` (`p_two`) | Sign Match (`4` Matches) | Within Live `95% CI` | `4`-Match Score MAE (RMSE) | `4`-Match Elo MAE (RMSE) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`300 cp q_net`** | **`+4.18` (`+7.99`)** | `0.391` (`0.6957`) | **`4/4`** | **`4/4`** | **`0.0206`** (`0.0256`) | **`14.38`** (`17.92`) |
+| **`200 cp q_net`** | **`-14.66` (`+26.83`)** | `1.312` (`0.1894`) | `3/4` | **`4/4`** | `0.0240` (`0.0271`) | `16.72` (`18.88`) |
+| `150 cp q_net` | `-30.79` (`+42.96`) | `2.102` (`0.0356`) | `2/4` | `3/4` | `0.0295` (`0.0361`) | `20.51` (`25.14`) |
+| `150 cp q_gross` | `-53.16` (`+65.33`) | `3.196` (`0.0014`) | `3/4` | `2/4` | `0.0435` (`0.0572`) | `30.51` (`40.18`) |
+
+#### C. Live `200g` Micro-Closure (`9,340` Contested Plies) & `q_4_live` vs. `INTERP #21` Counterfactual `q_4`
+
+| Threshold | `b_live` Contested (`b/ply`) | Live Recall `r_live` `[95% CI]` (Lift, Fisher `p_two`) | `q_4_live` Gross / Net (`h_intro`) | `q_64_live` Trig Gross / Net (`h_intro`) | `r*_live` Gross / Net | `INTERP #21` Counterfactual `q_4` Gross / Prev-Wt Net |
+|---|---:|---|---:|---:|---:|---:|
+| **`>=150 cp`** | `8.40%` (`4.28%`) | **`46.62%`** `[43.18%, 50.19%]` (`1.745×`, **`9.06e-16`**) | `54.20%` / `32.52%` (`2.33%`) | `60.65%` / `24.52%` (`3.87%`) | `89.38%` / `132.66%` | `50.00%` / `30.19%` |
+| **`>=200 cp`** | `5.43%` (`2.77%`) | **`48.32%`** `[43.79%, 52.66%]` (`1.868×`, **`1.00e-12`**) | `65.65%` / `41.50%` (`1.63%`) | `65.74%` / `30.56%` (`2.54%`) | `99.86%` / `135.81%` | `56.57%` / `28.74%` |
+| **`>=300 cp`** | `2.46%` (`1.25%`) | **`50.00%`** `[43.91%, 56.09%]` (`1.997×`, **`1.77e-07`**) | `74.63%` / `47.01%` (`0.82%`) | `80.00%` / `44.00%` (`1.16%`) | `93.28%` / `106.85%` | `69.61%` / `25.70%` |
+
+- **Pre-Registered Holm Contrasts (`A1`–`A8`, `m = 8`):** **`5/8` survive Holm (`p_two_holm <= 0.0080`)**: live monitor enrichment at `150 cp` (`A1`: `p_two_holm = 7.25e-15`) and `200 cp` (`A7`: `p_two_holm = 7.03e-12`), live paired CP saved on raw `>=150 cp` blunders for both `CB-64` (`A2`: **`+167.19 cp`** `[+138.89, +197.05]`, `p_two_holm = 0.0012`) and `Always-4` (`A3`: **`+154.81 cp`** `[+136.84, +172.71]`, `p_two_holm = 0.0012`), and **`Always-4` non-triggered non-blunder positional drift (`A6`: `-2.35 cp/ply [-3.88, -0.92]`, `p_two = 0.0020`, `p_two_holm = 0.0080`)** — independently replicating `INTERP #21`'s `C7` (`-2.88 cp/ply` on `Always-16`). Gross rescue gap (`A4` `150 cp` `+6.44 pp`, `A8` `200 cp` `+0.09 pp`) and `Always-4` triggered-vs-nontriggered asymmetry (`A5` `-5.66 pp`) are null (`p_two_holm >= 0.568`). Live monitor recall (`46.62% / 48.32% / 50.00%`) matches Phase 5's `46.39% / 48.48% / 51.56%` to within `<= 1.6 pp` out-of-sample.
+- **Honest Caveat (`q_4_live` vs. `INTERP #21` Counterfactual `q_4` at `200 cp` / `300 cp`):** While live `q_4_live` aligns closely with `INTERP #21`'s counterfactual `q_4` at `150 cp` (`54.20% / 32.52%` vs. `50.00% / 30.19%`), on actual `Always-4` game trajectories `q_4_live` exceeds the static counterfactual notably at **`200 cp` (`65.65% / 41.50%` vs. `56.57% / 28.74%`)** and **`300 cp` (`74.63% / 47.01%` vs. `69.61% / 25.70%`)**, pushing live `r*_net > 100%` (`132.7% / 135.8% / 106.9%`). That `CB-64` still edges `Always-4` slightly (`+12.17` Elo, statistical parity) despite `r_live << r*_live` reflects non-blunder positional drift (`A6: -2.35 cp/ply` on `Always-4`) and sub-threshold accuracy gains outside the binary single-threshold competing-risks approximation.
+
+---
+
+### 24.3 `INTERP #24B` — `206g` Super-GM `MCTS-256` Non-Transitivity Autopsy & LOO Opening Jackknife (Closing Gap G5)
+
+To close **Gap G5**, `INTERP #24B` (`results/phase18_interp24/interp24_summary.json`, `$0.00` local CPU) replays all **`206` Strict-FIDE `MCTS-256` games** across `3` pools (`46g` Direct `H2H-256 #3` + `80g` Sealed `SF-256 Loop-50M R=8` + `80g` Sealed `SF-256 Dense-58M`) and evaluates **`24,752` unique non-terminal FEN4s** live on `Stockfish 17.1` `depth=10` (`0` missing FENs), paired with delete-1 Leave-One-Opening-Out (LOO) opening jackknives.
+
+#### A. Delete-1 LOO Opening Jackknife & Opening-Reuse Variance Inflation (`VIF`)
+
+| Pool / Statistic (`MCTS-256`, Strict-FIDE `400`-Ply) | Games (`Openings`) | Full Estimate | LOO Range (`Width`) | Bootstrap SE | Jackknife SE | Variance Inflation (`VIF`) |
+|---|---:|---:|---|---:|---:|---:|
+| **`SF-256` `Loop-50M R=8`** (Sealed) | `80` (`10`) | `2,940.33` | `[2,918.23, 2,958.48]` (`40.24`) | `33.66` | **`44.14`** | **`1.720×`** |
+| **`SF-256` `Dense-58M`** (Sealed) | `80` (`10`) | `2,892.18` | `[2,878.14, 2,911.55]` (`33.42`) | `31.95` | `31.64` | `0.981×` |
+| **Paired Indirect `SF-256` Gap (`Loop − Dense`)** | `160` (`10` shared) | `+48.15` | **`[+6.68, +66.97]` (`60.28`)** | `46.41` | **`54.52`** | **`1.380×`** |
+| **Direct `H2H-256 #3` (`Loop` vs. `Dense`)** | `46` (`23`) | `-68.86` | `[-88.74, -55.75]` (`32.99`) | `48.29` | `48.04` | `0.990×` |
+| **Transitivity Discrepancy (`Indirect − Direct`)** | `206` (`3` pools) | **`117.01` Elo** | Naive `z = 1.747` (`p = 0.0806`) | `66.98` | **`72.67`** (paired) | **`z_jack = 1.610` (`p_two = 0.1074`, n.s.)** |
+
+#### B. `206g` `Stockfish 17.1 d=10` Trajectory Autopsy (`H2H-256 #3` vs. `SF-256` Ladders)
+
+| Pool (`N` Games) | Actor | Contested Plies | Contested ACPL ↓ (`Endgame`) | `>=150 cp` Contested Blunders ↓ | `>=200 cp` Contested Blunders ↓ | `>=+200 cp` Win Conversion ↑ | First Contested `150 cp` Blunder Share |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`H2H-256 #3` (`46g`)** | `Loop-50M R=8` | `1,645` | `28.49` (`22.57`) | `2.61%` (`43/1,645`) | `1.09%` (`18/1,645`) | `52.63%` (`10/19`) | `22/32` (`68.75%`, `p_two = 0.0501`) |
+| **`H2H-256 #3` (`46g`)** | `Dense-58M` | `1,639` | `27.31` (`19.93`) | `2.20%` (`36/1,639`) | `1.04%` (`17/1,639`) | `79.17%` (`19/24`) | `10/32` (`31.25%`) |
+| **`SF-256` `Loop` (`80g`)** | `Loop-50M R=8` / `SF` | `3,225` / `3,231` | `24.06` / `24.76` | `1.86%` / `2.01%` | `0.96%` / `0.99%` | `67.39%` (`31/46`) | `28/58` (`48.28%`, `p_two = 0.896`) |
+| **`SF-256` `Dense` (`80g`)** | `Dense-58M` / `SF` | `3,543` / `3,520` | `23.13` / `24.86` | `1.47%` / `2.47%` | `0.54%` / `1.34%` | `65.00%` (`26/40`) | `27/57` (`47.37%`, `p_two = 0.791`) |
+
+- **Anchor & Opening-Subset Decomposition:** On the `160g` `SF-256` ladders, `Loop-50M R=8`'s `+4.0`-point margin (`43.5` vs. `39.5`) comes from `SF 3190` (`+2.5` pts = `62.5%` share, `p_two = 0.250`) and `SF 2800` (`+2.0` pts = `50.0%`, `p_two = 0.547`), with `SF 2600` tied (`0.0`) and `SF 3000` `-0.5` (`p_two = 1.0`). Unlike `MCTS-64`'s `SF 2400` Stockfish blunder spike (`INTERP #20`), Stockfish opponent blunder rates at `MCTS-256` do not favor `Loop` (`2.01%` vs. `2.47%` against `Dense`, `p_two = 0.218`). In `H2H-256 #3`, `Loop` scores `53.57%` (`7.5/14`, `5W–5D–4L`) on `7` SF-shared openings vs. `34.38%` (`11.0/32`, `5W–12D–15L`) on `16` SF-disjoint openings (`Δ = +19.20 pp`, `p_two = 0.218`, directional/n.s.).
+- **Pre-Registered Holm Contrasts (`B1`–`B10`, `m = 10`):** **`0/10` contrasts survive 10-way Holm (`p_two_holm = 1.0000` across all `10`, minimum raw `p_two = 0.1021` on `B5` winning conversion `52.63%` vs. `79.17%`)**, including paired contested ACPL (`B1`: `+2.92 cp`, `p_two = 0.294`), endgame ACPL (`B6`: `+4.49 cp`, `p_two = 0.169`), first decisive blunder (`B4`: `16` vs. `9`, `64.0%`, `70.59%` concordance, `p_two = 0.230`), `SF-256` ACPL (`B7`: `+2.92 cp`, `p_two = 0.137`), `SF-256` conversion (`B8`: `p_two = 0.824`), opponent blunder rate (`B9`: `p_two = 0.218`), and SF-shared vs. disjoint openings (`B10`: `p_two = 0.218`).
+- **Honest Caveats (`INTERP #24B`):**
+  1. **`46/100g` Interim Power (`54g` / `27` Pairs Remaining):** `H2H-256 #3` currently covers `c1+c2+c3 = 46/100g`; `c4` and `c5` (`pairs 30..49`, `40g`) are running on free Kaggle CPU, with `7` wall-guarded pairs (`[6, 8, 9, 18, 19, 28, 29]`, `14g`) remaining for a cleanup chunk to seal `100/100g`.
+  2. **`0/10` Holm-Significant `MCTS-256` Contrasts:** Every pre-registered contrast has raw `p_two >= 0.102` (`p_two_holm = 1.0`) and the paired LOO jackknife transitivity test is non-significant (`z_jack = 1.610`, `p_two = 0.1074`); accordingly, `H2H-256 #3`'s `-68.86` Elo interim deficit and directional conversion/endgame gaps are hypothesis-generating rather than established non-transitivity until `100/100g` seals.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp24.py --part all --output-dir results/phase18_interp24
+  venv/bin/python -m pytest tests/test_interp24.py
+  ```
+
