@@ -92,7 +92,7 @@ def run_interp23(
     metadata = {
         "generated_at_utc": now_utc,
         "git_sha": _get_git_sha(repo_root),
-        "repo_root": str(repo_root),
+        "repo_root": ".",
         "baseline_acpl_cp_row": "t1_qwen3_4b_base_think_off",
         "baseline_acpl_cp": baseline_acpl,
     }
