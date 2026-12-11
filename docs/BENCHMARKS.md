@@ -3007,7 +3007,67 @@ Audited in `results/phase22_interp34/interp34_summary.json` (`$0.00` local CPU, 
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp34.py --output-dir results/phase22_interp34
   ```
 
+---
 
+## 29. Phase 23: Pre-RMSNorm Angular Dilution Law (`R² = 0.910`), `r* = 8` Surgery Boundary Laws, Live `400g` `PLN R=12` Plato's Key Matrix (`49.5/100` Dense Parity, `+343.2` Elo Specificity) & `40g` `H2H-256 #5` Autopsy (`INTERP #35`–`#36`, `6,962` Strict-FIDE Games)
 
+### 29.1 `INTERP #35` — Pre-RMSNorm Angular Dilution Law & Causal Surgery Boundary Laws at `r* = 8`
 
+Audited in `results/phase23_interp35/interp35_summary.json` (`$0.00` local CPU, `78.79 s`, zero-leakage `n_calib = 250`, `n_eval = 300` [`100` op / `100` mid / `100` end], `n_subspace = 60`, `overlap_count = 0`, `ortho_err <= 9.12e-14`): resolves the physical mechanism behind `INTERP #34`'s functional-vs-geometric dissociation (policy KL decaying exponentially while raw `‖Δh‖` expands `2.20×`) and tests two surgical boundary interventions (`SLERP` and policy-readout `Top-k` projection) at the `r* = 8` (`k_rem = 4`, `α = 0.6`) peak.
 
+#### A. Pre-RMSNorm Angular Dilution Law (Radial vs. Tangential Decomposition & Readout Subspace Stability)
+
+| Graft Depth (`k_max` loops) | `‖h_native‖` Growth | `‖Δh‖` Growth (Haar) | Angular Perturbation `θ(r)` (`rad`, Start → Final) | `θ(r)` Exp. `τ½` (`R²`) | Tangential Ratio `‖Δh_⊥‖/‖h‖` (`τ½`, `R²`) | Readout Subspace `k=64` Energy (Start → Final) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`r_graft = 2`** (`k = 10`) | **`4.96×`** | **`2.20×`** (`4.12×`) | **`0.2709 → 0.1170 rad`** *(Haar `0.4619`)* | **`6.49` loops** (**`R² = 0.910`**) | `0.2457 → 0.1150` (`7.19`, `R² = 0.892`) | **`16.15% → 16.54%`** *(flat, `Δ = +0.39 pp`)* |
+| **`r_graft = 4`** (`k = 8`) | `3.21×` | `1.46×` (`2.22×`) | `0.3388 → 0.1585 rad` *(Haar `0.4966`)* | `5.84` loops (`R² = 0.882`) | `0.2880 → 0.1499` (`6.91`, `R² = 0.878`) | `16.47% → 16.09%` *(flat, `Δ = −0.39 pp`)* |
+
+- **Physical Mechanism (Pre-RMSNorm Angular Dilution, Not Subspace Ejection):** The coda policy readout (`eff_rank = 68.51`, `k = 64` captures `77.04%` of readout energy, `k = 256` captures `95.63%`) retains a nearly constant fraction of Procrustes perturbation energy across all `10` continuation loops (`16.15% → 16.54%` at `k = 64`; `30.50% → 30.74%` at `k = 128`), ruling out nullspace ejection. Instead, because the native recurrent residual stream grows **`4.96×`** while the Procrustes graft delta grows only **`2.20×`**, the **angular perturbation `θ(r)` decays exponentially (`0.2709 → 0.1170 rad`, `τ½ = 6.49` loops, `R² = 0.9096`)** before the coda's Pre-RMSNorm projects states onto the unit hypersphere (`‖h‖`-invariant). Radial energy shrinks (`21.12% → 13.32%`), while Haar controls inflate both `‖Δh‖` (`4.12×`) and `θ(r)` (`0.4619 rad`).
+
+#### B. Causal Surgery Boundary Laws at `r* = 8` (`k_rem = 4`, `α = 0.6`, `N = 300`, Native PLN `46.85 cp` / Dense `36.15 cp`)
+
+| Intervention at `r* = 8` | ACPL ↓ | Gap Recovery ↑ (`%` of Linear) | `p` vs. Native (`p` vs. Linear) | WDL Brier ↓ (`p` vs. Native) | HL Brier ↓ (`p` vs. Native) | Eliminates WDL Brier Drift? |
+|---|---:|---:|---:|---:|---:|:---:|
+| **Linear Procrustes (Full `d=512`)** | **`39.75 cp`** | **`66.37%`** (`100.0%`) | **`<= 0.0468`** (`1.000`) | `0.00890` (`<= 0.0488`) | `0.00838` (`0.0527`) | No (mild drift) |
+| **`SLERP` (`α = 0.6`, norm-exact `<= 9.1e-13`)** | `41.74 cp` | `47.77%` (`71.98%`) | `0.140` (`0.300`) | **`0.00943`** (**`<= 0.00180`**; vs. Lin `<= 0.00025`) | `0.00873` (`<= 0.00600`) | **Falsified (worsens Brier)** |
+| **Readout `Top-k = 256` (`95.6%` pol / `74.7%` val)** | **`41.71 cp`** | **`48.08%`** (**`72.45%`**) | `0.112` (`0.337`) | **`0.00865`** (**`p = 0.1445`**) | `0.00818` (`0.0692`) | **Yes (`p = 0.145`)** |
+| Readout `Top-k = 128` (`87.2%` pol / `42.2%` val) | `44.26 cp` | `24.23%` (`36.51%`) | `0.314` (`0.162`) | `0.00851` (`p = 0.3484`) | `0.00798` (`0.3634`) | Yes (`p = 0.348`) |
+| Readout `Top-k = 64` (`77.0%` pol / `22.2%` val) | `43.61 cp` | `30.33%` (`45.71%`) | `0.244` (`0.261`) | `0.00845` (`p = 0.3459`) | `0.00792` (`0.6138`) | Yes (`p = 0.346`) |
+
+- **Two Sharp Surgery Laws:** (1) **`SLERP` is decisively falsified** at `r* = 8`: enforcing exact spherical norm preservation (`max_abs_norm_diff <= 9.10e-13`) drops policy recovery to `47.77%` (`41.74 cp`) and significantly **worsens** WDL Brier (`0.00943`, `p <= 0.00180` vs. native, `p <= 0.00025` vs. linear); and (2) **Readout `Top-k = 256` projection eliminates WDL Brier drift** (`0.00865`, `p = 0.1445`, `eliminated_wdl_brier_drift = true`) while retaining **`72.45%` of Linear's policy gain (`41.71 cp`)**, whereas no `k <= 256` reaches `90%` policy retention (`min_rank_for_90pct_policy_gain = null`) because policy and value readouts overlap strongly (`74.72%` at `k = 256`).
+
+---
+
+### 29.2 `INTERP #36` — Live `400g` `PLN R=12` Plato's Key Matrix & `40g` `H2H-256 #5` (`PLN R=12` vs. `Base R=8`) Autopsy
+
+Audited in `results/phase23_interp36/interp36_summary.json` (`$0.00` local CPU, `14.23 s`, `Stockfish 17.1` `depth = 10`, `pln_400g_matrix.forensic_passed = true`, `h2h256_pln_vs_base_40g.forensic_passed = true`, `0` violations across all `440` new Strict-FIDE `400`-ply games).
+
+#### A. Live `400g` `PLN R=12` Plato's Key Matrix (`nodes = 1`, `α = 0.6`, `100g` per Match, `50` Balanced Opening Pairs)
+
+| Match (`LoopChess-50M-PLN R=12`, `Dense-58M L12`) | Games | Score (`W–D–L`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Paired BT `ΔElo [95% CI]` | `p_two` | `SPRT (0,50)` LLR | Checkmates (`3-Fold`) | Override Rate |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| **`r4 → r12` vs. Native `PLN R=12`** | `100` | **`54.0`** (`27–54–19`) | `(1, 13, 16, 17, 3)` | **`+27.85 [-17.39, +74.06]`** | `0.305` | `+0.267` | `46%` (`44%`) | `10.95%` |
+| **`r8 → r12` vs. Native `PLN R=12`** | `100` | **`50.5`** (`23–55–22`) | `(4, 11, 16, 18, 1)` | **`+3.47 [-45.42, +52.51]`** | `1.000` | `-1.731` | `45%` (`46%`) | `13.51%` |
+| **`r8 → r12` vs. Native `Dense-58M`** | `100` | **`49.5`** (`22–55–23`) | `(2, 15, 16, 16, 1)` | **`−3.47 [-48.96, +38.37]`** | `1.000` | `-2.571` | `45%` (`51%`) | `75.48%` Dense agree |
+| **`r8 → r12` Haar (3-seed) vs. Native `PLN`** | `100` | **`14.0`** (`4–20–76`) | `(29, 17, 2, 1, 1)` | **`−315.35 [-412.80, -240.82]`** | **`<= 0.00001`** | **`−7.090` (`H0`)** | `80%` (`19%`) | `35.55%` |
+| *Pooled `200g` Procrustes (`r4 + r8`) vs. Native `PLN`* | `200` | `104.5` (`50–109–41`) | `(5, 24, 32, 35, 4)` | `+15.65 [-19.13, +47.19]` | `0.416` | `-1.568` | `45.5%` (`45.0%`) | `90.3%` `r4↔r8` agree |
+
+- **Exact Dense-58M Parity & `+318.8 / +343.2` Elo Geometric Specificity:** Zero-gradient `r8 → r12` grafting shifts `PLN R=12`'s live move agreement with `Dense-58M` from `70.47%` to **`75.48%` (`+5.01 pp`)**, achieving **dead-even `49.5 / 100` (`−3.47` Elo, `p_two = 1.0`) live parity against `Dense-58M`** while delivering **`+318.82` Elo (`r8`) and `+343.20` Elo (`r4`) geometric specificity** over 3-seed Haar (`−315.35` Elo, paired **`p <= 0.00001`**). Between `r4` (`+27.85`) and `r8` (`+3.47`), the `+24.38` Elo gap is statistically indistinguishable at `N = 100` (`paired p = 0.522`, `90.3%` live move agreement), with `r4` avoiding `r8`'s residual WDL Brier drift (`1` vs. `4` `LL` double-losses).
+
+#### B. `40g` (`20` Pairs) Direct PUCT `MCTS-256` H2H #5 (`PLN R=12` vs. `Base R=8`) & Stockfish 17.1 Autopsy
+
+- **Match Result (`40g`, `20` Balanced Opening Pairs, `0` Violations):** `LoopChess-50M-PLN (R=12)` trails `Base LoopChess-50M (R=8)` at **`15.0 / 40` (`37.50%`, `5W–20D–15L`, `W = 8.0/20`, `B = 7.0/20`)**, pentanomial **`{LL: 3, LD: 6, WL_DD: 9, WD: 2, WW: 0}`**, paired BT **`ΔElo = −88.74 [-168.40, -17.39]`**, **`p_two <= 0.0391` (`p_one <= 0.0196`)**, `SPRT (0, 50) LLR = −2.700` (inconclusive), `20` checkmates (`50.0%`), `18` 3-fold, `1` stalemate, `1` insuff. mat. At matched tree size (`130.58` vs. `130.55` mean NN evals/move), `PLN R=12` incurs **`1.458×` search wall-time** (`68.56` vs. `47.02 s/move`, `143,365` vs. `98,835 s` total).
+- **Stockfish 17.1 (`depth = 10`) Autopsy (`40g`):** `PLN R=12` loses on overall ACPL (`34.50` vs. `31.16 cp`, **`+3.34 cp`**, **`p_two <= 0.0100`**) and **contested ACPL (`36.31` vs. `31.24 cp`, `+5.07 cp`, `p_two <= 0.00350`)**, driven primarily by **middlegame tactical degradation** (`contested +8.19 cp`: `46.63` vs. `38.43 cp`; middlegame `>= 300 cp` blunders `2.35%` vs. `1.08%`) and endgame drift (`contested +5.41 cp`: `26.23` vs. `20.82 cp`), while opening contested ACPL is flat (`+0.37 cp`: `36.90` vs. `36.53 cp`). Across the `20` decisive games, first-blunder attribution favors `Base R=8` **`9` vs. `3`** (`60.0%` loser-first-blunder rate).
+
+---
+
+### 29.3 `6,962`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`22` Pools, `$0.00` Modal)
+
+Adding **`+440` Phase 23 games** (`+400g` Pool 21 Live `PLN R=12` Plato's Key Matrix [`216` CM, `160` 3-fold, `14` stalemate, `10` insuff. mat.] + `+40g` Pool 22 `H2H-256 #5` `PLN R=12` vs. `Base R=8` [`20` CM, `18` 3-fold, `1` stalemate, `1` insuff. mat.]):
+- **Additive Formula (`22` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 = 6,962` games (**`3,481W / 3,481B`**, exact color balance).
+- **Terminations:** **`5,196` checkmates (`74.63%`)**, `1,238` actual 3-fold repetitions, `199` stalemates, `194` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`5,196 + 1,238 + 199 + 194 + 133 + 2 = 6,962`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp35.py --output-dir results/phase23_interp35
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp36.py --output-dir results/phase23_interp36
+  ```

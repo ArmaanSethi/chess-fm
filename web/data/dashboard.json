@@ -4941,6 +4941,139 @@
       "half_life_r4_l2_norm_final_retention": 1.4568
     }
   },
+  "phase23_summary": {
+    "phase": 23,
+    "title": "Pre-RMSNorm Angular Dilution Law (R^2=0.910), r*=8 Surgery Boundaries, Live 400g PLN Matrix (49.5/100 Dense Parity, +343.2 Elo Specificity) & 40g H2H-256 #5 Autopsy (INTERP #35-#36, 6,962g Strict-FIDE)",
+    "modal_spend_usd": 0.0,
+    "interp35_angular_dilution_and_surgery_boundaries": {
+      "n_calib": 250,
+      "n_eval": 300,
+      "n_subspace": 60,
+      "overlap_count": 0,
+      "r_graft_2_native_norm_rel_final": 4.9606,
+      "r_graft_2_delta_norm_rel_final": 2.1993,
+      "r_graft_2_haar_delta_norm_rel_final": 4.1203,
+      "r_graft_2_angular_rad_start": 0.2709,
+      "r_graft_2_angular_rad_final": 0.117,
+      "r_graft_2_haar_angular_rad_final": 0.4619,
+      "r_graft_2_angular_tau_half_loops": 6.4891,
+      "r_graft_2_angular_exp_r2": 0.9096,
+      "r_graft_2_readout_k64_start": 0.1615,
+      "r_graft_2_readout_k64_final": 0.1654,
+      "policy_readout_effective_rank": 68.5101,
+      "r8_linear_acpl": 39.75,
+      "r8_linear_gap_recovery_pct": 66.3656,
+      "r8_linear_wdl_brier": 0.008902,
+      "r8_linear_wdl_brier_p_vs_native": 0.048738,
+      "r8_slerp_acpl": 41.74,
+      "r8_slerp_gap_recovery_pct": 47.7733,
+      "r8_slerp_wdl_brier": 0.009426,
+      "r8_slerp_wdl_brier_p_vs_native": 0.00175,
+      "r8_slerp_wdl_brier_p_vs_linear": 0.00025,
+      "r8_slerp_eliminated_wdl_brier_drift": false,
+      "r8_topk256_acpl": 41.7067,
+      "r8_topk256_gap_recovery_pct": 48.0847,
+      "r8_topk256_policy_retention_vs_linear_pct": 72.4542,
+      "r8_topk256_wdl_brier": 0.008647,
+      "r8_topk256_wdl_brier_p_vs_native": 0.144464,
+      "r8_topk256_eliminated_wdl_brier_drift": true,
+      "r8_topk128_acpl": 44.26,
+      "r8_topk128_wdl_brier_p_vs_native": 0.348413,
+      "r8_topk64_acpl": 43.6067,
+      "r8_topk64_wdl_brier_p_vs_native": 0.345914,
+      "min_rank_for_90pct_policy_gain": null
+    },
+    "interp36_pln_400g_matrix_and_h2h256_5": {
+      "sf_engine": "Stockfish 17.1",
+      "sf_depth": 10,
+      "pln_400g_matrix": {
+        "forensic_passed": true,
+        "total_games_replayed": 400,
+        "r4_vs_native_pln_score": 54.0,
+        "r4_vs_native_pln_bt_elo": 27.85,
+        "r4_vs_native_pln_ci95": [
+          -17.39,
+          74.06
+        ],
+        "r8_vs_native_pln_score": 50.5,
+        "r8_vs_native_pln_bt_elo": 3.47,
+        "r8_vs_native_pln_ci95": [
+          -45.42,
+          52.51
+        ],
+        "r8_vs_native_dense58m_score": 49.5,
+        "r8_vs_native_dense58m_bt_elo": -3.47,
+        "r8_vs_native_dense58m_ci95": [
+          -48.96,
+          38.37
+        ],
+        "r8_haar3_vs_native_pln_score": 14.0,
+        "r8_haar3_vs_native_pln_bt_elo": -315.35,
+        "r8_haar3_vs_native_pln_ci95": [
+          -412.8,
+          -240.82
+        ],
+        "pooled_200g_procrustes_vs_native_bt_elo": 15.65,
+        "r8_vs_haar_specificity_elo": 318.82,
+        "r4_vs_haar_specificity_elo": 343.2,
+        "r8_vs_haar_paired_p": 1e-05,
+        "r4_vs_haar_paired_p": 1e-05,
+        "r8_vs_dense_agreement": 0.7548,
+        "native_pln_vs_dense_agreement": 0.7047
+      },
+      "h2h256_5_pln_vs_base_40g": {
+        "forensic_passed": true,
+        "games": 40,
+        "pairs": 20,
+        "score": 15.0,
+        "wdl": "5-20-15",
+        "pentanomial": {
+          "LL": 3,
+          "LD": 6,
+          "WL_DD": 9,
+          "WD": 2,
+          "WW": 0
+        },
+        "bt_elo": -88.74,
+        "bt_ci95": [
+          -168.4,
+          -17.39
+        ],
+        "p_two_sided": 0.0390625,
+        "sprt_0_50_llr": -2.700422,
+        "search_sec_ratio_pln_over_base": 1.458,
+        "overall_acpl_pln": 34.5,
+        "overall_acpl_base": 31.16,
+        "overall_acpl_diff": 3.34,
+        "overall_acpl_p_two_sided": 0.009995,
+        "contested_acpl_pln": 36.31,
+        "contested_acpl_base": 31.24,
+        "contested_acpl_diff": 5.07,
+        "contested_acpl_p_two_sided": 0.003498,
+        "middlegame_contested_acpl_diff": 8.1923,
+        "endgame_contested_acpl_diff": 5.4117,
+        "opening_contested_acpl_diff": 0.3677,
+        "worst_phase_for_pln": "middlegame",
+        "first_blunder_pln_vs_base": [
+          9,
+          3
+        ]
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 22,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 = 6962",
+      "total_strict_fide_games_audited": 6962,
+      "white_games": 3481,
+      "black_games": 3481,
+      "total_checkmates": 5196,
+      "checkmate_pct": 74.63,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
   "links": {
     "github_repo": "https://github.com/ArmaanSethi/chess-fm",
     "live_coach": "./index.html",
