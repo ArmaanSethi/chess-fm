@@ -348,8 +348,8 @@ def test_interp_public_exports_all_116():
         "run_interp25_autopsy",
     }
     exports = interp_pkg.__all__
-    assert len(exports) == 433
-    assert len(set(exports)) == 433
+    assert len(exports) == 446
+    assert len(set(exports)) == 446
     assert exports == sorted(exports)
     assert expected_loop_platos_zg_13_14_15_and_16.issubset(set(exports))
     assert expected_interp18.issubset(set(exports))
