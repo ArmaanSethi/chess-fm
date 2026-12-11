@@ -2948,6 +2948,66 @@ Adding **`+260` Phase 21 games** (`+200g` Pool 19 MoveSq-Gated 50M Plato's Key H
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp31.py --output-dir results/phase21_interp31
   ```
 
+---
+
+## 28. Phase 22: Neural Non-Transitivity Mechanism (`~11 cp` 1-Node Policy Gap), Continuation Wash-Out, Universal Inverted-U `k_rem* = 4` & Thought Half-Life (`τ½ = 1.22–1.67` Loops) (`INTERP #32`–`#34`)
+
+### 28.1 `INTERP #32` — Mechanistic Autopsy of `MCTS-256` Neural Non-Transitivity & PLN Zero-LL Catastrophic Blunder Suppression
+
+Audited in `results/phase22_interp32/interp32_summary.json` (`$0.00` local CPU, `Stockfish 17.1` `depth = 10`, `cp_clip = 1000.0`, `8,127` new match FEN evals + `157` new probe post-move evals): replays all **`144` Direct PUCT `MCTS-256` H2H games** (`60g` `PLN R=12` vs. `Dense 58M` [`5,924` plies] + `84g` `Base R=8` vs. `Dense 58M` [`8,847` plies]) and runs a balanced **`N = 300` (`100` op / `100` mid / `100` end; `81` critical `>= 100 cp`)** value-vs-policy probe across all three 50M models.
+
+| Model (`N = 300` Balanced Probe) | WDL Brier ↓ (`p` vs. Dense) | HL Brier ↓ (`p` vs. Dense) | WDL Pearson `r` ↑ | 1-Node Policy ACPL ↓ (`p` vs. Dense) | 1-Node Blunder `>= 150 cp` ↓ | Live `MCTS-256` H2H Contested `>= 300 cp` ↓ (`LL`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`Dense scale_50m (58.2M)`** | `0.00827` *(ref)* | `0.00815` *(ref)* | `0.7594` | **`36.15 cp`** *(ref)* | **`5.67%`** | `0.607%` / `0.542%` *(overall in PLN/Base H2H)* |
+| **`LoopChess-50M Base (R=8)`** | **`0.00783`** (`p = 0.404`) | **`0.00766`** (`p = 0.320`) | **`0.7764`** | `47.74 cp` (**`+11.59 cp`**, **`p <= 0.00350`**) | `9.33%` | `0.793%` (`LL = 7/42 = 16.7%`) |
+| **`LoopChess-50M-PLN (R=12)`** | `0.00836` (`p = 0.868`) | `0.00789` (`p = 0.625`) | `0.7552` | `46.85 cp` (**`+10.70 cp`**, **`p <= 0.0150`**) | `9.33%` | **`0.517%` (`−34.7%` vs. Base; `LL = 0/30 = 0.0%`)** |
+
+- **Neural Non-Transitivity Mechanism (`~11 cp` 1-Node Policy Gap, Equal Value Calibration):** All three models exhibit statistically indistinguishable value calibration on the 300-position probe (`WDL Brier 0.0083 / 0.0078 / 0.0084`, `HL Brier 0.0082 / 0.0077 / 0.0079`, all paired `Dense` contrasts **`p >= 0.320`**). By contrast, `Dense 58M` holds a sharp **`~11 cp` 1-node policy prior advantage** (`36.15 cp` vs. `46.85 cp` `PLN R=12` [`p <= 0.0150`, 95% CI `[-20.46, -2.01]`] and `47.74 cp` `Base R=8` [`p <= 0.00350`, 95% CI `[-20.64, -3.59]`]; `PLN` vs. `Base` null `p = 0.832`). In live `MCTS-256` mirror play, this prior gap translates into a **`+3.92 cp` (`PLN`, `p <= 0.00850`) / `+4.01 cp` (`Base`, `p <= 0.00150`)** overall ACPL deficit (contested `+5.83 cp` `p <= 0.0100` / `+5.25 cp` `p <= 0.00950`; sharpest in endgames `+4.80 cp` `p <= 0.00600` / `+7.08 cp` `p <= 0.00200`).
+- **PLN Zero-LL Mechanism (`−34.7%` Contested Catastrophic Blunders):** Despite matching `Base R=8`'s mean H2H Elo (`−94.94` vs. `−88.74`) and overall ACPL (`30.31` vs. `30.07 cp`), `PLN R=12` cuts contested catastrophic `>= 300 cp` blunders by **`−34.7%`** (`0.517%` vs. `0.793%`), cuts contested `>= 150 cp` blunders (`2.49%` vs. `3.03%`), and slashes opening `>= 300 cp` blunders by **`−55.9%`** (`0.475%` vs. `1.077%`), preventing double-losses (`LL = 0/30` vs. `7/42`).
+
+---
+
+### 28.2 `INTERP #33` — Super-Teacher Falsification, Latent vs. Logit Ensembling & Continuation Wash-Out
+
+Audited in `results/phase22_interp33/interp33_summary.json` (`$0.00` local CPU, `40.24 s`, zero-leakage `250` calib / `300` eval split, `overlap_count = 0`): tests whether zero-gradient Procrustes latent grafting (`Dense 58M L12 → r4`) can beat the `Dense 58M` teacher (`36.15 cp`, "super-teacher") or match output logit ensembling across `Base R=8` and `PLN R=12`.
+
+| Method (`N = 300`, Zero-Leakage `250/300` Split) | Best `α` | ACPL ↓ | Gap Recovery vs. Dense ↑ | `p` vs. Native | `p` vs. Dense | Haar Control (`α=0.6`) ↓ (`p` vs. Procrustes) |
+|---|---:|---:|---:|---:|---:|---:|
+| `Dense 58M` *(Teacher Ref)* | — | `36.15 cp` | `100.00%` | — | — | — |
+| **Logit Ensemble (`PLN R=12 + Dense`)** | `0.5` | **`36.67 cp`** | **`95.14%`** | **`<= 0.00300`** | `0.852` | — *(beats best PLN r4 Proc by `−5.84 cp`, `p <= 0.00875`)* |
+| **Logit Ensemble (`Base R=8 + Dense`)** | `0.6` | **`36.77 cp`** | **`94.62%`** | **`<= 0.00100`** | `0.812` | — *(`α=0.5`: `37.38 cp`, `89.36%`)* |
+| **Procrustes Latent (`Base r4 → r8`, `k_rem = 4`)** | `0.6` | **`39.89 cp`** | **`67.69%`** | **`<= 0.00300`** | `0.262` | `64.79 ± 3.93 cp` (**`p <= 0.00025`**) |
+| **Procrustes Latent (`PLN r4 → r12`, `k_rem = 8`)** | `0.8` | `42.51 cp` | `40.55%` | `0.326` | `<= 0.0210` | `70.74 ± 5.42 cp` (**`p <= 0.00025`**) |
+
+- **Super-Teacher Falsified & Continuation Wash-Out Discovered:** Neither latent Procrustes grafting nor output logit ensembling exceeds `Dense 58M` (`36.15 cp`; `super_teacher_achieved = false`, `super_teacher_p_lt_005 = false`). Output logit ensembling recovers **`95.14%` (`PLN`) / `94.62%` (`Base`)** of the `~11 cp` policy gap, whereas latent `r4` Procrustes grafting recovers **`67.69%` on `Base r4→r8` (`k_rem = 4`)** but drops sharply to **`40.55%` (`α = 0.8`) / `7.85%` (`α = 0.6`) on `PLN r4→r12` (`k_rem = 8`)** — exposing **Continuation Wash-Out** when `8` recurrent loops remain post-graft.
+
+---
+
+### 28.3 `INTERP #34` — Universal Inverted-U Integration Law (`k_rem* = 4`) & Thought Half-Life (`τ½ = 1.22–1.67` Loops)
+
+Audited in `results/phase22_interp34/interp34_summary.json` (`$0.00` local CPU, `501.01 s`, identical zero-leakage `250/300` split, `overlap_count = 0`, `α = 0.6`, `ortho_err <= 9.20e-14`): sweeps graft injection loop `r_graft ∈ {2, 4, 6, 8, 10, 12}` (`k_rem = 12 − r_graft ∈ {10, 8, 6, 4, 2, 0}`) on `PLN R=12` and tracks both functional policy KL and raw residual L2 norm across post-graft continuation loops `k`.
+
+| `r_graft` (`k_rem` left) | Held-out `R²` (`cos`) | ACPL ↓ | Gap Recovery ↑ | `p` vs. Native (`p` vs. Dense) | WDL Brier ↓ (`p` vs. Native) | Regime Interpretation |
+|---|---:|---:|---:|---:|---:|---|
+| `r = 2` (`k_rem = 10`) | `0.521` (`0.889`) | `42.60 cp` | `39.71%` | `0.182` (`0.112`) | `0.00822` (`0.674`) | Over-washed (`10` loops post-graft) |
+| `r = 4` (`k_rem = 8`) | `0.520` (`0.819`) | `46.01 cp` | `7.85%` | `0.690` (`<= 0.00475`) | `0.00841` (`0.879`) | Continuation wash-out trough |
+| `r = 6` (`k_rem = 6`) | `0.506` (`0.799`) | `40.25 cp` | `61.69%` | `0.0512` (`0.193`) | `0.00863` (`0.278`) | Rising integration window |
+| **`r* = 8` (`k_rem* = 4`)** | `0.492` (`0.794`) | **`39.75 cp`** | **`66.37%` ★** | `0.0502` (`0.270`) | `0.00890` (`<= 0.0440`) | **Universal `k_rem*=4` peak (vs. Haar `68.98 cp`, `p <= 0.00025`)** |
+| `r = 10` (`k_rem = 2`) | `0.481` (`0.793`) | `42.81 cp` | `37.78%` | `0.271` (`0.0540`) | `0.00917` (`<= 0.00725`) | Under-integrated, Brier perturbed |
+| `r = 12` (`k_rem = 0`) | `0.471` (`0.793`) | `45.83 cp` | `9.59%` | `0.792` (`<= 0.0105`) | `0.00929` (`<= 0.00600`) | Zero-loop collapse + worst value Brier |
+
+- **Universal Inverted-U Integration Law (`k_rem* = 4`):** Shifting the graft point from `r = 4` (`k_rem = 8`) to **`r* = 8` (`k_rem* = 4`)** rescues `PLN R=12` from `7.85%` (`46.01 cp`) to **`66.37%` recovery (`39.75 cp`, `rescued_ge_65pct = true`)**, matching `Base r4→r8` (`67.69%` at `k_rem = 4`) and crushing Haar control at `r = 8` (`68.98 ± 7.52 cp`, `Δ = −29.23 cp`, **`p <= 0.00025`**). Linear monotonic wash-out is falsified (`k_rem` vs. recovery `r = +0.121`, `ρ = +0.086`): grafting too late (`k_rem = 0..2`) collapses recovery back to `9.59%` (`45.83 cp`) and significantly degrades WDL/HL value Brier (`0.00836 → 0.00929`, `p <= 0.00600`).
+- **Thought Half-Life & Coda Nullspace Dissipation:** Tracking the grafted perturbation over continuation loops `k` reveals a striking **functional-vs-geometric dissociation**:
+  - **Functional Policy KL decays exponentially** with a **Thought Half-Life of `τ½ = 1.22` loops** (`τ = 1.76`, **`R² = 0.8864`**, `0.1838 → 0.0200` nats = `10.87%` retention at `k = 10`, empirical half-life `0.896` loops) from `r_graft = 2`, and **`τ½ = 1.67` loops** (`τ = 2.42`, **`R² = 0.7151`**, `0.1462 → 0.0285` nats = `19.51%` retention at `k = 8`, empirical half-life `0.853` loops) from `r_graft = 4`.
+  - **Raw Residual L2 Norm expands monotonically** (`1.00× → 2.17×` from `r_graft = 2`, `1.00× → 1.46×` from `r_graft = 4`, negative exponential `R² = −2.53 / −1.96`), proving that recurrent self-iterations do **not** erase the graft in Euclidean space — they rotate and amplify its residual into the **coda/policy nullspace**.
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp32.py --output-dir results/phase22_interp32
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp33.py --output-dir results/phase22_interp33
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp34.py --output-dir results/phase22_interp34
+  ```
+
+
 
 
 
