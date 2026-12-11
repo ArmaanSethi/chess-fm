@@ -5244,6 +5244,206 @@
       "modal_spend_usd": 0.0
     }
   },
+  "phase25_summary": {
+    "phase": 25,
+    "title": "8-Chip TPU Priority #1B Platonic Distillation (0.93M Matches 40.8M ACPL, 0 Donor), Scaled Loop-50M Beats Dense-58M (83.22% / 2,091 Puzzle Elo, WDL Brier p=0.0495) & 400g Live Platonic Safety CB Triple Lock (INTERP #39, 7,762g Strict-FIDE)",
+    "modal_spend_usd": 0.0,
+    "tpu_k6_parity": {
+      "loop_1m_scaled_pln": {
+        "passed": true,
+        "param_count": 928291,
+        "max_abs_diff": 2.6702880859375e-05,
+        "policy_kl": 1.136135445877592e-11,
+        "top1_agreement": 1.0
+      },
+      "loop_50m_scaled": {
+        "passed": true,
+        "param_count": 40821387,
+        "max_abs_diff": 0.00020599365234375,
+        "policy_kl": 1.3977288381745076e-10,
+        "top1_agreement": 1.0
+      }
+    },
+    "tpu_puzzles_headline": {
+      "loop_1m_scaled_pln": {
+        "best_loop": 8,
+        "best_puzzle_accuracy_pct": 68.39,
+        "best_puzzle_elo": 1750.88,
+        "accuracy_pct_by_loop": {
+          "1": 48.38,
+          "2": 59.72,
+          "4": 66.78,
+          "8": 68.39,
+          "12": 68.3,
+          "16": 67.77,
+          "32": 65.45
+        },
+        "val_100k_r8_top1_pct": 50.01
+      },
+      "loop_50m_scaled": {
+        "best_loop": 8,
+        "best_puzzle_accuracy_pct": 83.22,
+        "best_puzzle_elo": 2090.76,
+        "accuracy_pct_by_loop": {
+          "1": 69.87,
+          "2": 78.8,
+          "4": 82.67,
+          "8": 83.22,
+          "12": 83.1,
+          "16": 82.02,
+          "32": 72.69
+        },
+        "val_100k_r8_top1_pct": 56.701
+      }
+    },
+    "probe_300_arms": {
+      "prod_loop_1m_r8": {
+        "acpl": 53.23,
+        "blunder_150_pct": 9.6667,
+        "blunder_300_pct": 3.3333,
+        "median_cpl": 17.0,
+        "wdl_brier": 0.010874,
+        "hl_brier": 0.009677
+      },
+      "loop_1m_scaled_pln_r8": {
+        "acpl": 47.66,
+        "blunder_150_pct": 9.0,
+        "blunder_300_pct": 1.3333,
+        "median_cpl": 18.5,
+        "wdl_brier": 0.009993,
+        "hl_brier": 0.009241
+      },
+      "loop_1m_scaled_pln_r12": {
+        "acpl": 49.7867,
+        "blunder_150_pct": 8.6667,
+        "blunder_300_pct": 1.6667,
+        "median_cpl": 18.5,
+        "wdl_brier": 0.010244,
+        "hl_brier": 0.009233
+      },
+      "prod_loop_50m_r8": {
+        "acpl": 47.7367,
+        "blunder_150_pct": 9.3333,
+        "blunder_300_pct": 2.3333,
+        "median_cpl": 15.0,
+        "wdl_brier": 0.007828,
+        "hl_brier": 0.00766
+      },
+      "loop_50m_scaled_r8": {
+        "acpl": 35.8267,
+        "blunder_150_pct": 5.6667,
+        "blunder_300_pct": 0.6667,
+        "median_cpl": 14.0,
+        "wdl_brier": 0.007306,
+        "hl_brier": 0.007281
+      },
+      "dense_58m": {
+        "acpl": 36.15,
+        "blunder_150_pct": 5.6667,
+        "blunder_300_pct": 0.6667,
+        "median_cpl": 15.0,
+        "wdl_brier": 0.008269,
+        "hl_brier": 0.008151
+      }
+    },
+    "loop1m_platonic_distill": {
+      "zero_donor_at_inference": true,
+      "r8_vs_prod_loop_1m_acpl_diff": -5.57,
+      "r8_vs_prod_loop_1m_acpl_perm_p": 0.21119720069982503,
+      "blunder_300_reduction_pct": -60.0
+    },
+    "loop50m_scaled_vs_dense": {
+      "vs_prod_loop_50m_acpl_diff": -11.91,
+      "vs_prod_loop_50m_acpl_perm_p": 0.0049987503124218945,
+      "vs_dense_58m_acpl_diff": -0.3233,
+      "vs_dense_58m_wdl_brier_diff": -0.000963,
+      "vs_dense_58m_wdl_brier_perm_p": 0.04948762809297676,
+      "vs_dense_58m_hl_brier_diff": -0.00087,
+      "vs_dense_58m_hl_brier_perm_p": 0.0664833791552112,
+      "gap_recovery_vs_dense_58m_pct": 102.79,
+      "beats_dense_58m_policy_acpl": true,
+      "beats_dense_58m_wdl_brier": true,
+      "beats_dense_58m_hl_brier": true
+    },
+    "safety_cb_400g": {
+      "platonic_vs_haar_100g": {
+        "games": 100,
+        "wdl": "39-47-14",
+        "score_rate": 0.625,
+        "pentanomial": {
+          "LL": 0,
+          "LD": 4,
+          "WL_DD": 24,
+          "WD": 15,
+          "WW": 7
+        },
+        "bt_elo": 88.74,
+        "bt_ci95": [
+          48.96,
+          134.95
+        ],
+        "pair_perm_p_two_sided": 0.00027999720002799973,
+        "sprt_0_50_llr": 5.4479,
+        "sprt_0_50_decision": "H1_accepted",
+        "node_delta_pct": 0.38
+      },
+      "platonic_vs_uniform_mcts8_100g": {
+        "games": 100,
+        "wdl": "36-46-18",
+        "score_rate": 0.59,
+        "pentanomial": {
+          "LL": 1,
+          "LD": 11,
+          "WL_DD": 15,
+          "WD": 15,
+          "WW": 8
+        },
+        "bt_elo": 63.23,
+        "bt_ci95": [
+          10.43,
+          119.11
+        ],
+        "pair_perm_p_two_sided": 0.02900970990290097,
+        "sprt_0_50_llr": 2.6363,
+        "sprt_0_50_decision": "inconclusive",
+        "node_delta_pct": -3.58
+      },
+      "pooled_platonic_vs_entropy_200g": {
+        "games": 200,
+        "wdl": "68-93-39",
+        "score_rate": 0.5725,
+        "pentanomial": {
+          "LL": 3,
+          "LD": 14,
+          "WL_DD": 45,
+          "WD": 27,
+          "WW": 11
+        },
+        "bt_elo": 50.74,
+        "bt_ci95": [
+          17.39,
+          83.2
+        ],
+        "pair_perm_p_two_sided": 0.004019959800401996,
+        "sprt_0_50_llr": 4.5336,
+        "sprt_0_50_decision": "H1_accepted",
+        "node_delta_pct": 1.84
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 26,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 = 7762",
+      "total_strict_fide_games_audited": 7762,
+      "white_games": 3881,
+      "black_games": 3881,
+      "total_checkmates": 5611,
+      "checkmate_pct": 72.29,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
   "links": {
     "github_repo": "https://github.com/ArmaanSethi/chess-fm",
     "live_coach": "./index.html",

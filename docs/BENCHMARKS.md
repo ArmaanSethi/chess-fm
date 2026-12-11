@@ -3145,3 +3145,57 @@ Adding **`+600` Phase 24 games** (`+200g` Pool 23 Live Platonic Safety CB [`107`
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp38.py --output-dir results/phase24_interp38
   ```
 
+---
+
+## 31. Phase 25: 8-Chip TPU Priority #1B Platonic Distillation (`0.93M` Matches `40.8M` ACPL, `0` Donor), Scaled `LoopChess-50M` Beating `Dense-58M` (`83.22%` / `2,091` Puzzle Elo, WDL Brier `p <= 0.0495`) & `400g` Live Platonic Safety CB Triple Lock (`INTERP #39`, `7,762` Strict-FIDE Games)
+
+### 31.1 `INTERP #39` — 8-Chip TPU v5e-8 Priority #1B (`loop_50m_scaled` & Zero-Donor `loop_1m_scaled_pln`)
+
+Audited in `results/phase25_interp39/interp39_summary.json` (`$0.00` Modal spend; `Stockfish 17.1` `depth = 10` 300-position probe; DeepMind 10,000-puzzle `R ∈ {1, 2, 4, 8, 12, 16, 32}` sweep; Gate K6 JAX-to-PyTorch `strict=True` parity verified on both checkpoints: `loop_1m_scaled_pln` `928,291` params `max|Δ| <= 2.68e-5`, `KL <= 1.14e-11`, `100.0%` top-1; `loop_50m_scaled` `40,821,387` params `max|Δ| <= 2.06e-4` [`<= 2.1e-4`], `KL <= 1.40e-10`, `100.0%` top-1).
+
+#### A. 300-Position SF-17.1 (`depth = 10`) Probe & DeepMind 10,000-Puzzle Headline (`0` Donor at Inference)
+
+| Model Arm | Params | ACPL ↓ | `>= 150 cp` ↓ | `>= 300 cp` ↓ | Median CPL ↓ | WDL Brier ↓ | HL Brier ↓ | 10K Puzzle Peak (`R=8`) | `R=32` Puzzles |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`loop_50m_scaled (R=8)`** *(TPU)* | **`40.82M`** | **`35.83 cp`** | **`5.67%`** | **`0.67%`** | **`14.0 cp`** | **`0.00731`** | **`0.00728`** | **`83.22%` (`2,090.76` Elo)** | `72.69%` |
+| `Dense-58M` *(ref)* | `58.18M` | `36.15 cp` | `5.67%` | `0.67%` | `15.0 cp` | `0.00827` | `0.00815` | `79.85%` (`2,003.95` Elo) | — |
+| `prod_loop_50m (R=8)` *(prior)* | `40.82M` | `47.74 cp` | `9.33%` | `2.33%` | `15.0 cp` | `0.00783` | `0.00766` | `75.31%` (`1,897.31` Elo) | `63.75%` |
+| **`loop_1m_scaled_pln (R=8)`** *(TPU, `0` Donor)* | **`0.93M`** | **`47.66 cp`** | `9.00%` | **`1.33%`** | `18.5 cp` | **`0.00999`** | `0.00924` | **`68.39%` (`1,750.88` Elo)** | **`65.45%`** |
+| `loop_1m_scaled_pln (R=12)` *(TPU, `0` Donor)* | `0.93M` | `49.79 cp` | `8.67%` | `1.67%` | `18.5 cp` | `0.01024` | `0.00923` | `68.30%` (`1,749.08` Elo) | — |
+| `prod_loop_1m (R=8)` *(prior)* | `0.93M` | `53.23 cp` | `9.67%` | `3.33%` | `17.0 cp` | `0.01087` | `0.00968` | `67.48%` (`1,732.80` Elo) | — |
+
+- **Scaled `LoopChess-50M` (`40.8M`) Beats `Dense-58M` (`58.2M`):** On `-29.8%` fewer parameters, `loop_50m_scaled` achieves **`102.79%` gap recovery** against `Dense-58M` (`35.83` vs. `36.15 cp`, `−11.91 cp` vs. prior `prod_loop_50m` [`95% CI [−20.74, −4.21]`, **`p <= 0.00500`**], `>= 150 cp` blunders `−3.67 pp` **`p <= 0.0278`**), wins **statistically significantly on WDL Brier (`0.00731` vs. `0.00827`, `Δ = −0.00096`, `p <= 0.0495`)** and directionally on HL Brier (`0.00728` vs. `0.00815`, `p = 0.0665`), and surges to **`83.22%` / `2,090.76` Puzzle Elo** (`56.70%` 100K val top-1, `92.81%` top-5).
+- **Zero-Donor Platonic Distillation (`0.93M` = `44×` Smaller):** Distilling with zero donor required at inference cuts `loop_1m_scaled_pln` ACPL from `53.23` to **`47.66 cp`** (`−5.57 cp`, `p = 0.211`) — matching the `44×` larger prior `40.8M` `prod_loop_50m` (`47.74 cp`) — slashes `>= 300 cp` catastrophic blunders by **`−60.0%` (`3.33% → 1.33%`)**, lifts 100K val top-1 to **`50.01%`**, and climbs to **`68.39%` / `1,750.88` Puzzle Elo** with **`65.45%` at `R = 32`** (zero ballistic collapse, only `−2.94 pp` from `R = 8`).
+
+#### B. DeepMind 10,000-Puzzle Loop Depth Scaling (`R = 1..32`, TPU Eval)
+
+| Model | `R = 1` | `R = 2` | `R = 4` | `R = 8` (Peak) | `R = 12` | `R = 16` | `R = 32` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`loop_50m_scaled` (`40.8M`)** | `69.87%` | `78.80%` | `82.67%` | **`83.22%`** (`2,090.76`) | `83.10%` | `82.02%` | `72.69%` |
+| **`loop_1m_scaled_pln` (`0.93M`)** | `48.38%` | `59.72%` | `66.78%` | **`68.39%`** (`1,750.88`) | `68.30%` | `67.77%` | **`65.45%`** |
+
+---
+
+### 31.2 `400`-Game Live Platonic Safety CB Triple Lock (`0` Violations)
+
+Extending Phase 24's live Platonic Safety CB with `+200g` Pool 26 (`100g` `Platonic-CB vs. Entropy-CB` pairs `50..99` + `100g` `Platonic-CB vs. Haar-CB`, `0` violations) seals a **3-for-3 statistically significant live lock** with **two `SPRT (0, 50)` H1 acceptances**:
+
+| Matchup (`LoopChess-1M R=8`, `MCTS-32` Trigger) | Games | Score (`W–D–L`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Paired BT `ΔElo [95% CI]` | `p_two` (`p_one`) | `SPRT (0,50)` LLR | Node Delta | Verdict |
+|---|---:|---:|---|---:|---:|---:|---:|:---:|
+| **Platonic CB vs. `Haar-CB`** | `100` | **`62.5%`** (`39–47–14`) | `(0, 4, 24, 15, 7)` | **`+88.74 [+48.96, +134.95]`** | **`<= 0.000280`** (`<= 0.000180`) | **`+5.45` (`H1`)** | `+0.38%` | **H1 Lock ★** |
+| **Platonic CB vs. `Uniform-MCTS8`** | `100` | **`59.0%`** (`36–46–18`) | `(1, 11, 15, 15, 8)` | **`+63.23 [+10.43, +119.11]`** | **`<= 0.0291`** (`<= 0.0143`) | `+2.64` | **`−3.58%`** | **Pareto ★** |
+| **Platonic CB vs. `Entropy-CB` (Pooled)** | `200` | **`57.25%`** (`68–93–39`) | `(3, 14, 45, 27, 11)` | **`+50.74 [+17.39, +83.20]`** | **`<= 0.00402`** (`<= 0.00209`) | **`+4.53` (`H1`)** | `+1.84%` | **H1 Lock ★** |
+
+---
+
+### 31.3 `7,762`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`26` Pools, `$0.00` Modal)
+
+Adding **`+200` Phase 25 games** (Pool 26 Live Platonic Safety CB Extension & Haar Control [`107` CM, `87` 3-fold, `4` stalemate, `2` insuff. mat.], `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` result or JSONL mismatches):
+- **Additive Formula (`26` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 = 7,762` games (**`3,881W / 3,881B`**, exact color balance).
+- **Terminations:** **`5,611` checkmates (`72.29%`)**, `1,591` actual 3-fold repetitions, `218` stalemates, `207` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`5,611 + 1,591 + 218 + 207 + 133 + 2 = 7,762`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp39.py --output-dir results/phase25_interp39
+  ```
+
+
