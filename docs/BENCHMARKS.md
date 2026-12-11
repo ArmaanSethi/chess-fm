@@ -2886,5 +2886,68 @@ Diagnosing *why* `d_plat_global` failed in `INTERP #27` (spatial dilution across
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp28.py --output-dir results/phase20_interp28
   ```
 
+---
+
+## 27. Phase 21: Pooled `200g` 50M Plato's Key (`+38.37` Elo, Strictly `> 0` 95% CI), Full-Population 5-Fold OOS Move-Square CV (`1.279×`), PLN `4.79°` Rigid-Rotation Geometry & `H2H-256 #4` (`60g`) Zero-LL Discovery (`INTERP #29`–`#31`, `6,522` Strict-FIDE Games)
+
+### 27.1 `INTERP #29` — Full-Population 5-Fold Out-of-Sample CV & Scale-Invariance Audit of Move-Square Platonic Gating
+
+Audited in `results/phase21_interp29/interp29_summary.json` (`$0.00` local CPU, `hygiene_passed = true`, `zero_pair_leakage_verified = true` across all 3 cohorts): validates `d_plat_move_sq` gating via strict opening-pair-grouped 5-fold out-of-sample cross-validation (calibrating `τ_q` on 4 training folds, evaluating on the held-out fold) across the entire population of **`1,533` Procrustes overrides** (`487` 50M Match 1 across `50` pairs + `447` 1M Match 2 + `599` 1M Match 1).
+
+| Cohort (Overrides / Unique FEN4) | Always-On Total `ΔCP` | Best Sub-100% `d_plat_move_sq` `q` (`τ̄`) | OOS `ΔCP` (`Gain Ratio`) | `150 cp` Rescued / Coll. (`Net`, Coll. Red.) | Acc. vs. Rej. `ΔCP/ov` (`p_one` / `p_two`) | Beats Always-On OOS? |
+|---|---:|---:|---:|---:|---:|:---:|
+| **`50M M1`** (`487` / `447`) | `+2,309 cp` (`16` coll.) | **`50%`** (`τ ≈ 0.6025`) | **`+2,954 cp` (`1.279×`)** | **`24 / 6` (`+18` net, `−62.5%` coll.)** | `+12.11` vs. `−2.65 cp` (`0.0270` / `0.0520`) | **Yes (`50M`-emergent)** |
+| `1M M2` (`447` / `436`) | `+8,381 cp` (`26` coll.) | `70%` (`τ ≈ 0.5245`) | `+7,649 cp` (`0.913×`) | `31 / 22` (`+9` net, `−15.4%`) | `+24.52` vs. `+5.42 cp` (`0.0845` / `0.1664`) | No (`Q4−Q1 +43.58 cp`, `p <= 0.0285`) |
+| `1M M1` (`599` / `565`) | `+9,123 cp` (`35` coll.) | `80%` (`τ ≈ 0.5042`) | `+8,899 cp` (`0.975×`) | `40 / 28` (`+12` net, `−20.0%`) | `+18.62` vs. `+1.85 cp` (`0.0990` / `0.2069`) | No |
+
+- **50M Quartile Decomposition (`n = 487`):** Low-disagreement overrides inflict net collateral damage — **`Q1`: `−639 cp` (`1R / 6C`, `−5.24 cp/ov`)** and **`Q2`: `−49 cp` (`2R / 4C`, `−0.40 cp/ov`)** (`Q1 + Q2 = −688 cp`, `3R / 10C`) — whereas high-disagreement overrides capture the entire gain: **`Q3`: `+1,791 cp` (`13R / 1C`, `+14.68 cp/ov`)** and **`Q4`: `+1,206 cp` (`11R / 5C`, `+9.97 cp/ov`)** (`Q3 + Q4 = +2,997 cp`, `24R / 6C`).
+- **Signal Specificity & Scale-Emergence (`law_status = "50m_emergent"`):** At `q = 50%` on 50M, `d_plat_move_sq` (`+2,954 cp`, `1.279×`) dominates `d_haar_move_sq` (`+1,310 cp`), `policy_entropy` (`+636 cp`), `d_plat_max` (`−122 cp`), and `d_plat_global` (`−1,253 cp`), and remains above `1.00×` across `q ∈ [40%, 70%]` (`+2,581`, `+2,954`, `+2,536`, `+2,598 cp`). On `1M`, even low-`d_plat` overrides remain net positive (`Q1 +1,035 cp`, `Q2 +1,784 cp` in `1M M2`), so sub-100% gating never exceeds always-on OOS (`0.913×` / `0.975×`), establishing move-square pruning gain as a **50M-emergent property** where a stronger recipient already plays well on low-disagreement squares.
+
+---
+
+### 27.2 `INTERP #30` — PLN Platonic Geometry (`4.79°` Rigid Rotation, `2.94×` Haar Resilience & `0.6765` AUROC Oracle)
+
+Audited in `results/phase21_interp30/interp30_summary.json` (`$0.00` local CPU, `451.33 s`, `n_calib = 250`, `n_eval = 200`, `overlap_count = 0`, `graft_alpha = 0.6`, `3` Haar seeds `{101, 202, 303}`):
+
+- **`Base → PLN (r4)` Near-Identity Rigid Rotation:** Procrustes alignment from `Loop-50M Base (r4)` to `Loop-50M-PLN (r4)` achieves held-out **`R² = 0.9484`** (vs. raw identity `R² = 0.9102`), **`cosine = 0.9816`**, `ortho_err = 9.56e-14`, `det = +1.0` (proper rotation), normalized trace `0.9946`, Frobenius distance from `I` `0.0732`, and a tiny **`4.79°` mean (`4.12°` median, `17.16°` max) rotation angle** (`graft_policy_kl = 0.0326`, `top1_agree_native = 91.5%`). Continuous PLN fine-tuning (`R ∈ [4, 16]`) preserves the Platonic representation manifold up to a `~4.8°` rigid drift.
+- **`2.94×` (`~3×`) Haar Perturbation Resilience at `r4`:** Under matched `Dense-58M → r4` grafting (`α = 0.6`), `PLN r4` preserves cross-architecture alignment (`R² = 0.5274`, `cos = 0.8189`, `graft_sf_cp_delta = +5.80 cp`, `KL = 0.1162` vs. `Base r4` `R² = 0.5320`, `+7.11 cp`, `KL = 0.1433`) while suffering **`2.94×` less Haar collapse** (`−12.06 cp`, `KL = 0.4697`, `63.8%` native agree) than `Base r4` (`−35.48 cp`, `KL = 0.7764`, `54.7%` native agree). Across `PLN` depths `r4 → r6 → r8 → r12`, native CP loss improves monotonically (`48.06 → 46.61 → 44.08 → 42.78 cp`) while `Dense → PLN` graft `ΔCP` shifts from `+5.80` (`r4`) to `+0.35` (`r6`), `−2.89` (`r8`), and `−5.93 cp` (`r12`).
+- **PLN Blunder-Oracle Audit (`N = 200`):** At `PLN r4` (`>=100 cp`, `n = 27`), **`graft_reject_prob`** achieves **`0.6765` AUROC** (`AUPRC 0.2892` vs. `0.135` base rate; `>=150 cp`: `0.6566`), outperforming `policy_entropy` (`0.6457`, `Δ = +0.0308`, `p_two = 0.515` n.s.) and significantly beating `d_plat_move_sq` (`0.4507`, `Δ = +0.2259`, **`p_two <= 0.0040`**). Honest caveat: on `PLN`, standalone `d_plat_move_sq` AUROC stays `<= 0.501` across `r4/r8/r12`, while `policy_entropy` (`0.6478` at `r8`, `0.6385` at `r12`) and `graft_reject_prob` (`0.6379` / `0.6326`) lead.
+
+---
+
+### 27.3 `INTERP #31` — Pooled `200g` 50M Plato's Key (`+38.37` Elo, Strictly `> 0` CI), Live-vs-Static Reconciliation & `60g` `H2H-256 #4` Zero-LL Forensics
+
+Audited in `results/phase21_interp31/interp31_summary.json` (`$0.00` local CPU, `hygiene_passed = true`, `movesq_200g_pgn_forensic_passed = true`, `pgn_60g_forensic_passed = true`, `0` illegal moves / `0` 2-fold draws / `0` `claim_draw=True`):
+
+#### A. Pooled `200g` 50M Plato's Key vs. Native (`+38.37` Elo, First Strictly-Positive 50M CI) & Live MoveSq Gating
+
+| Match (`Loop-50M R=8`, `Dense-58M L12→r4`, `Lin α=0.6`, `nodes=1`) | Games (`Pairs`) | W–D–L (`Score %`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Paired BT `ΔElo [95% CI]` | Pair Perm `p_two` (`p_one`) | `SPRT (0,50)` LLR | Override Rate (`Retention`) |
+|---|---:|---:|---|---:|---:|---:|---:|
+| **Pooled 50M Plato's Key vs. Native** *(Always-On + MoveSq)* | **`200`** (`100`) | **`61–100–39` (`55.50%`)** | **`(3, 23, 35, 27, 12)`** | **`+38.37 [+3.43, +74.06]`** (`SE=18.07`) | **`0.0455`** (**`0.0227`**) | `+2.0441` | `9.33%` avg |
+| Always-On `ZG-1A` vs. Native *(§26.1)* | `100` (`50`) | `31–51–18` (`56.50%`) | `(1, 10, 19, 15, 5)` | `+45.42 [-3.47, +92.55]` | `0.0852` | `+1.7685` | `11.72%` (`100%`) |
+| **MoveSq-Gated (`q=50%`, `τ=0.5910`) vs. Native** | `100` (`50`) | `30–49–21` (`54.50%`) | `(2, 13, 16, 12, 7)` | **`+31.35 [-20.87, +85.04]`** (`SE=27.57`) | `0.3072` (`0.1527`) | `+0.4381` | **`6.94%` (`59.3%`)** |
+| **Direct H2H: MoveSq-Gated vs. Always-On** | `100` (`50`) | `22–52–26` (`48.00%`) | `(4, 12, 21, 10, 3)` | **`-13.90 [-63.23, +34.86]`** (`SE=25.00`) | `0.6750` | `-2.9989` (`H0`) | **`6.64%` (`56.7%`)** |
+
+- **First Statistically Significant Live 50M Representation-Graft Win:** Pooling the two disjoint 100-game strict-FIDE Procrustes matches against Native `LoopChess-50M` (`100` color-balanced pairs) yields **`+38.37` Elo with a strictly-positive 95% CI `[+3.43, +74.06]`** and two-sided opening-pair permutation **`p_two = 0.0455` (`p_one = 0.0227`)**, closing the `100g` statistical-power gap from Phase 20.
+- **Exact Live-vs-Static Reconciliation (`69.0%` Observed vs. `72.5%–75.8%` Predicted):** Live MoveSq gating retains **`59.3%` (`M1`) / `56.7%` (`M2`)** of Always-On's overrides (`6.94% / 6.64%` vs. `11.72%`, trigger rate `70.7% / 69.6%`) and retains **`69.02%` of live Elo (`+31.35 / +45.42`)** — closely matching the offline product of override retention × `INTERP #29`'s `1.279×` per-override efficiency (`75.8%` / `72.5%`). Direct H2H (`-13.90` Elo, `p_two = 0.675`, `SPRT (0,50) = -2.999` rejecting `+50` superiority) matches the indirect difference (`-14.07` Elo) to `0.17` Elo: MoveSq gating cleanly prunes ~42% of live overrides while preserving ~69% of Elo gain, without exceeding Always-On live.
+
+#### B. `60g` (`30` Pairs, `c1..c5`) Direct PUCT `MCTS-256` H2H #4 (`PLN R=12` vs. `Dense-50M`) & Zero-LL Anti-Correlation Discovery
+
+- **Match Result (`60g`, `30` Unique Opening Pairs, `0` Duplicates Dropped):** `LoopChess-50M-PLN (R=12)` vs. `Dense scale_50m (58.2M)` scores **`7W–30D–23L` (`22.0 / 60 = 36.67%`, `W = 12.5/30 = 41.67%`, `B = 9.5/30 = 31.67%`)**, pentanomial **`{LL: 0, LD: 18, WL_DD: 10 (5 WL + 5 DD), WD: 2, WW: 0}`**, paired BT **`ΔElo = -94.94 [-133.61, -58.45]` (`SE = 20.49`)**, opening-pair permutation **`p_two <= 0.00057`**, **`SPRT (0, 50) LLR = -5.9482` (`H0_accepted`)**, `30` checkmates (`50.0%`), `25` 3-fold, `4` insuff. mat., `1` stalemate (`mean = 98.73` plies, `0` violations). On mean Elo, `PLN R=12` (`-94.94`) trails `Dense-50M` nearly identically to `Base R=8` (`-88.74` in `H2H-256 #3`, diff `-6.20` Elo).
+- **Zero-LL Forensic Discovery (`LL = 0/30` vs. `Base R=8` `7/42`):** Despite matching `Base R=8`'s mean Elo deficit, `PLN R=12` suffers **`0 / 30` (`0.0%`) double-losses (`LL`)** vs. `Base R=8`'s **`7 / 42` (`16.7%`)** — exact Fisher **`p_one <= 0.0184` (`p_two <= 0.0367`)**. Testing the `2×2` within-pair loss contingency (`Lost White × Lost Black`: `{both_LL: 0, W_only: 9, B_only: 14, neither: 7}`) rules out mere color asymmetry (`W` vs `B` loss Fisher `p_two = 0.288`, McNemar `p_two = 0.405`): given `9` White losses and `14` Black losses in `30` pairs, independence predicts **`E[LL] = 4.20`** double-losses, whereas **`LL = 0`** has exact hypergeometric **`P(LL = 0) <= 0.00080`** (exact Fisher `p_two <= 0.00094`) and strong within-pair anti-correlation **`phi = −0.6124`** (`0/9` White-loss openings lost as Black vs. `14/21` non-White-loss openings lost as Black). `PLN R=12` holds at least a draw on the favorable side of every unbalanced opening pair.
+
+#### C. `6,522`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`20` Pools, `$0.00` Modal)
+
+Adding **`+260` Phase 21 games** (`+200g` Pool 19 MoveSq-Gated 50M Plato's Key H2H [`99` CM, `84` 3-fold, `10` insuff. mat., `7` stalemate] + `+60g` Pool 20 `H2H-256 #4` `PLN R=12` vs. `Dense-50M` [`30` CM, `25` 3-fold, `4` insuff. mat., `1` stalemate]):
+- **Additive Formula (`20` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 = 6,522` games (**`3,261W / 3,261B`**, exact color balance).
+- **Terminations:** **`4,960` checkmates (`76.05%`)**, `1,060` actual 3-fold repetitions, `184` stalemates, `183` insufficient material, `133` 50-move rule, `2` genuine `400`-ply caps (`4,960 + 1,060 + 184 + 183 + 133 + 2 = 6,522`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp29.py --output-dir results/phase21_interp29
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp30.py --output-dir results/phase21_interp30
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp31.py --output-dir results/phase21_interp31
+  ```
+
+
 
 

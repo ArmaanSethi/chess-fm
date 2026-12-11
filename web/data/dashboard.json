@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-10T18:10:00Z",
+  "updated_utc": "2026-12-11T08:00:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -4710,6 +4710,142 @@
       "black_games": 3131,
       "total_checkmates": 4831,
       "checkmate_pct": 77.15,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
+  "phase21_summary": {
+    "phase": 21,
+    "title": "Pooled 200g 50M Plato's Key (+38.37 Elo, CI > 0), 5-Fold OOS Move-Square CV (1.279x), PLN 4.79 deg Rigid Rotation & H2H-256 #4 Zero-LL Discovery (INTERP #29-#31)",
+    "modal_spend_usd": 0.0,
+    "interp29_oos_movesq_cv": {
+      "n_overrides_50m_m1": 487,
+      "n_overrides_1m_m2": 447,
+      "n_overrides_1m_m1": 599,
+      "zero_pair_leakage_verified": true,
+      "law_status": "50m_emergent",
+      "always_on_total_delta_cp_50m": 2309.0,
+      "best_q_50m": 0.5,
+      "calibrated_tau_mean_50m": 0.6025,
+      "oos_total_delta_cp_50m": 2954.0,
+      "oos_gain_ratio_50m": 1.2793,
+      "collateral_150cp_always_on": 16,
+      "collateral_150cp_oos_q50": 6,
+      "collateral_reduction_pct": 62.5,
+      "net_blunder_reduction_150cp_oos_q50": 18,
+      "accepted_minus_rejected_p_one": 0.027,
+      "accepted_minus_rejected_p_two": 0.052,
+      "quartile_total_delta_cp_50m": {
+        "Q1": -639.0,
+        "Q2": -49.0,
+        "Q3": 1791.0,
+        "Q4": 1206.0
+      },
+      "scale_1m_m2_best_gain_ratio": 0.9127,
+      "scale_1m_m1_best_gain_ratio": 0.9754
+    },
+    "interp30_pln_platonic_geometry": {
+      "n_calib": 250,
+      "n_eval": 200,
+      "overlap_count": 0,
+      "base_to_pln_r4_heldout_r2": 0.9484,
+      "base_to_pln_r4_identity_r2": 0.9102,
+      "base_to_pln_r4_heldout_cosine": 0.9816,
+      "base_to_pln_r4_mean_angle_deg": 4.79,
+      "base_to_pln_r4_median_angle_deg": 4.12,
+      "base_to_pln_r4_ortho_err": 9.556698993215586e-14,
+      "dense_to_pln_r4_haar_cp_delta": -12.055,
+      "dense_to_base_r4_haar_cp_delta": -35.48,
+      "haar_resilience_ratio_r4": 2.94,
+      "pln_r4_graft_reject_100cp_auroc": 0.6765,
+      "pln_r4_policy_entropy_100cp_auroc": 0.6457,
+      "pln_r4_graft_reject_vs_move_sq_p_two": 0.004
+    },
+    "interp31_pooled_50m_platos_key_and_pln_zero_ll": {
+      "pooled_200g_50m_vs_native": {
+        "total_games": 200,
+        "total_pairs": 100,
+        "wdl": "61W-100D-39L",
+        "score_p1": 111.0,
+        "score_rate_p1": 0.555,
+        "pentanomial": {
+          "LL": 3,
+          "LD": 23,
+          "WL_DD": 35,
+          "WD": 27,
+          "WW": 12
+        },
+        "bt_elo_delta": 38.37,
+        "bt_elo_ci95": [
+          3.43,
+          74.06
+        ],
+        "bt_elo_se": 18.07,
+        "pair_perm_p_one": 0.0227,
+        "pair_perm_p_two": 0.0455,
+        "sprt_0_50_llr": 2.044104,
+        "movesq_200g_pgn_forensic_passed": true
+      },
+      "live_vs_static_reconciliation": {
+        "always_on_live_elo": 45.42,
+        "movesq_live_elo": 31.35,
+        "movesq_live_elo_ci95": [
+          -20.87,
+          85.04
+        ],
+        "observed_live_elo_retention_pct": 69.02,
+        "override_retention_m1_pct": 59.27,
+        "override_retention_m2_pct": 56.7,
+        "direct_h2h_movesq_vs_always_on_elo": -13.9,
+        "direct_h2h_movesq_vs_always_on_ci95": [
+          -63.23,
+          34.86
+        ],
+        "direct_h2h_perm_p_two": 0.675,
+        "direct_h2h_sprt_0_50_llr": -2.998917
+      },
+      "h2h256_4_pln_r12_vs_dense50m_60g": {
+        "total_games": 60,
+        "total_pairs": 30,
+        "wdl": "7W-30D-23L",
+        "score_p1": 22.0,
+        "score_rate_p1": 0.3667,
+        "pentanomial": {
+          "LL": 0,
+          "LD": 18,
+          "WL_DD": 10,
+          "WD": 2,
+          "WW": 0
+        },
+        "bt_elo_delta": -94.94,
+        "bt_elo_ci95": [
+          -133.61,
+          -58.45
+        ],
+        "bt_elo_se": 20.49,
+        "pair_perm_p_two": 0.00057,
+        "sprt_0_50_llr": -5.94819,
+        "sprt_0_50_decision": "H0_accepted",
+        "zero_ll_pln_fraction": "0/30",
+        "zero_ll_base_fraction": "7/42",
+        "zero_ll_fisher_p_one": 0.0183,
+        "zero_ll_fisher_p_two": 0.0366,
+        "within_pair_phi": -0.6124,
+        "expected_ll_under_independence": 4.2,
+        "exact_hypergeom_p_ll_eq_0": 0.0008,
+        "pgn_60g_forensic_passed": true
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 20,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 = 6522",
+      "total_strict_fide_games_audited": 6522,
+      "white_games": 3261,
+      "black_games": 3261,
+      "total_checkmates": 4960,
+      "checkmate_pct": 76.05,
       "max_plies_cap_games": 2,
       "violations": 0,
       "all_pools_passed": true,
