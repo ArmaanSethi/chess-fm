@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-11T08:00:00Z",
+  "updated_utc": "2026-12-11T22:16:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -5068,6 +5068,176 @@
       "black_games": 3481,
       "total_checkmates": 5196,
       "checkmate_pct": 74.63,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
+  "phase24_summary": {
+    "phase": 24,
+    "title": "Pareto-Dominant Live Platonic Safety CB (+63.23 Elo, -3.58% Nodes, p=0.0292), Bidirectional Asymmetry (+337.0 Elo), Sustained Drip Falsification & 5-Architecture Platonic Rosetta Atlas (20/20 Pairs, 90.3% SO(512), 4/4 Crush Haar) (INTERP #37-#38, 7,562g Strict-FIDE)",
+    "modal_spend_usd": 0.0,
+    "interp37_live_600g_safety_cb_asymmetry_drip": {
+      "new_games": 600,
+      "violations": 0,
+      "all_suites_forensic_passed": true,
+      "safety_cb_vs_uniform_mcts8": {
+        "games": 100,
+        "score": 59.0,
+        "wdl": "36-46-18",
+        "pentanomial": {
+          "LL": 1,
+          "LD": 11,
+          "WL_DD": 15,
+          "WD": 15,
+          "WW": 8
+        },
+        "elo": 63.23,
+        "elo_ci95": [
+          10.43,
+          119.11
+        ],
+        "p_one_sided_perm": 0.01441986,
+        "p_two_sided_perm": 0.02923971,
+        "sprt_llr_0_50": 2.636301,
+        "a_mean_nodes_per_move": 7.623,
+        "b_mean_nodes_per_move": 7.9063,
+        "node_savings_pct_vs_b": 3.5843,
+        "pareto_dominant_fewer_nodes_higher_elo": true
+      },
+      "safety_cb_vs_entropy_cb": {
+        "games": 100,
+        "score": 55.5,
+        "wdl": "32-47-21",
+        "elo": 38.37,
+        "elo_ci95": [
+          -6.95,
+          85.04
+        ],
+        "p_two_sided_perm": 0.13579864
+      },
+      "sf16_multipv2_trigger_audit": {
+        "engine_name": "Stockfish 16",
+        "depth": 10,
+        "m1_platonic_triggered_gap_cp": 26.925,
+        "m1_platonic_nontriggered_gap_cp": 76.0,
+        "m1_platonic_gap_p_two_sided": 0.0013,
+        "m2_platonic_triggered_gap_cp": 35.5375,
+        "m2_platonic_nontriggered_gap_cp": 85.125,
+        "m2_platonic_gap_p_two_sided": 0.0026,
+        "m1_entropy_gap_p_two_sided": 0.079392
+      },
+      "bidirectional_asymmetry": {
+        "forward_procrustes_elo": 45.42,
+        "forward_haar3_elo": -288.06,
+        "forward_specificity_elo": 333.48,
+        "reverse_procrustes_elo": -41.89,
+        "reverse_haar3_elo": -38.37,
+        "reverse_specificity_elo": -3.52,
+        "bidirectional_asymmetry_gap_elo": 337.0,
+        "reverse_paired_p_two_sided": 1.0
+      },
+      "sustained_drip": {
+        "drip_vs_native_elo": 3.47,
+        "drip_vs_singleshot_direct_elo": -10.43,
+        "forward_singleshot_vs_native_elo": 45.42,
+        "elo_drop_drip_minus_singleshot_vs_native": -41.95,
+        "r8_has_k_rem_zero": true
+      }
+    },
+    "interp38_5arch_platonic_rosetta_atlas": {
+      "stockfish_version": "Stockfish 17.1",
+      "stockfish_depth": 10,
+      "n_calib": 250,
+      "n_eval": 300,
+      "overlap_count": 0,
+      "n_architectures": 5,
+      "n_ordered_pairs": 20,
+      "arch_order": [
+        "dense_58m",
+        "loop_base",
+        "loop_pln",
+        "loop_ouro_halt",
+        "loop_mor"
+      ],
+      "all_ortho_verified": true,
+      "max_ortho_err": 9.586777247896511e-14,
+      "heldout_r2_min": 0.067259,
+      "heldout_r2_mean": 0.306704,
+      "heldout_r2_max": 0.944539,
+      "haar_heldout_r2_mean": -1.009484,
+      "r2_advantage_over_haar_min": 1.034007,
+      "r2_advantage_over_haar_mean": 1.316188,
+      "stage_a_ouro_mor_r2": 0.543791,
+      "heldout_r2_matrix": [
+        [
+          1.0,
+          0.524075,
+          0.519875,
+          0.115014,
+          0.083061
+        ],
+        [
+          0.525102,
+          1.0,
+          0.944539,
+          0.103574,
+          0.072769
+        ],
+        [
+          0.520624,
+          0.944505,
+          1.0,
+          0.101921,
+          0.072446
+        ],
+        [
+          0.110923,
+          0.097927,
+          0.096612,
+          1.0,
+          0.543791
+        ],
+        [
+          0.079077,
+          0.067265,
+          0.067259,
+          0.543728,
+          1.0
+        ]
+      ],
+      "transitive_2hop_so512": {
+        "mean_r2_retention_pct": 90.2978,
+        "pln_r2_retention_pct": 99.8449,
+        "ouro_halt_r2_retention_pct": 85.8935,
+        "mor_r2_retention_pct": 85.1549,
+        "mean_residual_angle_deg": 41.0996,
+        "mean_haar_residual_angle_deg": 90.0419,
+        "group_manifold_coherent": true
+      },
+      "causal_graft_4arch": {
+        "n_recurrent_archs": 4,
+        "n_crush_haar_p005": 4,
+        "all_crush_haar": true,
+        "loop_base_delta_vs_haar_cp": -24.8944,
+        "loop_base_p_vs_haar": 0.00025,
+        "loop_pln_delta_vs_haar_cp": -24.7222,
+        "loop_pln_p_vs_haar": 0.00025,
+        "loop_ouro_halt_delta_vs_haar_cp": -28.7222,
+        "loop_ouro_halt_p_vs_haar": 0.032742,
+        "loop_mor_delta_vs_haar_cp": -70.35,
+        "loop_mor_p_vs_haar": 0.00025
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 25,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 = 7562",
+      "total_strict_fide_games_audited": 7562,
+      "white_games": 3781,
+      "black_games": 3781,
+      "total_checkmates": 5504,
+      "checkmate_pct": 72.78,
       "max_plies_cap_games": 2,
       "violations": 0,
       "all_pools_passed": true,
