@@ -497,6 +497,16 @@ from chessfm.interp.interp37 import (
     extract_stratified_cb_plies,
     summarize_sf_cb_trigger_audit,
 )
+from chessfm.interp.interp38 import (
+    ARCH_METADATA,
+    ARCH_ORDER,
+    RECURRENT_ARCH_ORDER,
+    TRANSITIVE_TARGETS,
+    build_compact_interp38_summary,
+    compute_pairwise_alignment_atlas,
+    evaluate_causal_graft_4arch,
+    evaluate_transitive_2hop_manifold,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -580,6 +590,8 @@ from chessfm.interp.zero_grad_lab import (
 
 __all__ = [
     "ALWAYS_ON_MATCH1_ID",
+    "ARCH_METADATA",
+    "ARCH_ORDER",
     "ArmRole",
     "BASE_DEPTHS",
     "BLUNDER_150_CP",
@@ -712,6 +724,7 @@ __all__ = [
     "PlyMicroRecord",
     "PlyTelemetryRow",
     "PyTorchRawLogitBackend",
+    "RECURRENT_ARCH_ORDER",
     "REV_MATCH_1",
     "REV_MATCH_2",
     "RawLogitBackend",
@@ -729,6 +742,7 @@ __all__ = [
     "TAU_H_CALIB",
     "TRACKED_LOCALIZATION_FIELDS",
     "TRACKED_METRIC_FIELDS",
+    "TRANSITIVE_TARGETS",
     "TacticalMotif",
     "TemperatureScaledBackend",
     "TrunkSharedReadoutBackend",
@@ -789,6 +803,7 @@ __all__ = [
     "build_compact_interp35_summary",
     "build_compact_interp36_summary",
     "build_compact_interp37_summary",
+    "build_compact_interp38_summary",
     "build_corrupted_think_prefill",
     "build_interp17_variant_state_dict",
     "build_interp23_summary",
@@ -888,6 +903,7 @@ __all__ = [
     "compute_pair_pool_statistics",
     "compute_paired_comparison",
     "compute_paired_loo_sf_gap",
+    "compute_pairwise_alignment_atlas",
     "compute_pareto_frontier",
     "compute_pearson_correlation",
     "compute_pentanomial",
@@ -926,6 +942,7 @@ __all__ = [
     "enumerate_core_heads",
     "evaluate_alpha_phase_transition",
     "evaluate_blunder_oracle",
+    "evaluate_causal_graft_4arch",
     "evaluate_coda_readout_metrics",
     "evaluate_coda_swap_matrix",
     "evaluate_dark_tactics_recovery",
@@ -954,6 +971,7 @@ __all__ = [
     "evaluate_policy_arm",
     "evaluate_recipient_family",
     "evaluate_surgery_arms",
+    "evaluate_transitive_2hop_manifold",
     "evaluate_transitive_composition",
     "evaluate_transplantation",
     "evaluate_value_and_policy_probe",
