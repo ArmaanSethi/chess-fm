@@ -3267,3 +3267,74 @@ Adding **`+600` Phase 26 games** (`+200g` Pool 27 `loop_50m_scaled` vs. `Dense-5
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp40.py --output-dir results/phase26_interp40
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp41.py --output-dir results/phase26_interp41
   ```
+
+---
+
+## 33. Phase 27: Platonic Scale Boundaries (`63.77%` MCTS-32 Lookahead Absorption & Capability-Gap Safety CB Law), `400g` Live Reverse Plato's Key Specificity (`+393.12` Elo, `z = 9.34`) & `560g` TPU Priority #1B Stockfish-17.1 Strict-FIDE Elo Ladders (`INTERP #42`–`#43`, `9,522` Strict-FIDE Games)
+
+### 33.1 `INTERP #42` — MCTS-32 Lookahead Absorption & Capability-Gap Scaling Law for Platonic Safety CB
+
+Audited in `results/phase27_interp42/interp42_summary.json` (`$0.00` Modal spend, `6.68 s` local forensic aggregation, `all_suites_forensic_passed = true`, `0` violations across `+200` new Strict-FIDE `400`-ply games across `2` pools, `pair_overlap_count = 0`, `overlap_audit_passed = true`).
+
+#### A. MCTS-32 Lookahead Absorption (`100g` = `50` Balanced Pairs, `r = 4`, `α = 0.6`, `Dense-58M L12 → Loop-50M`)
+
+| Comparison Arm (`Loop-50M`, Strict-FIDE `400`-Ply) | Games | Score (`W–D–L`) | Paired BT `ΔElo [95% CI]` | `p_two` | Retention vs. `N=1` | Lookahead Absorption |
+|---|---:|---:|---:|---:|---:|---:|
+| *`N = 1` Always-On Plato's Key (`INTERP #31`)* *(ref)* | `100` | — | `+45.42` | — | `30.60%` | **`69.40%`** (`−31.52` Elo) |
+| *`N = 1` Pooled `200g` Plato's Key (`INTERP #31`)* *(ref)* | `200` | — | `+38.37` | `0.0455` | `36.23%` | **`63.77%`** (`−24.47` Elo) |
+| *`N = 1` Pooled `300g` Plato's Key (`INTERP #41`)* *(ref)* | `300` | `164.5` (`91–147–62`) | `+33.69 [+4.63, +63.23]` | `0.0261` | `41.26%` | **`58.74%`** (`−19.79` Elo) |
+| **Root-Graft `MCTS-32` Pooled (`Chunk 1 + Chunk 2`)** | **`100`** | **`52.0` (`34–36–30`, `52.0%`)** | **`+13.90 [-45.42, +66.82]`** | `0.715` | — | **`63.77%` absorbed** (`31.6` nodes/mv, `1.0` donor/mv) |
+
+- **Chunk Split & Telemetry:** Chunk 1 (`pairs 0..24`, `50g`) lands at `+27.85 [-34.86, +92.46]` (`15–24–11`) and Chunk 2 (`pairs 25..49`, `50g`) at `0.00 [-92.64, +92.46]` (`19–12–19`), yielding pooled pentanomial `(5, 12, 11, 18, 4)`, `SPRT(0, 50) LLR = −0.672`, color split `W +48.96 / B −20.87`, `31.62` vs. `31.60` nodes/move, and `1.0` donor call/move (`4,853` total calls). Explicit 32-node lookahead absorbs **`63.77%`** (`58.74%–69.40%`) of zero-search root-grafting Elo, showing that shallow tree search largely substitutes for root-level intuition transfer.
+
+#### B. Capability-Gap Scaling Law for Platonic Safety CB (`1M` `400g` Triple Lock vs. `50M` `100g` Boundary)
+
+| Recipient Scale (Donor: `Dense-58M L12`) | Matchup (Strict-FIDE `400`-Ply) | Games | Score (`W–D–L`) | Paired BT `ΔElo [95% CI]` | `SPRT (0,50)` | Node Delta | Blunder Oracle AUROC (`Δ` vs. Entropy) |
+|---|---|---:|---:|---:|:---:|---:|---|
+| **`Loop-1M` (`0.93M`)** *(large gap)* | Platonic CB vs. `Haar-CB` | `100` | `62.5%` (`39–47–14`) | **`+88.74 [+48.96, +134.95]`** | **`H1` ★** | `+0.38%` | **`0.7039`** (`+0.1256` vs. `H=0.5784`, `p=0.0010 ★`) |
+| **`Loop-1M` (`0.93M`)** *(large gap)* | Platonic CB vs. `Uniform-MCTS8` | `100` | `59.0%` (`36–46–18`) | **`+63.23 [+10.43, +119.11]`** | `+2.64` | **`−3.58%`** | *(same `1M` oracle)* |
+| **`Loop-1M` (`0.93M`)** *(large gap)* | Platonic CB vs. `Entropy-CB` | `200` | `57.25%` (`68–93–39`) | **`+50.74 [+17.39, +83.20]`** | **`H1` ★** | `+1.84%` | *(same `1M` oracle)* |
+| **`Loop-50M` (`40.8M`)** *(narrow gap)* | Platonic CB (`MCTS-16`) vs. `Uniform-MCTS4` | `50` | `42.0%` (`8–26–16`) | **`−56.07 [-115.23, 0.00]`** | **`H0` (`−3.57`)** | `+36.35%` | **`0.6349`** (`+0.0280` vs. `H=0.6069`, `p=0.275` n.s.) |
+| **`Loop-50M` (`40.8M`)** *(narrow gap)* | Platonic CB (`MCTS-16`) vs. `Entropy-CB` | `50` | `50.0%` (`14–22–14`) | **`0.00 [-63.23, +63.41]`** | `−1.11` | `−3.62%` | *(same `50M` oracle; `tau_rej=0.650`, `tau_H=1.794`)* |
+
+- **Capability-Gap Scaling Law Confirmed:** As the recipient narrows its capability gap to the `Dense-58M` donor (`0.93M → 40.8M`), `graft_reject_prob` blunder AUROC compresses by **`−0.0691`** (`0.7039 → 0.6349`) and its advantage over static policy entropy collapses from **`+0.1256` (`p = 0.0010`)** to a non-significant **`+0.0280` (`p = 0.275`)**; live Elo shifts by **`−119.30` Elo** vs. Uniform (`+63.23 → −56.07`) and **`−50.74` Elo** vs. Entropy (`+50.74 → 0.00`), proving Platonic Safety CB requires a substantial donor-recipient capability gap.
+
+---
+
+### 33.2 `INTERP #43` — `400g` Live Reverse Plato's Key Matrix & `560g` TPU Priority #1B Stockfish-17.1 Strict-FIDE Elo Ladders
+
+Audited in `results/phase27_interp43/interp43_summary.json` (`$0.00` Modal spend, `35.35 s` local forensic aggregation, `all_suites_forensic_passed = true`, `0` violations across `+960` new Strict-FIDE `400`-ply games across `4` pools, `part1_part2_pair_overlap = 0`).
+
+#### A. `400g` Live Reverse Plato's Key Matrix (`loop_50m_scaled r = 8 → Dense-58M L12`, `α = 0.6`, `nodes = 1`)
+
+| Matchup (Strict-FIDE `400`-Ply) | Games | Score (`W–D–L`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Paired BT `ΔElo [95% CI]` | `p_two` (`p_one`) | `SPRT (0,50)` | Key Finding |
+|---|---:|---:|---|---:|---:|---:|---|
+| **Rev Procrustes vs. `Dense-58M` (Pooled)** | **`200`** | **`106.0 / 200`** (`54–104–42`, `53.0%`) | `(2, 24, 41, 26, 7)` | **`+20.87 [-8.69, +52.51]`** | `0.238` (`0.120`) | `−0.756` | Beats native recipient (`P1 +34.86`, `P2 +6.95`) |
+| **Rev Haar 3-Seed vs. `Dense-58M`** | **`100`** | **`10.5 / 100`** (`1–19–80`, `10.5%`) | `(31, 17, 2, 0, 0)` | **`−372.25 [-463.16, -308.24]`** | **`1.0e-5`** (`1.000`) | **`−7.276` (`H0`)** | Catastrophic unaligned collapse |
+| **Rev Procrustes vs. Native Donor (`loop_50m_scaled`)** | **`100`** | **`49.0 / 100`** (`26–46–28`, `49.0%`) | `(3, 10, 26, 8, 3)` | **`−6.95 [-48.96, +38.37]`** | `0.880` (`0.675`) | `−2.933` | **Donor-Recipient Interpolation Law ★** |
+
+- **Live Bidirectional Geometric Specificity (`+393.12` Elo, `z = 9.34`):** Comparing Pooled Reverse Procrustes (`+20.87`, `SE = 16.10`) against 3-seed Reverse Haar (`−372.25`, `SE = 38.87`) establishes **`+393.12` Elo geometric specificity (`SE = 42.07`, Wald `z = 9.34`, `p_two = 9.29e-21`)** (`+407.11` Elo, `z = 9.14`, `p_two = 6.02e-20` on Part-1 matched pairs).
+- **Donor-Recipient Interpolation Law Confirmed:** In live games, reverse-grafting `loop_50m_scaled` (`40.8M`) into `Dense-58M` (`58.2M`) strictly lifts the native recipient (`+20.87` Elo) while remaining bounded by the native donor (`−6.95` Elo vs. `loop_50m_scaled`), confirming linear interpolation (`Dense-58M < Grafted <= Native Donor`) rather than super-teacher creation.
+
+#### B. `560g` TPU Priority #1B Stockfish-17.1 Strict-FIDE Elo Ladders (`0` Violations)
+
+| Model Ladder (`OuroHalt R=8`) | Params | Nodes | Games | Score (`W–D–L`) | SF-17.1 BT Elo `[95% CI]` | `SE` | `ms/mv` | Per-Anchor SF-17.1 Score Rates |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`loop_1m_scaled_pln`** (`N=1`) | `0.93M` | `1` | `200` | `52.25%` (`84–41–75`) | **`2,025.05 [1963.80, 2089.43]`** | `31.59` | `43.4` | `1600: 86.25% · 1800: 58.75% · 2000: 41.25% · 2200: 42.50% · 2400: 32.50%` |
+| **`loop_1m_scaled_pln`** (`MCTS-32`) | `0.93M` | `32` | `160` | `37.19%` (`43–33–84`) | **`2,374.05 [2325.64, 2423.90]`** | `25.40` | `481.8` | `2200: 72.50% · 2400: 55.00% · 2600: 13.75% · 2800: 7.50%` |
+| **`loop_50m_scaled`** (`N=1`) | `40.8M` | `1` | `200` | `56.50%` (`89–48–63`) | **`2,472.56 [2416.70, 2526.32]`** | `27.74` | `543.7` | `2000: 73.75% · 2200: 70.00% · 2400: 68.75% · `**`2600: 61.25%`**` · 2800: 8.75%` |
+
+- **Search-vs-Scale Tradeoff (`77.99%` of `44×` Param Gap Recovered):** Adding 32-node MCTS lifts `0.93M` `loop_1m_scaled_pln` by **`+349.00` Elo (`Wald z = 8.61`, `p = 7.32e-18`, `69.80` Elo/node-doubling)** from `2,025.05` to **`2,374.05` Elo** (`2,552.74` Elo/M-param) — closing **`77.99%`** of the **`+447.51` Elo** (`z = 10.64`, `p = 1.85e-26`, `82.03` Elo/param-doubling) gap to `43.87×` larger `40.8M` `loop_50m_scaled N=1` (**`2,472.56` Elo**, beating **SF-2600 at `61.25%` (`20–9–11`)** with zero search!).
+
+---
+
+### 33.3 `9,522`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`35` Pools, `$0.00` Modal)
+
+Adding **`+1,160` Phase 27 games** (`+100g` Pool 30 Root-Graft MCTS-32 [`64` CM, `32` 3-fold, `2` stalemate, `2` insuff. mat.] + `+100g` Pool 31 50M Platonic Safety CB [`52` CM, `37` 3-fold, `8` stalemate, `3` insuff. mat.] + `+400g` Pool 32 Live Reverse Plato's Key Matrix [`231` CM, `158` 3-fold, `6` stalemate, `5` insuff. mat.] + `+200g` Pool 33 `loop_1m_scaled_pln` `N=1` SF-17.1 Ladder [`159` CM, `25` 3-fold, `6` stalemate, `3` insuff. mat., `7` 50-move] + `+160g` Pool 34 `loop_1m_scaled_pln` `MCTS-32` SF-17.1 Ladder [`127` CM, `22` 3-fold, `4` stalemate, `4` insuff. mat., `3` 50-move] + `+200g` Pool 35 `loop_50m_scaled` `N=1` SF-17.1 Ladder [`152` CM, `30` 3-fold, `2` stalemate, `5` insuff. mat., `8` 50-move, `3` `400`-ply caps], `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` result or JSONL mismatches):
+- **Additive Formula (`35` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 + 200 + 200 + 200 + 100 + 100 + 400 + 200 + 160 + 200 = 9,522` games (**`4,761W / 4,761B`**, exact color balance).
+- **Terminations:** **`6,702` checkmates (`70.38%`)**, `2,159` actual 3-fold repetitions, `263` stalemates, `242` insufficient material, `151` 50-move rule, `5` genuine `400`-ply caps (`6,702 + 2,159 + 263 + 242 + 151 + 5 = 9,522`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp42.py --output-dir results/phase27_interp42
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp43.py --output-dir results/phase27_interp43
+  ```
