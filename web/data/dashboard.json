@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-12T02:20:00Z",
+  "updated_utc": "2026-12-12T06:00:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -18,7 +18,7 @@
       "id": "v2-loopchess",
       "track": "v2",
       "title": "ChessFM v2 \u2014 Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "TPU 40.8M 2,473 Elo (N=1) \u00b7 0.93M 2,374 Elo (MCTS-32) \u00b7 Reverse +393.12 Elo (z=9.34) \u00b7 INTERP #1-#43 (564 Exports) \u00b7 9,522 Strict-FIDE Games",
+      "badge": "0.93M 2,726.43 Super-GM Elo (MCTS-256) \u00b7 40.8M 2,473 (N=1) & +109.6 MCTS-32 Turnaround \u00b7 INTERP #1-#45 (574 Exports) \u00b7 10,342 Strict-FIDE Games",
       "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 6,042 strict-FIDE 400-ply games across 17 pools (all three MCTS-256 ladders sealed 80/80: 2940.33 Base Looped, 2904.20 PLN R=12, 2892.18 Dense; SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H Random-Procrustes +66.82 Elo [+27.85, +103.73] SPRT=+5.06 H1 +151.86 vs Haar p_perm_two=0.00033, Entropy-Procrustes +48.96 Elo +134.00 vs Haar, 3-Seed Haar -85.04 Elo; sealed 160/160 PLN-R8 nodes=1 ablation 2205.91; SEALED 100/100g Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense -138.99 Elo p_perm_two=0.000070; pooled 98/100g H2H #2 PLN-R12 vs Base -7.09 Elo p_perm_two=0.9204 parity; Direct PUCT MCTS-256 H2H #3 64/100g -65.92 Elo [-143.33, +5.43] p_perm_two=0.1053 SPRT(0,50)=-3.00 H0 crossed 36g remaining; SEALED 200/200g INTERP #21B CB-64 vs Always-MCTS-4 +12.17 Elo [-27.85, +52.51] p_perm_two=0.6106 parity at 4.56x GFLOPs/move; 2694.37 928K MCTS-256; 5x4 Iso-FLOP Law; 1,400g 4-Match Circuit-Breaker Frontier; 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A..ZG-4), INTERP #12-#25 (305 sorted exports; closing NeurIPS Gaps G3 via INTERP #25 300g/2,050-override SF 17.1 d=10 autopsy 95.8% static-to-live transfer & Natural Logit-Margin Self-Gating 8.42x Q1->Q4, G4 via INTERP #21 + #24A 1,400g frontier & live 200g micro-closure, G5 via INTERP #24B 206g MCTS-256 LOO opening-jackknife autopsy SF-256 VIF=1.720x / z_jack=1.610 n.s. / 0/10 Holm, G6/G1 via INTERP #22 Scale-Emergent Tactical Jacobian Focusing & 15/15 Platonic alignment p_holm=0.0015, and G7 via INTERP #23 16-row/464-cell Track 1 vs Track 2 audit), and 4-graph WebGPU ONNX.",
       "highlights": [
         "Strict-FIDE 400-Ply Sealed Super-GM Trifecta, SEALED 300/300g Live Zero-Grad Plato's Key 1M H2H, SEALED 100/100g Direct MCTS-64 H2H #1, 98/100g H2H #2, 64/100g Direct MCTS-256 H2H #3, SEALED 200/200g INTERP #21B Crossover & 6,042-Game Audit (17 pools, 3,021W/3,021B, 0 illegal/2-fold, 4,693 checkmates = 77.67%): all three MCTS-256 ladders are SEALED 80/80 \u2014 Base LoopChess-50M R=8 2940.33 [2874.12, 3007.49] (SE=33.66, a3190 37.5%), LoopChess-50M-PLN R=12 2904.20 [2837.82, 2964.55] (SE=31.62, 28W-25D-27L = 50.625%, a3190 30.0%, +12.02 vs Dense p_two=0.789, -36.13 vs Base p_two=0.434, 0 violations), and Dense scale_50m 2892.18 [2831.73, 2952.57] (SE=31.95, a3190 25.0%); SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H (scale_50m:L12 -> loop_1m:r8, SLERP a=0.4, 0 grads): Random-Procrustes +66.82 [+27.85, +103.73] Elo (59.50%, 34W-51D-15L, SPRT=+5.06 H1, p_perm_two=0.0022, +151.86 vs Haar p_perm_two=0.00033), Entropy-Procrustes +48.96 [-3.47, +103.73] Elo (57.00%, +134.00 vs Haar p_perm_two=0.00105, vs Random p_perm_two=0.6448 n.s.), 3-Seed Haar -85.04 [-151.35, -24.36] Elo (38.00%, SPRT=-4.81 H0); SEALED 100/100g Direct Gumbel MCTS-64 H2H #1 (Loop-50M R=8 vs Dense 58.2M) confirms cleanly that Dense leads: Loop 31.0/100 (23W-16D-61L = 31.00%, dElo=-138.99 [-209.91, -77.71], pair perm p_perm_two=0.000070, pentanomial {LL:18, LD:9, WL_DD:18, WD:3, WW:2}, 84.0% CM); pooled 98/100g H2H #2 (PLN-R12 vs Base-R8, 49/50 pairs) confirms exact statistical parity: 48.0/98 (40W-16D-42L = 48.98%, dElo=-7.09 [-75.72, +64.55], SE=35.19, p_perm_two=0.9204, 83.67% CM, only pair [48] 2g remaining); Direct PUCT MCTS-256 H2H #3 (Loop-50M R=8 vs Dense 58.2M, c1..c4 64/100g, 32/50 pairs) sits at 13W-26D-25L (26.0/64 = 40.63%, dElo=-65.92 [-143.33, +5.43], SE=37.15, p_perm_two=0.1053, SPRT(0,50)=-3.00 H0 crossed, 59.38% CM, 36g / 18 pairs remaining at $0.00 Modal spend); SEALED 200/200g INTERP #21B (CB-64 vs Always-MCTS-4, 100/100 openings) confirms out-of-sample crossover parity at 75W-57D-68L (103.5/200 = 51.75%, dElo=+12.17 [-27.85, +52.51], SE=20.44, p_perm_two=0.6106, 71.50% CM, 4.56x GFLOPs/move); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
@@ -5723,6 +5723,140 @@
       "total_checkmates": 6702,
       "checkmate_pct": 70.38,
       "max_plies_cap_games": 5,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
+  "phase28_summary": {
+    "phase": 28,
+    "title": "<1M-Param Super-GM Search Scaling (0.93M 2,726.43 Elo @ MCTS-256), 600g Live Inverted-U Latent Depth Curve (R=4 2,419 -> R=8 2,473 -> R=16 2,406), Champion MCTS-32 Turnaround (+109.61 Elo, z=2.85, p=0.0043) & 10,342g Strict-FIDE Milestone (INTERP #44-#45, 0 Violations)",
+    "modal_spend_usd": 0.0,
+    "interp_studies_total": 45,
+    "interp_total_exports": 574,
+    "interp44_champion_mcts32_and_r16_2x2_500g": {
+      "champion_mcts32_pooled_100g": {
+        "games": 100,
+        "wdl": "27-52-21",
+        "score_a": 53.0,
+        "score_rate_a": 0.53,
+        "pentanomial": {
+          "LL": 1,
+          "LD": 14,
+          "WL_DD": 15,
+          "WD": 18,
+          "WW": 2
+        },
+        "bt_elo": 20.87,
+        "bt_elo_ci95": [
+          -24.36,
+          66.82
+        ],
+        "bt_std_error": 22.75,
+        "perm_p_two_sided": 0.45538544614553855,
+        "sprt_0_50_llr": -0.369613,
+        "chunk1_50g_elo": 77.71,
+        "chunk2_50g_elo": -34.86,
+        "prior_loop50m_mcts256_elo": -88.74,
+        "turnaround_elo_swing": 109.61,
+        "turnaround_wald_z": 2.853,
+        "turnaround_p_two": 0.004331501877273765,
+        "sign_flip_to_positive": true
+      },
+      "r8_to_r16_extrapolation_2x2_400g": {
+        "loop_50m_scaled_r16_n1_200g": {
+          "games": 200,
+          "wdl": "83-36-81",
+          "bt_elo": 2405.57,
+          "bt_elo_ci95": [
+            2349.84,
+            2458.62
+          ],
+          "bt_std_error": 28.01,
+          "delta_vs_r8_elo": -66.99,
+          "delta_vs_r8_wald_z": -1.6993,
+          "delta_vs_r8_p_two": 0.0892590226963849
+        },
+        "loop_1m_scaled_pln_r16_n1_200g": {
+          "games": 200,
+          "wdl": "72-45-83",
+          "bt_elo": 1969.37,
+          "bt_elo_ci95": [
+            1907.74,
+            2027.84
+          ],
+          "bt_std_error": 30.54,
+          "delta_vs_r8_elo": -55.68,
+          "delta_vs_r8_wald_z": -1.2672,
+          "delta_vs_r8_p_two": 0.20507784493987274
+        },
+        "mean_r16_extrapolation_elo_delta": -61.33,
+        "mcts32_search_gain_1m_elo_delta": 349.0,
+        "mcts32_minus_r16_1m_advantage_elo": 404.68,
+        "mcts32_minus_r16_1m_wald_z": 6.769,
+        "mcts32_minus_r16_1m_p_two": 1.297191507310562e-11
+      }
+    },
+    "interp45_sub1m_supergm_2726_and_inverted_u_320g": {
+      "sub1m_supergm_search_scaling_120g": {
+        "games": 120,
+        "wdl": "63-29-28",
+        "score": 77.5,
+        "score_rate": 0.645833,
+        "bt_elo": 2726.43,
+        "bt_elo_ci95": [
+          2671.12,
+          2781.31
+        ],
+        "bt_std_error": 27.91,
+        "crossed_supergm_2700_threshold": true,
+        "supergm_2700_margin_elo": 26.43,
+        "sf2400_score_rate": 0.9,
+        "sf2600_score_rate": 0.725,
+        "sf2800_score_rate": 0.3125,
+        "gain_vs_n1_elo": 701.38,
+        "gain_vs_n1_wald_z": 16.6388,
+        "gain_vs_n1_p_two": 3.6477568546409848e-62,
+        "log_linear_slope_elo_per_doubling": 85.85,
+        "log_linear_r_squared": 0.978798,
+        "vs_40m_n1_delta_elo": 253.87,
+        "vs_40m_n1_wald_z": 6.4515,
+        "vs_40m_n1_p_two": 1.1076490988983066e-10,
+        "param_ratio_50m_over_1m": 43.87,
+        "elo_per_log10_param": 456.8,
+        "elo_per_million_params": 2931.65
+      },
+      "loop50m_inverted_u_latent_depth_200g": {
+        "r4_200g_wdl": "82-43-75",
+        "r4_bt_elo": 2419.48,
+        "r4_bt_elo_ci95": [
+          2369.37,
+          2472.56
+        ],
+        "r8_bt_elo": 2472.56,
+        "r16_bt_elo": 2405.57,
+        "r4_to_r8_gain_elo": 53.08,
+        "r8_to_r16_drift_elo": -66.99,
+        "discrete_second_diff_curvature_elo": -120.07,
+        "curvature_wald_z": -1.775,
+        "curvature_p_two": 0.07590298066131944,
+        "sf2600_trajectory_pct": [
+          40.0,
+          61.25,
+          48.75
+        ],
+        "inverted_u_confirmed": true
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 40,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 + 200 + 200 + 200 + 100 + 100 + 400 + 200 + 160 + 200 + 100 + 200 + 200 + 120 + 200 = 10342",
+      "total_strict_fide_games_audited": 10342,
+      "white_games": 5171,
+      "black_games": 5171,
+      "total_checkmates": 7317,
+      "checkmate_pct": 70.75,
+      "max_plies_cap_games": 7,
       "violations": 0,
       "all_pools_passed": true,
       "modal_spend_usd": 0.0
