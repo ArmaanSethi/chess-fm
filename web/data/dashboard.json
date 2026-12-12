@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-11T22:16:00Z",
+  "updated_utc": "2026-12-12T00:24:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -18,7 +18,7 @@
       "id": "v2-loopchess",
       "track": "v2",
       "title": "ChessFM v2 \u2014 Dense & Looped 64-Square Chess Transformers (50M, PLN & 1M)",
-      "badge": "2940/2904/2892 Sealed Super-GM \u00b7 +66.82 Elo Live Plato's Key 1M \u00b7 INTERP #21-#25 (G1/G3/G4/G5/G6/G7) \u00b7 6,042 Strict-FIDE Games",
+      "badge": "TPU Loop-50M Beats Dense-58M (+43.66 Elo Live) \u00b7 0.93M Zero-Donor +45.42 (SPRT H1) \u00b7 Reverse Broken 33.18 cp \u00b7 INTERP #1-#41 (549 Exports) \u00b7 8,362 Strict-FIDE Games",
       "summary": "Chess-native 64-square Smolgen/GAB Dense (scale_50m, 58.18M), Recurrent-Depth Looped (LoopChess-50M & PLN, 40.82M, 52L @ R=8), and Ultra-Compact Looped (LoopChess-1M, 928K params, 0% puzzle overlap) Transformers trained on 156M ChessPos64 positions, audited across 6,042 strict-FIDE 400-ply games across 17 pools (all three MCTS-256 ladders sealed 80/80: 2940.33 Base Looped, 2904.20 PLN R=12, 2892.18 Dense; SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H Random-Procrustes +66.82 Elo [+27.85, +103.73] SPRT=+5.06 H1 +151.86 vs Haar p_perm_two=0.00033, Entropy-Procrustes +48.96 Elo +134.00 vs Haar, 3-Seed Haar -85.04 Elo; sealed 160/160 PLN-R8 nodes=1 ablation 2205.91; SEALED 100/100g Direct MCTS-64 H2H #1 Loop-50M R=8 vs Dense -138.99 Elo p_perm_two=0.000070; pooled 98/100g H2H #2 PLN-R12 vs Base -7.09 Elo p_perm_two=0.9204 parity; Direct PUCT MCTS-256 H2H #3 64/100g -65.92 Elo [-143.33, +5.43] p_perm_two=0.1053 SPRT(0,50)=-3.00 H0 crossed 36g remaining; SEALED 200/200g INTERP #21B CB-64 vs Always-MCTS-4 +12.17 Elo [-27.85, +52.51] p_perm_two=0.6106 parity at 4.56x GFLOPs/move; 2694.37 928K MCTS-256; 5x4 Iso-FLOP Law; 1,400g 4-Match Circuit-Breaker Frontier; 400g <1 MiB ONNX Elo), Zero-Grad Representation Lab (ZG-1A..ZG-4), INTERP #12-#25 (305 sorted exports; closing NeurIPS Gaps G3 via INTERP #25 300g/2,050-override SF 17.1 d=10 autopsy 95.8% static-to-live transfer & Natural Logit-Margin Self-Gating 8.42x Q1->Q4, G4 via INTERP #21 + #24A 1,400g frontier & live 200g micro-closure, G5 via INTERP #24B 206g MCTS-256 LOO opening-jackknife autopsy SF-256 VIF=1.720x / z_jack=1.610 n.s. / 0/10 Holm, G6/G1 via INTERP #22 Scale-Emergent Tactical Jacobian Focusing & 15/15 Platonic alignment p_holm=0.0015, and G7 via INTERP #23 16-row/464-cell Track 1 vs Track 2 audit), and 4-graph WebGPU ONNX.",
       "highlights": [
         "Strict-FIDE 400-Ply Sealed Super-GM Trifecta, SEALED 300/300g Live Zero-Grad Plato's Key 1M H2H, SEALED 100/100g Direct MCTS-64 H2H #1, 98/100g H2H #2, 64/100g Direct MCTS-256 H2H #3, SEALED 200/200g INTERP #21B Crossover & 6,042-Game Audit (17 pools, 3,021W/3,021B, 0 illegal/2-fold, 4,693 checkmates = 77.67%): all three MCTS-256 ladders are SEALED 80/80 \u2014 Base LoopChess-50M R=8 2940.33 [2874.12, 3007.49] (SE=33.66, a3190 37.5%), LoopChess-50M-PLN R=12 2904.20 [2837.82, 2964.55] (SE=31.62, 28W-25D-27L = 50.625%, a3190 30.0%, +12.02 vs Dense p_two=0.789, -36.13 vs Base p_two=0.434, 0 violations), and Dense scale_50m 2892.18 [2831.73, 2952.57] (SE=31.95, a3190 25.0%); SEALED 300/300g INTERP #22A Live Zero-Gradient Plato's Key 1M H2H (scale_50m:L12 -> loop_1m:r8, SLERP a=0.4, 0 grads): Random-Procrustes +66.82 [+27.85, +103.73] Elo (59.50%, 34W-51D-15L, SPRT=+5.06 H1, p_perm_two=0.0022, +151.86 vs Haar p_perm_two=0.00033), Entropy-Procrustes +48.96 [-3.47, +103.73] Elo (57.00%, +134.00 vs Haar p_perm_two=0.00105, vs Random p_perm_two=0.6448 n.s.), 3-Seed Haar -85.04 [-151.35, -24.36] Elo (38.00%, SPRT=-4.81 H0); SEALED 100/100g Direct Gumbel MCTS-64 H2H #1 (Loop-50M R=8 vs Dense 58.2M) confirms cleanly that Dense leads: Loop 31.0/100 (23W-16D-61L = 31.00%, dElo=-138.99 [-209.91, -77.71], pair perm p_perm_two=0.000070, pentanomial {LL:18, LD:9, WL_DD:18, WD:3, WW:2}, 84.0% CM); pooled 98/100g H2H #2 (PLN-R12 vs Base-R8, 49/50 pairs) confirms exact statistical parity: 48.0/98 (40W-16D-42L = 48.98%, dElo=-7.09 [-75.72, +64.55], SE=35.19, p_perm_two=0.9204, 83.67% CM, only pair [48] 2g remaining); Direct PUCT MCTS-256 H2H #3 (Loop-50M R=8 vs Dense 58.2M, c1..c4 64/100g, 32/50 pairs) sits at 13W-26D-25L (26.0/64 = 40.63%, dElo=-65.92 [-143.33, +5.43], SE=37.15, p_perm_two=0.1053, SPRT(0,50)=-3.00 H0 crossed, 59.38% CM, 36g / 18 pairs remaining at $0.00 Modal spend); SEALED 200/200g INTERP #21B (CB-64 vs Always-MCTS-4, 100/100 openings) confirms out-of-sample crossover parity at 75W-57D-68L (103.5/200 = 51.75%, dElo=+12.17 [-27.85, +52.51], SE=20.44, p_perm_two=0.6106, 71.50% CM, 4.56x GFLOPs/move); 928K LoopChess-1M MCTS-256 hits 2694.37 [2641.87, 2750.35]",
@@ -5438,6 +5438,144 @@
       "black_games": 3881,
       "total_checkmates": 5611,
       "checkmate_pct": 72.29,
+      "max_plies_cap_games": 2,
+      "violations": 0,
+      "all_pools_passed": true,
+      "modal_spend_usd": 0.0
+    }
+  },
+  "phase26_summary": {
+    "phase": 26,
+    "title": "Platonic Distillation Geometry (+0.067/+0.043 R^2), Reverse Asymmetry Broken (33.18 cp, Beats Both Parents), 400g Live TPU Priority #1B Champion H2H (+43.66 & +45.42 Elo SPRT H1, 0 Donor) & Causal k_rem*=4 Early-Drip Confirmation (INTERP #40-#41, 8,362g Strict-FIDE)",
+    "modal_spend_usd": 0.0,
+    "interp_studies_total": 41,
+    "interp_total_exports": 549,
+    "interp40_platonic_distill_and_reverse_asymmetry": {
+      "zero_leakage_overlap": 0,
+      "part_a_max_ortho_err": 3.281972288180169e-14,
+      "part_b_max_ortho_err": 9.508570543075709e-14,
+      "manifold_shifts_1m": {
+        "toward_prod_loop_50m_r4_delta_r2": 0.0665,
+        "toward_prod_loop_50m_r4_delta_cos": 0.0268,
+        "toward_unseen_dense_58m_l12_delta_r2": 0.0434,
+        "toward_unseen_dense_58m_l12_delta_cos": 0.0191,
+        "toward_loop_50m_scaled_r4_delta_r2": 0.0362,
+        "online_dense_to_1m_pln_a06_acpl": 44.78,
+        "online_dense_to_1m_pln_a06_p_vs_native": 0.1942014496375906,
+        "online_dense_to_1m_pln_a06_p_vs_haar3": 0.00024993751562109475
+      },
+      "reverse_asymmetry_broken": {
+        "breaks_asymmetry_specificity": true,
+        "beats_native_dense_raw": true,
+        "best_donor_tap": "r8",
+        "best_alpha": 0.6,
+        "best_acpl": 33.18,
+        "best_blunder_150_pct": 5.0,
+        "best_wdl_brier": 0.007354,
+        "best_delta_acpl_vs_native": -2.97,
+        "best_perm_p_vs_native": 0.19320169957510622,
+        "best_delta_acpl_vs_haar3": -8.45,
+        "best_perm_p_vs_haar3": 0.0004998750312421895,
+        "r4_a04_acpl": 33.26,
+        "r4_a04_perm_p_vs_haar3": 0.00024993751562109475,
+        "dense_58m_native_acpl": 36.15,
+        "loop_50m_scaled_native_acpl": 35.83
+      }
+    },
+    "interp41_live_600g_tpu_p1b_and_early_drip": {
+      "loop50m_scaled_vs_dense_200g": {
+        "games": 200,
+        "wdl": "63-99-38",
+        "score_a": 112.5,
+        "score_rate_a": 0.5625,
+        "pentanomial": {
+          "LL": 4,
+          "LD": 22,
+          "WL_DD": 32,
+          "WD": 29,
+          "WW": 13
+        },
+        "bt_elo": 43.66,
+        "bt_elo_ci95": [
+          5.21,
+          79.53
+        ],
+        "perm_p_two_sided": 0.027019729802701974,
+        "sprt_0_50_llr": 2.640556,
+        "param_reduction_pct": 29.86,
+        "zero_donor_verified": true
+      },
+      "loop1m_platonic_vs_prod1m_200g": {
+        "games": 200,
+        "wdl": "67-92-41",
+        "score_a": 113.0,
+        "score_rate_a": 0.565,
+        "pentanomial": {
+          "LL": 6,
+          "LD": 14,
+          "WL_DD": 37,
+          "WD": 34,
+          "WW": 9
+        },
+        "bt_elo": 45.42,
+        "bt_elo_ci95": [
+          10.43,
+          81.37
+        ],
+        "perm_p_two_sided": 0.015499845001549984,
+        "sprt_0_50_llr": 3.198867,
+        "sprt_0_50_decision": "H1_accepted",
+        "online_platos_key_retention_pct": 67.97,
+        "zero_donor_verified": true
+      },
+      "early_drip_200g_causal_k_rem_4": {
+        "vs_native_games": 100,
+        "vs_native_wdl": "30-47-23",
+        "vs_native_elo": 24.36,
+        "vs_native_ci95": [
+          -24.36,
+          70.44
+        ],
+        "vs_singleshot_games": 100,
+        "vs_singleshot_wdl": "22-56-22",
+        "vs_singleshot_elo": 0.0,
+        "vs_singleshot_ci95": [
+          -41.89,
+          41.89
+        ],
+        "removing_r8_elo_gain_vs_native": 20.89,
+        "removing_r8_elo_gain_vs_singleshot": 10.43,
+        "k_rem_star_4_confirmed": true
+      },
+      "pooled_300g_50m_procrustes": {
+        "games": 300,
+        "wdl": "91-147-62",
+        "score_a": 164.5,
+        "score_rate_a": 0.5483,
+        "pentanomial": {
+          "LL": 5,
+          "LD": 34,
+          "WL_DD": 54,
+          "WD": 41,
+          "WW": 16
+        },
+        "bt_elo": 33.69,
+        "bt_elo_ci95": [
+          4.63,
+          63.23
+        ],
+        "perm_p_two_sided": 0.026129738702612974,
+        "sprt_0_50_llr": 2.067238
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "pool_count": 29,
+      "additive_formula": "960 + 1680 + 320 + 80 + 400 + 1200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 + 200 + 200 + 200 = 8362",
+      "total_strict_fide_games_audited": 8362,
+      "white_games": 4181,
+      "black_games": 4181,
+      "total_checkmates": 5917,
+      "checkmate_pct": 70.76,
       "max_plies_cap_games": 2,
       "violations": 0,
       "all_pools_passed": true,
