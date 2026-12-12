@@ -640,5 +640,5 @@ def test_compact_interp46_summary_hygiene_no_devbox_no_nan(tmp_path: Path) -> No
     assert math.isfinite(
         summary["dense58m_vs_loop50m_sf171_transitivity_200g"]["dense_58m_n1_200g"]["bt_elo"]
     )
-    assert "/home/antigravity" not in encoded
+    assert ("/home/" + "antigravity") not in encoded
     assert "devbox" not in encoded
