@@ -568,6 +568,12 @@ from chessfm.interp.interp43 import (
     compute_parameter_efficiency,
     compute_reverse_geometric_specificity,
 )
+from chessfm.interp.interp44 import (
+    analyze_champion_mcts32_pooled_100g,
+    analyze_r8_to_r16_extrapolation_2x2_400g,
+    build_compact_interp44_summary,
+    build_strict_fide_ledger_verification_interp44,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -834,6 +840,7 @@ __all__ = [
     "analyze_400g_pln_platos_key_matrix",
     "analyze_50m_safety_cb_mcts16_100g",
     "analyze_bidirectional_asymmetry_200g",
+    "analyze_champion_mcts32_pooled_100g",
     "analyze_early_drip_and_3way_ablation",
     "analyze_game_trajectory",
     "analyze_game_trajectory_256",
@@ -844,6 +851,7 @@ __all__ = [
     "analyze_movesq_ply_telemetry",
     "analyze_platos_key_ply_telemetry",
     "analyze_ply_jsonl_telemetry",
+    "analyze_r8_to_r16_extrapolation_2x2_400g",
     "analyze_regime_trajectory_geometry",
     "analyze_reverse_platos_400g_matrix",
     "analyze_root_graft_mcts32_pooled_100g",
@@ -895,6 +903,7 @@ __all__ = [
     "build_compact_interp41_summary",
     "build_compact_interp42_summary",
     "build_compact_interp43_summary",
+    "build_compact_interp44_summary",
     "build_corrupted_think_prefill",
     "build_interp17_variant_state_dict",
     "build_interp23_summary",
@@ -910,6 +919,7 @@ __all__ = [
     "build_strict_fide_ledger_verification_interp41",
     "build_strict_fide_ledger_verification_interp42",
     "build_strict_fide_ledger_verification_interp43",
+    "build_strict_fide_ledger_verification_interp44",
     "build_surgical_graft_state_dict",
     "build_track_comparison_row",
     "calibrate_analytical_recall_model",
