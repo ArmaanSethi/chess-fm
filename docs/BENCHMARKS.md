@@ -3491,4 +3491,101 @@ Adding **`+646` Phase 29 games** (`+200g` Pool 41 `loop_1m_scaled_pln R=4 N=1` [
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp47.py --output-dir results/phase29_interp47
   ```
 
+---
+
+## 36. Phase 30: `<1M`-Parameter `2,911.79` Frontier Elo (`MCTS-1024`), `200g` Champion `MCTS-32` (`+38.37`, `p = 0.0386`), 7-Model TPU v5e-8 Scale-Inversion Law, TransLatent `O(M)` Unified Platonic Frame & `11,194`-Game Strict-FIDE Ledger (`INTERP #48`–`#49`, `0` Violations)
+
+### 36.1 `INTERP #48` — `<1M` 5-Point Search Scaling to `2,911.79` Elo, `200g` Champion `MCTS-32` (`+38.37`, `p = 0.0386`), `MCTS-128` 40g Comparison & 7-Model TPU v5e-8 Scale-Inversion Law (`+206g`)
+
+Audited in `results/phase30_interp48/interp48_summary.json` (`$0.00` Modal spend, `50.45 s` local forensic aggregation, `all_suites_forensic_passed = true`, `total_pair_overlap = 0`, `0` violations across `+206` new Strict-FIDE `400`-ply games across `5` pools, lifting the ledger to `11,194` games).
+
+#### A. `<1M`-Parameter 5-Point Log-Linear Search Scaling to `2,911.79` Frontier Elo (`loop_1m_scaled_pln`, `0.93M` / `3.7 MB`, `0` Donor)
+
+| Search Budget (`loop_1m_scaled_pln`, `0.93M`, `R=8`) | Nodes | Games | Score (`W–D–L`) | SF-17.1 BT Elo `[95% CI]` (`SE`) | Gain vs. `N=1` (`Wald z`, `p_two`) | `Elo / log₁₀(P)` | `Elo / M-Param` | Per-Anchor SF-17.1 Score Rates |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`N = 1`** *(§33.2)* | `1` | `200` | `52.25%` (`84–41–75`) | `2,025.05 [1963.80, 2089.43]` (`31.59`) | `0.00` | `339.34` | `2,181.48` | `1600: 86.25% · 1800: 58.75% · 2000: 41.25% · 2200: 42.50% · 2400: 32.50%` |
+| **`MCTS-32`** *(§33.2)* | `32` | `160` | `37.19%` (`43–33–84`) | `2,374.05 [2325.64, 2423.90]` (`25.40`) | `+349.00` (`z=8.61`, `7.32e-18`) | `397.82` | `2,557.44` | `2200: 72.50% · 2400: 55.00% · 2600: 13.75% · 2800: 7.50%` |
+| **`MCTS-256`** *(§34.2A)* | `256` | `120` | `64.58%` (`63–29–28`) | `2,726.43 [2671.12, 2781.31]` (`27.91`) | `+701.38` (`z=16.64`, `3.65e-62`) | `456.87` | `2,937.04` | `2400: 90.00% · 2600: 72.50% · 2800: 31.25%` |
+| **`MCTS-512` Pooled** *(Phase 30 `+60g` C2)* | `512` | `120` | `57.08%` (`53–31–36`) | **`2,860.33 [2810.59, 2915.14]`** (`26.77`) | `+835.28` | `479.30` | `3,081.29` | `2600: 88.75% · 2800: 46.25% · 3000: 36.25%` |
+| **`MCTS-1024`** *(Phase 30 `32g`, 2,900+ Frontier ★)* | **`1024`** | **`32`** | **`51.56%`** (`9–15–8`) | **`2,911.79 [2852.65, 2971.45]`** (`30.90`) | **`+886.74`** (**`z=20.07`**, **`1.44e-89`**) | **`487.93`** | **`3,136.72`** | **`2800: 50.00% (5–6–5) · 3000: 53.12% (4–9–3) ★`** |
+
+- **Sub-1M `2,900` Frontier Crossed (`2,911.79` Elo, `+11.79` Above `2,900`):** At just **`928,291` parameters (`~3.7 MB` FP32, `0` donor)**, `loop_1m_scaled_pln @ MCTS-1024` (`32g`, pentanomial `(0, 3, 9, 4, 0)`, `173.88` mean plies, `9,703.6 ms/mv`) achieves a **positive score (`53.12%`, `4W–9D–3L`, single-anchor BT `3,021.74`) against Stockfish-17.1 `UCI_Elo=3000`** and `50.00%` (`5W–6D–5L`) against `SF-2800`, lifting `MCTS-512 → MCTS-1024` by `+51.46` Elo (`z = 1.26`, `p = 0.208`). Pooling `MCTS-512` to `120g` (`C1+C2`, `0` pair overlap) tightens `SE` to `26.77` and raises `MCTS-512` to **`2,860.33` Elo** (`88.75%` vs. `SF-2600`).
+- **5-Point Log-Linear Scaling Law (`R² = 0.9843`):** Across `N ∈ {1, 32, 256, 512, 1024}`, `Elo(N) = 1990.81 + 91.99 · log₂(N)` (`R² = 0.9843`, `RMSE = 41.93` Elo; `N=1024` residual `+1.10` Elo), achieving **`487.93` Elo/`log₁₀(param)`** (`3,136.72` Elo/M-param).
+
+#### B. Pooled `200g` Champion `MCTS-32` H2H (`loop_50m_scaled` `40.8M` vs. `Dense-58M` `58.2M`, `C1..C4`, `0` Overlap) & `MCTS-128` 40g Comparison
+
+| Matchup / Chunk (`−29.9%` Params vs. `Dense-58M`) | Games | Score (`W–D–L`) | Pentanomial (`LL,LD,WL/DD,WD,WW`) | Paired BT `ΔElo [95% CI]` | `p_two` (`p_one`) | `SPRT (0,50)` | Color Split (`W` / `B` Elo) |
+|---|---:|---:|---|---:|---:|---:|---|
+| *Prior `prod_loop_50m` (`40.8M`, `MCTS-256`) vs. `Dense-58M`* *(ref)* | `84` | `31.5` (`37.5%`) | — | `−88.74` | `0.0079` | `H0` | — |
+| Chunk 1 (`pairs 0..24`, §34.1A) | `50` | `30.5` (`18–25–7`, `61.0%`) | `(1, 3, 7, 12, 2)` | `+77.71 [+6.95, +147.19]` | `0.0506` (`0.0251`) | `+2.139` | `+56.07` / `+99.95` |
+| Chunk 2 (`pairs 25..49`, §34.1A) | `50` | `22.5` (`9–27–14`, `45.0%`) | `(0, 11, 8, 6, 0)` | `−34.86 [-92.46, +20.87]` | `0.3328` (`0.9286`) | `−2.662` | `−56.07` / `−13.90` |
+| Chunk 3 (`pairs 50..74`, §35.2C) | `50` | `28.0` (`16–24–10`, `56.0%`) | `(2, 4, 9, 6, 4)` | `+41.89 [-34.86, +123.02]` | `0.3977` (`0.2006`) | `+0.521` | `0.00` / `+85.04` |
+| **Chunk 4 (`pairs 75..99`, Phase 30 new)** | **`50`** | **`30.0`** (`18–24–8`, `60.0%`) | `(0, 5, 8, 9, 3)` | **`+70.44 [+6.95, +138.99]`** | `0.0738` (`0.0371`) | `+1.447` | `+56.07` / `+85.04` |
+| **Pooled `C1..C4` (`200g`, `0` Overlap ★)** | **`200`** | **`111.0`** (`61–100–39`, **`55.5%`**) | `(3, 23, 32, 33, 9)` | **`+38.37 [+5.21, +72.25]`** | **`0.0386`** (**`0.0185`**) | **`+2.165`** | **`+13.90` / `+63.23`** |
+
+- **Statistically Significant `200g` Champion `MCTS-32` Victory (`+38.37` Elo, `p = 0.0386`):** Pooling `C1..C4` (`100` disjoint opening pairs, `31.65` vs. `31.64` nodes/move) seals a strictly positive 95% CI **`[+5.21, +72.25]` (`SE = 17.26`, `p_two = 0.0386`, `p_one = 0.0185`)** — a **`+127.11` Elo turnaround (`SE = 35.45`, Wald `z = 3.586`, `p_two = 0.000336`)** over prior `Loop-50M` (`−88.74` Elo) with `−29.86%` fewer parameters than `Dense-58M`.
+- **`MCTS-128` 40g Stockfish-17.1 Ladder Parity:** At `MCTS-128` (`40g` each vs. `SF-2800`/`SF-3000`), `loop_50m_scaled` (`40.8M`, pooled `C1+C2` `40g`: `3–19–18 = 31.25%`, **`2,752.07 [2669.30, 2833.40]`**, `SE = 42.37`) and `Dense-58M` (`58.2M`, `40g`: `10–10–20 = 37.50%`, **`2,803.91 [2706.47, 2909.43]`**, `SE = 53.29`) are statistically indistinguishable (`Δ = −51.84` Elo, `SE = 68.08`, `z = −0.76`, `p = 0.446`), with `loop_50m_scaled` matching `Dense-58M` on parameter efficiency (`361.60` vs. `361.10` Elo/`log₁₀(P)`).
+
+#### C. 7-Model TPU v5e-8 Shootout v2: **Scale-Inversion Law** & `loop_mup` `R = 32` Stability Champion (`10,000` Puzzles × `7` Loop Depths)
+
+| Stage / Scale | Rank (`R=8`) | Architecture Regime | `R = 8` Acc (%) | `R = 8` Puzzle Elo | `R = 32` Acc (%) | `R=32 − R=8` Drift | `R=32` Retention | Best Val Loss (`Step`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| Stage 1 (`1M`) | **#1** | **`arloop`** | **`63.38%`** | `1,653.80` | `54.82%` | `−8.56%` | `86.49%` | `4.0788` (`4,658`) |
+| Stage 1 (`1M`) | #2 | `mhc_loop` | `61.12%` | `1,611.93` | `54.15%` | `−6.97%` | `88.60%` | `4.0385` (`4,694`) |
+| Stage 1 (`1M`) | #3 | **`loop_mup` (`R=32` #1 ★)** | `60.93%` | `1,608.46` | **`59.40%` ★** | **`−1.53%` ★** | **`97.49%` ★** | `4.0569` (`4,925`) |
+| Stage 1 (`1M`) | #4 | `gram_schmidt` | `60.06%` | `1,592.64` | `53.61%` | `−6.45%` | `89.26%` | `4.0608` (`4,858`) |
+| Stage 1 (`1M`) | #5 | **`ouro_halt`** | `58.68%` | `1,567.85` | `52.82%` | `−5.86%` | `90.01%` | `4.0736` (`4,875`) |
+| Stage 2 (`50M`) | **#1** | **`ouro_halt` (Scale Winner ★)** | **`66.72%` ★** | **`1,717.81`** | `59.30%` | `−7.42%` | `88.88%` | `3.8305` (`16,519`) |
+| Stage 2 (`50M`) | #2 | **`arloop`** | `64.82%` | `1,681.07` | `56.88%` | `−7.94%` | `87.75%` | `3.8853` (`13,515`) |
+
+- **Scale-Inversion Law Confirmed (`6.60%` / `+122.69` Elo Interaction Flip):** At `1M` scale, `arloop` ranks #1 (`63.38%`), beating `ouro_halt` (`58.68%`) by **`+4.70%` (`+85.95` Elo)**; at `50M` scale, rankings **invert** — `ouro_halt` gains `+8.04%` (`58.68% → 66.72%`) vs. `arloop`'s `+1.44%` (`63.38% → 64.82%`), winning by **`+1.90%` (`+36.74` Elo)** for a total **`6.60%` (`122.69` Elo)** scale-inversion interaction.
+- **`loop_mup` Deep-Extrapolation Stability Champion:** `1M loop_mup` drops only **`−1.53%`** from `R=8 → R=32` (`97.49%` retention, vs. `−8.56%` for `arloop`), hitting **`59.40%` at `R=32`** — beating all `7/7` models including `50M ouro_halt` (`59.30%`, `+0.10%` margin)!
+
+---
+
+### 36.2 `INTERP #49` — TransLatent `O(M)` Unified Platonic Frame, Zero-Shot Universal Probe & Geometric-vs-Functional Multi-Donor Pooling Paradox
+
+Audited in `results/phase30_interp49/interp49_summary.json` (`$0.00` Local CPU, `428.3 s`, `zero_leakage_split`: `250` calib / `300` eval, `overlap_count = 0`, balanced `100/100/100` opening/middlegame/endgame).
+
+#### A. TransLatent `O(M)` Unified Platonic Frame (`7` Maps vs. `42` Pairwise = `6×` Compression, `Ortho <= 9.64e-14`)
+
+| Pair Cohort (`7` Archs: `5` Core + `2` Held-Out) | Pairs | Unified `O(M)` Mean `R²` | Pairwise `O(M²)` Mean `R²` | `R²` Retention Ratio | Unified Cosine | Haar Null `R²` (Cosine) |
+|---|---:|---:|---:|---:|---:|---:|
+| **All Directed Pairs** | **`42`** | **`0.4680`** (`med 0.4277`) | `0.5065` (`med 0.4636`) | **`91.34%`** | `0.8537` | `−0.6050` (`0.5249`) |
+| Core → Core (`5` core archs) | `20` | `0.4452` | `0.4892` | `89.58%` | `0.8535` | `−0.7810` (`0.5018`) |
+| Held-Out Involved | `22` | `0.4887` | `0.5222` | `92.94%` | `0.8539` | `−0.4450` (`0.5460`) |
+| **Core → Held-Out** (`ouro_halt_s2`, `1M`) | **`10`** | **`0.5485`** | `0.5559` | **`98.31%` ★** | `0.8674` | `−0.4420` (`0.5322`) |
+| Held-Out → Core | `10` | `0.4124` | `0.4670` | `88.31%` | `0.8356` | `−0.4950` (`0.5525`) |
+| Held-Out → Held-Out | `2` | `0.5716` | `0.6293` | `89.26%` | `0.8774` | `−0.2099` (`0.5821`) |
+
+- **`O(M)` Scaling Verified:** Fitting just **`7` orthogonal adapters** (`max_adapter_ortho_err = 9.64e-14`, `max_composed_ortho_err = 1.36e-13`) into a shared Generalized Procrustes Analysis (`GPA`, `15` iterations) frame replaces `42` pairwise maps (**`6×` compression**) while retaining **`91.34%`** of pairwise `R²` overall and **`98.31%`** on `Core → Held-Out` transfer.
+- **Zero-Shot Universal Value Probe:** A single Ridge probe (`λ = 100`) trained solely on the `5` core models' unified frame (`1,250` rows) transfers **zero-shot** across unseen architectures and scales (`300` eval positions): **Core Pooled Centroid Advantage AUROC `0.8882`** (`Value R² = 0.4715`, `r = 0.6954`) → **Held-Out `d=512` (`loop_ouro_halt_s2`) `0.8643`** (`Value R² = 0.3636`, vs. Haar `0.4506`) → **Cross-Scale `d=128` (`loop_1m_scaled_pln`) `0.7880`** (`Value R² = 0.2629`, vs. Haar `0.4684`).
+
+#### B. Geometric-vs-Functional Multi-Donor Pooling Paradox (`Target A: Dense-58M L12`, `N = 300` Eval Positions)
+
+| Donor Condition (`Target: Dense-58M L12`) | Donors (`k`) | Geometric Held-Out `R²` (Cosine) | `α = 0.4` SF-17.1 ACPL (`Δ` vs. Native) | `p` vs. Single (`p` vs. Haar) | `α = 0.4` WDL Brier | `α = 0.6` ACPL (`WDL Brier`) |
+|---|---:|---:|---:|---:|---:|---:|
+| *Native `Dense-58M` (baseline)* | `0` | — | `36.15 cp` (`0.00`) | — | `0.008269` | `36.15 cp` (`0.008269`) |
+| **Single Strongest (`loop_50m_scaled`) ★** | **`1`** | `0.4130` (`0.7895`) | **`33.10 cp` (`−3.05`) ★** | `1.000` (**`0.00225`**) | `0.007587` | `34.67 cp` (`0.007708`) |
+| **2-Donor (`+loop_pln`)** | `2` | `0.5791` (`0.8461`) | `35.66 cp` (`−0.49`) | `0.0497` (`0.109`) | `0.007598` | `35.04 cp` (**`0.007534` ★**) |
+| 3-Donor (`+loop_base`) | `3` | `0.5857` (`0.8491`) | `35.99 cp` (`−0.16`) | `0.0780` (`0.197`) | `0.007705` | `35.72 cp` (`0.007661`) |
+| **4-Donor (`+loop_arloop`)** | **`4`** | **`0.6165` (`0.8611`) ↑** | `35.55 cp` (`−0.60`) | `0.0580` (`0.0957`) | `0.007958` | `36.68 cp` (`0.008116`) |
+| *3-Seed Haar Null* | — | `−0.775..−0.193` | `39.43 cp` (`+3.28`) | — | `0.008577` | `48.89 cp` (`0.010567`) |
+
+- **Geometric-vs-Functional Pooling Paradox:** Averaging `1 → 4` aligned donors in the unified frame monotonically improves **geometric reconstruction `R²`** (`0.4130 → 0.5791 → 0.5857 → 0.6165`, `+0.2035`), yet **functional tactical SF-17.1 ACPL** is strictly best with the **single strongest donor (`33.10 cp`, `−3.05 cp` vs. Native, `p = 0.00225` vs. Haar)** because weaker donors dilute sharp tactical policy logits (`+2.45` to `+2.89 cp` worse, `2D vs 1D p = 0.0497`). Conversely, **2-donor pooling (`α = 0.6`) achieves the lowest WDL Brier (`0.007534` vs. Native `0.008269`)**, showing value calibration benefits from modest multi-donor variance reduction even when sharp move selection favors the single strongest donor.
+
+---
+
+### 36.3 `11,194`-Game Cumulative Strict-FIDE `400`-Ply Ledger (`52` Pools, `0` Violations, `$0.00` Modal)
+
+Adding **`+206` Phase 30 games** (`+32g` Pool 48 `loop_1m_scaled_pln MCTS-1024` [`17` CM, `7` 3-fold, `1` stalemate, `4` insuff. mat., `1` 50-move, `2` `400`-ply caps] + `+60g` Pool 49 `loop_1m_scaled_pln MCTS-512 C2` [`50` CM, `5` 3-fold, `3` stalemate, `1` insuff. mat., `1` `400`-ply cap] + `+50g` Pool 50 Champion `MCTS-32` Chunk 4 [`26` CM, `22` 3-fold, `2` insuff. mat.] + `+24g` Pool 51 `loop_50m_scaled MCTS-128 C2` [`13` CM, `7` 3-fold, `1` stalemate, `3` insuff. mat.] + `+40g` Pool 52 `Dense-58M MCTS-128` [`30` CM, `9` 3-fold, `1` insuff. mat.], `0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` result or JSONL mismatches):
+- **Additive Formula (`52` pools):** `960 + 1,680 + 320 + 80 + 400 + 1,200 + 80 + 80 + 160 + 160 + 80 + 80 + 100 + 98 + 84 + 200 + 300 + 200 + 200 + 60 + 400 + 40 + 200 + 200 + 200 + 200 + 200 + 200 + 200 + 100 + 100 + 400 + 200 + 160 + 200 + 100 + 200 + 200 + 120 + 200 + 200 + 200 + 60 + 60 + 60 + 16 + 50 + 32 + 60 + 50 + 24 + 40 = 11,194` games (**`5,597W / 5,597B`**, exact color balance).
+- **Terminations:** **`7,939` checkmates (`70.92%`)**, `2,462` actual 3-fold repetitions, `288` stalemates, `293` insufficient material, `201` 50-move rule, `11` genuine `400`-ply caps (`7,939 + 2,462 + 288 + 293 + 201 + 11 = 11,194`; **`0` illegal moves, `0` forced 2-fold/`hm99` draws, `0` `claim_draw=True`**).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp48.py --output-dir results/phase30_interp48
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp49.py --output-dir results/phase30_interp49
+  ```
+
+
 
