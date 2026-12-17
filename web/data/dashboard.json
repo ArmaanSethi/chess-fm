@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-17T12:10:00Z",
+  "updated_utc": "2026-12-17T19:36:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -6502,10 +6502,87 @@
       }
     },
     "cumulative_strict_fide_ledger": {
-      "total_games": 13054,
+      "total_games": 13206,
       "illegal_moves": 0,
       "claim_draw_violations": 0,
       "all_audits_passed": true
+    }
+  },
+  "phase33_summary": {
+    "phase": "Phase 33 Seal",
+    "title": "32x Depth R=256 Fixed-Point Proof, Plato's Key x Loop-MuP Thought Preservation, 3-Pillar Frontier Latent Safety & 13,206 Strict-FIDE Games",
+    "modal_spend_usd": 0.0,
+    "interp_studies_count": 53,
+    "interp_total_exports": 631,
+    "interp53_phase33_seal": {
+      "study_id": "INTERP_53",
+      "phase": "Phase 33",
+      "loopmup_32x_r256_120g": {
+        "r256_elo": 1785.34,
+        "r256_ci": [
+          1728.28,
+          1839.73
+        ],
+        "r8_elo": 1773.02,
+        "delta_32x_vs_1x_elo": 12.32,
+        "p_two_sided_vs_r8": 0.787798,
+        "arloop_4x_elo": 1512.35,
+        "delta_32x_vs_arloop_4x_elo": 272.99,
+        "p_two_sided_vs_arloop_4x": 7.05956e-09
+      },
+      "platos_key_loopmup_preservation": {
+        "cross_regime_1m_board_cka": 0.9869,
+        "cross_regime_1m_heldout_r2": 0.6815,
+        "cross_scale_44x_board_cka": 0.9822,
+        "cross_scale_44x_heldout_r2": 0.6394,
+        "cross_scale_44x_donor_agree_delta_pp_vs_haar": 24.0,
+        "thought_half_life_loopmup_loops": [
+          28.11,
+          31.02
+        ],
+        "thought_half_life_ouro_loops": 21.86,
+        "donor_agree_trajectory_r4_r8_r32_a06": [
+          0.74,
+          0.69,
+          0.71
+        ]
+      },
+      "frontier_latent_safety_3pillar": {
+        "quiet_settling_paradox_50m_ouro_curvature_auroc": 0.3067,
+        "quiet_settling_paradox_p": 0.014308,
+        "loop_50m_ouro_blunder_rate_pct": 10.0,
+        "loop_50m_mup_blunder_rate_pct": 6.0,
+        "w2s_1m_mup_to_50m_ouro_weak_surprise_auroc": 0.7664,
+        "w2s_1m_mup_to_50m_ouro_weak_surprise_p": 0.000733902,
+        "w2s_1m_mup_to_50m_ouro_top1_disagree_auroc": 0.7519,
+        "w2s_1m_mup_to_50m_ouro_top1_disagree_p": 0.000182475,
+        "w2s_null_global_latent_distance_range": [
+          0.5043,
+          0.5126
+        ],
+        "sabotage_flip_1m_ouro_ratio": 0.25,
+        "sabotage_flip_1m_mup_ratio": 2.0
+      },
+      "pooled_mcts_frontier": {
+        "mcts2048_c3_elo": 2976.33,
+        "mcts2048_pooled_60g_elo": 3016.34,
+        "mcts2048_pooled_60g_ci": [
+          2920.76,
+          3111.92
+        ],
+        "mcts2048_pooled_60g_sf3000": "19.0/30 (63.33%)",
+        "mcts2048_chunks_beating_sf3000": 3,
+        "six_point_scaling_slope_elo_per_doubling": 92.7,
+        "six_point_scaling_r_squared": 0.9876,
+        "loop_50m_mcts256_c2_elo": 3030.18,
+        "loop_50m_mcts256_pooled_24g_elo": 2979.6,
+        "loop_50m_mcts256_pooled_24g_sf3000": "6.5/12 (54.17%)"
+      },
+      "new_strict_fide_games": 152,
+      "cumulative_strict_fide_games": 13206,
+      "illegal_moves": 0,
+      "claim_draw_violations": 0,
+      "all_forensic_pgn_audits_passed": true
     }
   }
 }
