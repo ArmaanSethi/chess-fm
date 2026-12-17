@@ -639,6 +639,13 @@ from chessfm.interp.interp51 import (
     pool_bradley_terry_opponents,
     run_interp51_analysis,
 )
+from chessfm.interp.interp52 import (
+    CUMULATIVE_FIDE_GAMES_PRIOR_INTERP51,
+    analyze_mcts2048_pooled_40g,
+    analyze_scaled_loopmup_1m_and_50m_live,
+    build_interp52_markdown_report,
+    run_interp52_analysis,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -743,6 +750,7 @@ __all__ = [
     "CRITICAL_CP_GAP",
     "CRITICAL_THRESHOLD_CP",
     "CUMULATIVE_FIDE_GAMES_PRIOR_INTERP50",
+    "CUMULATIVE_FIDE_GAMES_PRIOR_INTERP51",
     "CV_RETENTION_FRACTIONS",
     "CV_SIGNAL_NAMES",
     "CachedInferenceBackend",
@@ -923,6 +931,7 @@ __all__ = [
     "analyze_loopmup_fixed_point_8x_depth_600g",
     "analyze_lora_adapter",
     "analyze_match_autopsy",
+    "analyze_mcts2048_pooled_40g",
     "analyze_movesq_ply_telemetry",
     "analyze_platos_key_ply_telemetry",
     "analyze_ply_jsonl_telemetry",
@@ -933,6 +942,7 @@ __all__ = [
     "analyze_root_graft_mcts32_pooled_100g",
     "analyze_safety_cb_200g",
     "analyze_safety_cb_400g_closure",
+    "analyze_scaled_loopmup_1m_and_50m_live",
     "analyze_shootout_v2_50m_live_h2h_200g",
     "analyze_single_phase24_match",
     "analyze_single_sf171_elo_ladder",
@@ -1000,6 +1010,7 @@ __all__ = [
     "build_interp17_variant_state_dict",
     "build_interp23_summary",
     "build_interp51_markdown_report",
+    "build_interp52_markdown_report",
     "build_linear_soup_state_dict",
     "build_m4_micro_records",
     "build_match_ply_records",
@@ -1289,6 +1300,7 @@ __all__ = [
     "run_interp28_analysis",
     "run_interp29_analysis",
     "run_interp51_analysis",
+    "run_interp52_analysis",
     "run_loop_order_perturbation_suite",
     "run_loop_skip_ablation",
     "run_sf171_autopsy_40g",

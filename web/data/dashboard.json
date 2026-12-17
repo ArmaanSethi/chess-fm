@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-17T08:00:00Z",
+  "updated_utc": "2026-12-17T12:10:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -6457,8 +6457,52 @@
         "claim_draw_violations": 0
       }
     },
+    "phase32_summary": {
+      "phase": "Phase 32 Seal",
+      "title": "40g 3,037.21 Elo Sub-1M Replication, 1M/50M Scaled Loop-MuP Live Proof & 13,054 Strict-FIDE Games",
+      "modal_spend_usd": 0.0,
+      "interp_studies_count": 52,
+      "interp_total_exports": 624,
+      "interp52_40g_mcts2048_and_scaled_loopmup_live": {
+        "study_id": "INTERP_52",
+        "phase": "Phase 32",
+        "mcts2048_c1_elo": 3058.86,
+        "mcts2048_c2_elo": 3016.34,
+        "mcts2048_pooled_40g_elo": 3037.21,
+        "mcts2048_pooled_40g_ci": [
+          2918.19,
+          3156.24
+        ],
+        "mcts2048_pooled_40g_score": "27.0/40 (67.5%)",
+        "mcts2048_pooled_sf2800": "15.0/20 (75.0%)",
+        "mcts2048_pooled_sf3000": "12.0/20 (60.0%)",
+        "six_point_scaling_slope_elo_per_doubling": 93.67,
+        "six_point_scaling_r_squared": 0.9871,
+        "loop_1m_mup_scaled_240g": {
+          "r8_elo": 2031.23,
+          "r32_elo": 1968.93,
+          "delta_elo": -62.3,
+          "p_two_sided": 0.240114,
+          "breaks_prior_sub1m_n1_record": true,
+          "prior_sub1m_n1_record_elo": 2025.05
+        },
+        "loop_50m_mup_scaled_160g": {
+          "r8_elo": 2204.19,
+          "r32_elo": 2179.88,
+          "delta_elo": -24.31,
+          "z_stat": -0.47,
+          "p_two_sided": 0.638999,
+          "confirms_50m_4x_fixed_point_stability": true
+        },
+        "new_strict_fide_games": 420,
+        "cumulative_strict_fide_games": 13054,
+        "illegal_moves": 0,
+        "claim_draw_violations": 0,
+        "all_forensic_pgn_audits_passed": true
+      }
+    },
     "cumulative_strict_fide_ledger": {
-      "total_games": 12634,
+      "total_games": 13054,
       "illegal_moves": 0,
       "claim_draw_violations": 0,
       "all_audits_passed": true

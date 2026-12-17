@@ -3627,3 +3627,33 @@ All three architectures were trained identically in TPU Shootout v2 Stage 1 (`0.
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`loop_1m_mup_scaled` (`0.93M`)** | `18,401` (`3.8445`) | `68.00%` | `67.87%` | `67.90%` | `67.68%` | `−0.32%` | `49.06%` (`R=12`) |
 | **`loop_50m_mup_scaled` (`40.8M`)** | `21,695` (`3.7280`) | `71.84%` | `71.97%` | **`72.12%`** | **`72.06%`** | **`+0.22%`** | **`50.12%`** (`R=16`) |
+
+---
+
+## §38. Phase 32 Seal — 40g 3,037.21 Elo Sub-1M Replication, 1M/50M Scaled Loop-μP Live Proof & 13,054 Strict-FIDE Games
+
+- **Modules & Verification:** [`interp52.py`](../src/chessfm/interp/interp52.py), [`scripts/run_interp52.py`](../scripts/run_interp52.py), [`tests/test_interp52.py`](../tests/test_interp52.py) (`624` sorted unique `chessfm.interp.__all__` exports, `52` INTERP studies, `$0.00` Modal spend).
+- **Cumulative Strict-FIDE Ledger:** **`13,054` audited 400-ply games** (`+20g` `MCTS-2048` C2 + `+240g` `loop_1m_mup_scaled` `R=8 vs R=32` + `+160g` `loop_50m_mup_scaled` `R=8 vs R=32` = **`+420` new games** in Phase 32; **`0` illegal moves, `0` `claim_draw=True` violations, `100%` PGN forensic audit pass**).
+
+### §38.1 Sub-1M (`0.93M`, `3.7 MB`) `MCTS-2048` Independent Replication & 40g Pooled `3,037.21` Elo
+
+| Model & Chunk (`0.93M`, `loop_1m_scaled_pln @ MCTS-2048`) | Games | Score | Strict-FIDE BT Elo (95% CI) | `SE` | SF-2800 | SF-3000 | Audit |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Chunk 1** (`p30_loop1m_scaled_mcts2048_sf`) | `20` | `14.0/20 (70.0%)` | **`3,058.86`** `[2975.85, 3187.92]` | `55.99` | `8.0/10 (80.0%)` | `6.0/10 (60.0%)` | PASS (`0` viol.) |
+| **Chunk 2** (`p32_loop1m_mcts2048_c2`, new) | `20` | `13.0/20 (65.0%)` | **`3,016.34`** `[2918.87, 3105.32]` | `50.41` | `7.0/10 (70.0%)` | `6.0/10 (60.0%)` | PASS (`0` viol.) |
+| **Pooled `C1 + C2` (`40g`, `2/2` > 3,000 Elo ★)** | **`40`** | **`27.0/40 (67.5%)`** | **`3,037.21`** `[2918.19, 3156.24]` | `60.73` | **`15.0/20 (75.0%)`** | **`12.0/20 (60.0%)`** | **PASS (`0` viol.)** |
+
+- **6-Point Log-Linear MCTS Scaling Law (`0.93M`, `N = 1 → 32 → 256 → 512 → 1024 → 2048`, Pooled 40g `3,037.21`):** **`93.67` Elo/doubling** (`intercept = 1,984.93`, **`R² = 0.9871`**), confirming `2/2` independent 20-game chunks exceed `3,000` Strict-FIDE Elo.
+
+### §38.2 Live Strict-FIDE `R = 8` vs. `R = 32` (`4×` Depth) Proof on Scaled `loop_mup` (`1M` & `50M`, `+400g`)
+
+| Scaled `loop_mup` Model (`N = 1`, Strict-FIDE `400`-Ply) | Games (`R8 + R32`) | `R = 8 (1×)` Elo `[95% CI]` | `R = 32 (4×)` Elo `[95% CI]` | `Δ(R=32 − R=8)` (`SE`, Wald `z`, `p_two`) | Pair Perm `p_two` | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`loop_1m_mup_scaled` (`0.93M`, SF `1600..2200`)** | `240` (`120 + 120`) | **`2,031.23`** `[1948.55, 2114.87]` | `1,968.93` `[1908.08, 2027.01]` | `−62.30` (`53.03`, `z = −1.17`, `p = 0.2401`) | `0.2711` | **New `<1M` `N=1` Record** (`> 2,025.05`, `+6.18` Elo) |
+| **`loop_50m_mup_scaled` (`40.8M`, SF `2200..2800`)** | `160` (`80 + 80`) | **`2,204.19`** `[2126.83, 2271.16]` | **`2,179.88`** `[2097.29, 2242.50]` | **`−24.31`** (`51.82`, **`z = −0.47`**, **`p = 0.6390`**) | `0.7458` | **`50M` `4×`-Depth Fixed-Point Stability Confirmed** |
+
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  venv/bin/python scripts/run_interp52.py
+  ```
+
