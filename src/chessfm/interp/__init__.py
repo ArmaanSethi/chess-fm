@@ -655,6 +655,12 @@ from chessfm.interp.interp53 import (
     build_interp53_markdown_report,
     run_interp53_analysis,
 )
+from chessfm.interp.interp54 import (
+    analyze_cross_arch_safety_steering,
+    analyze_universal_safety_sae_transfer,
+    build_interp54_markdown_report,
+    run_interp54_analysis,
+)
 from chessfm.interp.jacobian_lens import (
     classify_transport_regime,
     compute_virtual_unrolling_jacobians,
@@ -930,6 +936,7 @@ __all__ = [
     "analyze_bidirectional_asymmetry_200g",
     "analyze_champion_mcts32_pooled_100g",
     "analyze_champion_mcts32_pooled_150g",
+    "analyze_cross_arch_safety_steering",
     "analyze_dense58m_vs_loop50m_sf171_transitivity_200g",
     "analyze_double_scale_inverted_u_2x3_200g",
     "analyze_early_drip_and_3way_ablation",
@@ -972,6 +979,7 @@ __all__ = [
     "analyze_tpu_p3_loopmup_scaled",
     "analyze_tpu_shootout_v2_scale_inversion",
     "analyze_translatent_live_2donor",
+    "analyze_universal_safety_sae_transfer",
     "analyze_zero_ll_and_color_asymmetry",
     "apply_norm_matched_slerp",
     "apply_procrustes_map",
@@ -1026,6 +1034,7 @@ __all__ = [
     "build_interp51_markdown_report",
     "build_interp52_markdown_report",
     "build_interp53_markdown_report",
+    "build_interp54_markdown_report",
     "build_linear_soup_state_dict",
     "build_m4_micro_records",
     "build_match_ply_records",
@@ -1317,6 +1326,7 @@ __all__ = [
     "run_interp51_analysis",
     "run_interp52_analysis",
     "run_interp53_analysis",
+    "run_interp54_analysis",
     "run_loop_order_perturbation_suite",
     "run_loop_skip_ablation",
     "run_sf171_autopsy_40g",

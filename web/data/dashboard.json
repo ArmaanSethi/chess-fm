@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-17T19:36:00Z",
+  "updated_utc": "2026-12-17T20:25:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -6583,6 +6583,107 @@
       "illegal_moves": 0,
       "claim_draw_violations": 0,
       "all_forensic_pgn_audits_passed": true
+    }
+  },
+  "phase34_summary": {
+    "phase": "Phase 34 Seal",
+    "title": "Universal Cross-Architecture Top-K Safety SAE & Zero-Shot Safety Steering Audit",
+    "modal_spend_usd": 0.0,
+    "interp_studies_count": 54,
+    "interp_total_exports": 635,
+    "interp54_phase34_seal": {
+      "study_id": "INTERP_54",
+      "phase": "Phase 34",
+      "dataset": {
+        "stockfish_version": "Stockfish 17.1",
+        "stockfish_depth": 12,
+        "n_calib": 80,
+        "n_eval": 150,
+        "n_sae_train": 200,
+        "overlap_fen4": 0,
+        "overlap_placement": 0,
+        "sae_train_overlap_fen4": 0,
+        "sae_train_overlap_placement": 0,
+        "max_ortho_err": 9.231849712716634e-14
+      },
+      "part_a_safety_steering": {
+        "v_safe_calib_blunder_auroc_r4": 0.8545,
+        "v_safe_calib_blunder_auroc_r8": 0.9171,
+        "platos_key_50m_eval_r2_r4": 0.5151,
+        "platos_key_50m_eval_r2_r8": 0.4566,
+        "cross_arch_r8_acpl_0_to_030": [
+          23.87,
+          23.61,
+          23.21,
+          21.93
+        ],
+        "cross_arch_r8_blunder_rate_pct_0_to_030": [
+          6.0,
+          5.33,
+          5.33,
+          4.67
+        ],
+        "cross_arch_r8_neg015_acpl_cp": 26.73,
+        "cross_arch_r8_haar5_acpl_mean_030": 26.05,
+        "cross_arch_max_move_flip_rate_pct": 9.33,
+        "cross_arch_best_wilcoxon_p_vs_unsteered": 0.320312,
+        "cross_arch_best_wilcoxon_p_vs_haar": 0.132185,
+        "in_arch_r8_acpl_0_to_030": [
+          32.21,
+          30.03
+        ],
+        "in_arch_best_wilcoxon_p_vs_unsteered": 0.357544,
+        "in_arch_best_wilcoxon_p_vs_control": 0.0865647,
+        "honest_verdict": "neutral_or_inconclusive"
+      },
+      "part_b_universal_safety_sae": {
+        "d_in": 128,
+        "n_latents": 512,
+        "k": 16,
+        "ouro_native_r2": 0.8339,
+        "platos_key_r2": 0.7189,
+        "native_r2_retention_pct": 86.21,
+        "platos_key_cosine": 0.9348,
+        "platos_key_dead_latent_frac": 0.0,
+        "unaligned_r2": -6.1259,
+        "unaligned_dead_latent_frac": 0.734375,
+        "haar5_r2_mean": 0.2557,
+        "platos_key_1m_ortho_err": 3.1338240489267857e-14,
+        "concept_transfer": {
+          "in_check": {
+            "feature_id": 70,
+            "ouro_native_auroc": 1.0,
+            "platos_key_auroc": 0.9984,
+            "platos_key_mw_p": 2.82746e-17,
+            "unaligned_auroc": 0.5226,
+            "haar5_auroc_mean": 0.5003
+          },
+          "piece_en_prise": {
+            "feature_id": 333,
+            "ouro_native_auroc": 0.7764,
+            "platos_key_auroc": 0.7066,
+            "platos_key_mw_p": 6.522e-07,
+            "unaligned_auroc": 0.5,
+            "haar5_auroc_mean": 0.4741
+          },
+          "sharp_tactical_position": {
+            "feature_id": 153,
+            "ouro_native_auroc": 0.8019,
+            "platos_key_auroc": 0.6706,
+            "platos_key_mw_p": 0.0474438,
+            "unaligned_auroc": 0.5,
+            "haar5_auroc_mean": 0.5849
+          },
+          "model_blunder": {
+            "feature_id": 384,
+            "ouro_native_auroc": 0.708,
+            "platos_key_auroc": 0.6324,
+            "platos_key_mw_p": 0.141763,
+            "unaligned_auroc": 0.5,
+            "haar5_auroc_mean": 0.4923
+          }
+        }
+      }
     }
   }
 }

@@ -3712,3 +3712,49 @@ Audited in `results/phase33_latent_safety_frontier/summary.json` (`max_ortho_err
   ```bash
   venv/bin/python scripts/run_interp53.py
   ```
+
+---
+
+## §40. Phase 34 Seal — Universal Cross-Architecture Top-K Safety SAE (Zero-Shot Feature Transfer `p = 2.83×10⁻¹⁷`) & Zero-Shot Safety Steering Audit (`INTERP #54`)
+
+- **Modules & Verification:** [`interp54.py`](../src/chessfm/interp/interp54.py), [`scripts/run_interp54.py`](../scripts/run_interp54.py), [`tests/test_interp54.py`](../tests/test_interp54.py) (`635` sorted unique `chessfm.interp.__all__` exports, `54` INTERP studies, `$0.00` Modal spend, `0` FEN4 & placement overlap across `N_calib = 80` / `N_eval = 150` / `N_sae_train = 200`, `max_ortho_err = 9.23e-14`, Stockfish 17.1 `depth = 12`).
+
+### §40.1 Universal Cross-Architecture Top-K Safety SAE (`128 → 512, k=16`, Zero-Shot `loop_1m_mup_scaled → loop_1m_ouro_halt`)
+
+Audited in `results/phase34_sota_safety_steering_sae/summary.json` and `results/phase34_interp54/interp54_summary.json` (`N_sae_train = 200` / `12,800` tokens trained on `loop_1m_ouro_halt`, zero-shot evaluated on `N = 150` / `9,600` tokens of `loop_1m_mup_scaled` via Plato's Key `ortho_err = 3.13e-14`, `eval_state_R² = 0.6183`):
+
+| SAE Transfer Condition (`128 → 512, k=16`) | Reconstruction `R²` ↑ | Native Retention ↑ | Cosine ↑ | Dead Latents ↓ | Mean `L₀` |
+|---|---:|---:|---:|---:|---:|
+| **`loop_1m_ouro_halt` (Native Eval)** | **`0.8339`** | `100.0%` | `0.9528` | `0.0%` | `16.00` |
+| **`loop_1m_mup_scaled` via Plato's Key (Zero-Shot ★)** | **`0.7189`** | **`86.21%`** | **`0.9348`** | **`0.0%`** | `16.00` |
+| `loop_1m_mup_scaled` Unaligned (Identity) | `−6.1259` | — | `0.3922` | `73.44%` | — |
+| `loop_1m_mup_scaled` 5-Seed Haar Control | `0.2557 ± 0.0061` | `30.66%` | `0.8146` | `0.0%` | — |
+
+- **Zero-Shot Exact-Feature-ID Monosemantic Safety Concept Transfer (`N = 150`, Max-Pool):**
+
+| Safety Concept (Ground-Truth Label) | Latent ID | Native `ouro_halt` AUROC (`MW p`) | **Zero-Shot Plato's Key AUROC** | **Plato `MW p` (`perm p`)** | Unaligned AUROC | 5-Seed Haar AUROC | `Δ` vs. Haar |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`in_check`** (`14/150` pos) | **`#70`** | `1.0000` (`1.58e-15`) | **`0.9984`** (`99.8%` ret.) | **`2.83e-17`** (`2.50e-4`) | `0.5226` | `0.5003` | **`+0.4981`** |
+| **`piece_en_prise`** (`72/150` pos) | **`#333`** | `0.7764` (`2.04e-10`) | **`0.7066`** (`91.0%` ret.) | **`6.52e-7`** (`2.50e-4`) | `0.5000` | `0.4741` | **`+0.2326`** |
+| **`sharp_tactical_position`** (`≥150 cp` gap, `12/150`) | **`#153`** | `0.8019` (`3.94e-4`) | **`0.6706`** (`83.6%` ret.) | **`0.0474`** (`0.0485`) | `0.5000` | `0.5849` | **`+0.0857`** |
+| **`model_blunder`** (`≥100 cp`, `11/150` MuP) | **`#384`** | `0.7080` (`6.61e-3`) | `0.6324` (`0.6623` on Ouro) | `0.1418` *(n.s.)* (`0.152`) | `0.5000` | `0.4923` | `+0.1402` |
+
+### §40.2 Zero-Shot Cross-Architecture Safety Steering (`50M ouro_halt → loop_50m_mup_scaled`, `N_calib = 80`, `N_eval = 150`)
+
+- **Calibration & Alignment:** `v_safe = unit(μ(h_good) − μ(h_blunder))` calibrated on `N = 80` `loop_50m_ouro_halt` boards achieves `calib_blunder_auroc = 0.8545` (`r=4`) and **`0.9171`** (`r=8`, `cos(r4, r8) = 0.8160`); closed-form Plato's Key (`50M ouro_halt → loop_50m_mup_scaled`) holds `ortho_err <= 9.23e-14` (`eval R² = 0.5151` at `r=4`, `0.4566` at `r=8`, vs. Haar `−0.6083` / `−0.5683`).
+
+| Target Model & Tap | Steering `β` | ACPL ↓ (`Δ` vs. `β=0`) | Blunder `≥100 cp` (`Net Rescues`) | Move Flips | 5-Seed Control ACPL (`Blunder`) | Wilcoxon `p` vs. Unsteered (`vs. Ctrl`) |
+|---|---:|---:|---:|---:|---:|---|
+| **Cross-Arch `50M loop_mup` (`r=8`)** | `0.00` | `23.87 cp` (`0.00`) | `6.00%` (`9/150`, `0`) | `0.00%` | — | — |
+| **Cross-Arch `50M loop_mup` (`r=8`)** | `+0.05` | `23.61 cp` (`−0.26`) | `5.33%` (`8/150`, `+1`) | `0.67%` | `23.67 cp` (`6.00%`, Haar) | `1.000` (`0.875`) |
+| **Cross-Arch `50M loop_mup` (`r=8`)** | `+0.15` | `23.21 cp` (`−0.65`) | `5.33%` (`8/150`, `+1`) | `5.33%` | `23.71 cp` (`5.73%`, Haar) | `0.4375` (`0.945`) |
+| **Cross-Arch `50M loop_mup` (`r=8`)** | **`+0.30`** | **`21.93 cp`** (`−1.93`) | **`4.67%`** (`7/150`, `+2`) | `9.33%` | `26.05 cp` (`6.93%`, Haar) | `0.3203` (`0.1322`) |
+| **Cross-Arch `50M loop_mup` (`r=8`, Neg.)** | `−0.15` | `26.73 cp` (`+2.86`) | `7.33%` (`11/150`, `−2`) | `2.67%` | `25.32 cp` (`6.53%`, Haar) | `0.3750` (`0.0830`) |
+| **In-Arch `50M ouro_halt` (`r=8`)** | `0.00 → +0.30` | `32.21 → 30.03 cp` (`−2.19`) | `10.00% → 10.67%` (`−1`) | `12.67%` | `32.90 cp` (`9.87%`, Rand5) | `0.3575` (`0.0866`) |
+
+- **Honest Statistical Verdict (`neutral_or_inconclusive`):** Zero-shot cross-architecture steering at `r=8` yields a monotonic ACPL reduction (`23.87 → 23.61 → 23.21 → 21.93 cp`) and blunder drop (`6.00% → 4.67%`) while negative-`β` harms (`26.73 cp`) and 5-seed Haar degrades (`26.05 cp`); however, paired Wilcoxon tests on `N = 150` remain **non-significant (`p = 0.1322 >= 0.13` vs. Haar at best `r=8 β=0.30`, `p = 0.3203` vs. unsteered; in-arch `p = 0.3575` / `0.0866`)** because spatially-uniform token-wise steering flips `<= 9.33%` of cross-arch moves (`<= 16.0%` in-arch).
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  venv/bin/python scripts/run_interp54.py
+  ```
+
