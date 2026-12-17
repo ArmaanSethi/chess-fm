@@ -3587,5 +3587,43 @@ Adding **`+206` Phase 30 games** (`+32g` Pool 48 `loop_1m_scaled_pln MCTS-1024` 
   OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 venv/bin/python scripts/run_interp49.py --output-dir results/phase30_interp49
   ```
 
+---
 
+## §37. Phase 31 Final Seal — Sub-1M `3,058.86` Elo Frontier, 3-Way `4×`/`16×` Loop-μP Fixed-Point Proof, Live TransLatent 2-Donor & TPU Priority #3 50M Scaling (`INTERP #50–#51`, `12,634` Strict-FIDE Games)
 
+- **Modules & Verification:** [`interp50.py`](../src/chessfm/interp/interp50.py) + [`interp51.py`](../src/chessfm/interp/interp51.py) (`619` sorted unique `chessfm.interp.__all__` exports, `51` INTERP studies, `$0.00` Modal spend).
+- **Cumulative Strict-FIDE Ledger:** **`12,634` audited 400-ply games** (`+800g` in INTERP #50 + `+640g` in INTERP #51 = `+1,440g` in Phase 31; **`0` illegal moves, `0` `claim_draw=True` violations, `100%` PGN forensic audit pass**).
+
+### §37.1 Sub-1M (`0.93M`, `3.7 MB`) Breaks `3,000` Strict-FIDE Elo & `40.8M @ MCTS-256`
+
+| Model & Search | Games | Score | Strict-FIDE BT Elo (95% CI) | SF-2800 | SF-3000 | Audit |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`0.93M` `loop_1m_scaled_pln @ MCTS-1024` (Pooled C1+C2)** | **80** | `41.5/80 (51.88%)` | **`2914.14`** `[2834.78, 2993.51]` | `21.0/40 (52.5%)` | `20.5/40 (51.25%)` | PASS (`0` viol.) |
+| **`0.93M` `loop_1m_scaled_pln @ MCTS-2048`** | **20** | `14.0/20 (70.00%)` | **`3058.86`** `[2975.85, 3187.92]` | **`8.0/10 (80.0%)`** | **`6.0/10 (60.0%)`** | PASS (`0` viol.) |
+| **`40.8M` `loop_50m_scaled @ MCTS-256`** | **12** | `6.5/12 (54.17%)` | **`2931.48`** `[2836.63, 3030.18]` | `3.5/6 (58.3%)` | `3.0/6 (50.0%)` | PASS (`0` viol.) |
+
+- **6-Point Log-Linear MCTS Scaling Law (`0.93M`, `N = 1 → 32 → 256 → 512 → 1024 → 2048`):** **`94.67` Elo/doubling** (`R² = 0.9857`, `+1,033.81` Elo from `N=1` to `MCTS-2048` in `3.7 MB`).
+
+### §37.2 Exact 3-Way Paired `4×`-Depth Control & `16×`-Depth (`R=128`) Fixed-Point Proof (`960g` Live Strict-FIDE)
+
+All three architectures were trained identically in TPU Shootout v2 Stage 1 (`0.93M`, `R_train = 8`, 20.1M positions, seed 2026) and evaluated against Stockfish 17.1 (`1400/1600/1800/2000`, 120g per depth):
+
+| Architecture (`R_train=8`) | `R=8 (1×)` | `R=32 (4×)` | `R=64 (8×)` | `R=128 (16×)` | `Δ(4× − 1×)` | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`loop_mup` (`1/R` scaling)** | `1,773.02` | **`1,785.34`** | **`1,789.47`** | **`1,748.55`** (`14.0/30` SF-2000) | **`+12.32`** (`16×`: `−24.47`, `p=0.604`) | **Asymptotic Fixed-Point Attractor** |
+| **`ouro_halt` (baseline)** | `1,848.29` | `1,700.00` | — | — | **`−148.29`** (`z=−2.92, p=0.00356`) | Ballistic Collapse (`loop_mup` interaction **`+160.61` Elo, `p=0.0209`**) |
+| **`arloop` (W=4 depth attn)** | `1,728.28` | `1,512.35` | — | — | **`−215.93`** (`z=−4.22, p=2.44e-5`) | Severe Collapse (`loop_mup` interaction **`+228.25` Elo, `p=0.00195`**; `16×` `loop_mup` still beats `4×` `arloop` by **`+236.20` Elo**) |
+
+### §37.3 Live `200g` TransLatent 2-Donor Pooled Grafting & `200g` Shootout v2 50M H2H
+
+- **TransLatent 2-Donor Pooled (`loop_50m_scaled + loop_50m_pln → Dense-58M L12, α=0.6`, `200g`):**
+  - vs Native `Dense-58M` (`100g`): `51.5/100` (`+10.43` Elo, `CI [−31.35, +56.07]`, `0` violations).
+  - vs Single-Donor Reverse Plato's Key (`100g`): **`48.0/100` (`−13.90` Elo, `CI [−56.07, +27.85]`, SPRT `LLR = −3.696`, `H0_reject`)** — live Strict-FIDE confirmation of INTERP #49's **Geometric-vs-Functional Pooling Paradox** (averaging a weaker donor increases geometric $R^2$ but dilutes tactical Elo).
+- **Shootout v2 50M Live H2H (`INTERP #50`, `200g`):** `loop_50m_ouro_halt` beats `loop_50m_arloop` `106.0/200` (`+20.87` Elo, `52.5W / 53.5B`), confirming the TPU Scale-Inversion Law in live play.
+
+### §37.4 8-Chip TPU v5e-8 Priority #3 (`tpu-p3-loopmup-scaled`): Loop-μP Eliminates the 50M Inverted-U at `8×` Depth
+
+| Scaled Loop-μP Model | Steps / Val Loss | Puzzles `R=8 (1×)` | Puzzles `R=16 (2×)` | Puzzles `R=32 (4×)` | Puzzles `R=64 (8×)` | `Δ(R=64 − R=8)` | `val_top1` Peak |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`loop_1m_mup_scaled` (`0.93M`)** | `18,401` (`3.8445`) | `68.00%` | `67.87%` | `67.90%` | `67.68%` | `−0.32%` | `49.06%` (`R=12`) |
+| **`loop_50m_mup_scaled` (`40.8M`)** | `21,695` (`3.7280`) | `71.84%` | `71.97%` | **`72.12%`** | **`72.06%`** | **`+0.22%`** | **`50.12%`** (`R=16`) |

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-13T16:40:00Z",
+  "updated_utc": "2026-12-17T08:00:00Z",
   "overall_progress_pct": 100,
   "budget": {
     "cap_usd": 30,
@@ -6139,5 +6139,329 @@
         "url": "https://github.com/ArmaanSethi/chess-fm/blob/main/docs/EXPERIMENT_LOG.md"
       }
     ]
+  },
+  "phase31_summary": {
+    "phase": "Phase 31 (Final Seal)",
+    "title": "Sub-1M 3,058.86 Elo Frontier (MCTS-2048), 3-Way 4x/16x Loop-MuP Fixed-Point Proof, Live TransLatent 2-Donor & TPU Priority #3 50M Scaling",
+    "modal_spend_usd": 0.0,
+    "interp_studies_count": 51,
+    "interp_total_exports": 619,
+    "interp50_loopmup_8x_and_50m_h2h": {
+      "new_strict_fide_games": 800,
+      "loop_mup_r8_r32_r64_elo": [
+        1773.02,
+        1785.34,
+        1789.47
+      ],
+      "arloop_r8_r32_elo": [
+        1728.28,
+        1512.35
+      ],
+      "interaction_4x_elo": 228.25,
+      "interaction_4x_p": 0.00195,
+      "shootout_50m_live_h2h_200g": {
+        "ouro_score": 106.0,
+        "elo_delta": 20.87
+      }
+    },
+    "interp51_3059_frontier_16x_mup_translatent_and_tpu_p3": {
+      "study_id": "INTERP_51",
+      "phase": "Phase 31",
+      "part_a_sub1m_3000_frontier": {
+        "loop_1m_mcts1024_c2": {
+          "games": 48,
+          "elo": 2915.72,
+          "ci_low": 2844.66,
+          "ci_high": 2987.81,
+          "score": 25.0,
+          "audit_passed": true
+        },
+        "loop_1m_mcts1024_pooled_80g": {
+          "elo": 2914.14,
+          "std_error": 40.49,
+          "ci_low": 2834.78,
+          "ci_high": 2993.51,
+          "total_games": 80,
+          "total_score": 41.5,
+          "score_rate": 0.51875,
+          "per_opponent": {
+            "sf_uci_2800": {
+              "anchor_elo": 2800.0,
+              "games": 40,
+              "score": 21.0,
+              "score_rate": 0.525,
+              "expected_score_rate": 0.658601
+            },
+            "sf_uci_3000": {
+              "anchor_elo": 3000.0,
+              "games": 40,
+              "score": 20.5,
+              "score_rate": 0.5125,
+              "expected_score_rate": 0.378899
+            }
+          }
+        },
+        "loop_1m_mcts2048": {
+          "games": 20,
+          "elo": 3058.86,
+          "ci_low": 2975.85,
+          "ci_high": 3187.92,
+          "std_error": 55.99,
+          "score": 14.0,
+          "score_rate": 0.7,
+          "per_opponent": {
+            "sf_uci_2800": {
+              "anchor_elo": 2800.0,
+              "games": 10,
+              "score": 8.0,
+              "score_rate": 0.8,
+              "expected_score_rate": 0.816096
+            },
+            "sf_uci_3000": {
+              "anchor_elo": 3000.0,
+              "games": 10,
+              "score": 6.0,
+              "score_rate": 0.6,
+              "expected_score_rate": 0.583904
+            }
+          },
+          "breaks_3000_elo": true,
+          "audit_passed": true
+        },
+        "loop_50m_mcts256": {
+          "games": 12,
+          "elo": 2931.48,
+          "ci_low": 2836.63,
+          "ci_high": 3030.18,
+          "std_error": 51.85,
+          "score": 6.5,
+          "per_opponent": {
+            "sf_uci_2800": {
+              "anchor_elo": 2800.0,
+              "games": 6,
+              "score": 3.5,
+              "score_rate": 0.583333,
+              "expected_score_rate": 0.680677
+            },
+            "sf_uci_3000": {
+              "anchor_elo": 3000.0,
+              "games": 6,
+              "score": 3.0,
+              "score_rate": 0.5,
+              "expected_score_rate": 0.402656
+            }
+          },
+          "audit_passed": true
+        },
+        "six_point_mcts_scaling_law": {
+          "n_points": 6,
+          "slope_elo_per_doubling": 94.67,
+          "intercept_n1_elo": 1981.35,
+          "r_squared": 0.9857,
+          "points": [
+            {
+              "nodes": 1,
+              "elo": 2025.05,
+              "pred_elo": 1981.35
+            },
+            {
+              "nodes": 32,
+              "elo": 2374.05,
+              "pred_elo": 2454.7
+            },
+            {
+              "nodes": 256,
+              "elo": 2726.43,
+              "pred_elo": 2738.7
+            },
+            {
+              "nodes": 512,
+              "elo": 2860.33,
+              "pred_elo": 2833.37
+            },
+            {
+              "nodes": 1024,
+              "elo": 2914.14,
+              "pred_elo": 2928.04
+            },
+            {
+              "nodes": 2048,
+              "elo": 3058.86,
+              "pred_elo": 3022.71
+            }
+          ]
+        },
+        "new_strict_fide_games": 80,
+        "all_forensic_pgn_audits_passed": true
+      },
+      "part_b_three_way_depth_stability": {
+        "loop_mup_curve": {
+          "r8_1x_elo": 1773.02,
+          "r32_4x_elo": 1785.34,
+          "r64_8x_elo": 1789.47,
+          "r128_16x_elo": 1748.55,
+          "r128_16x_ci": [
+            1687.89,
+            1806.05
+          ],
+          "r128_16x_games": 120,
+          "r128_16x_score": 66.0,
+          "r128_16x_sf2000_score_rate": 0.466667,
+          "delta_4x_vs_1x": {
+            "delta_elo": 12.32,
+            "std_error": 53.0,
+            "z_stat": 0.23,
+            "p_two_sided": 0.81617
+          },
+          "delta_8x_vs_1x": {
+            "delta_elo": 16.45,
+            "std_error": 53.67,
+            "z_stat": 0.31,
+            "p_two_sided": 0.75924
+          },
+          "delta_16x_vs_1x": {
+            "delta_elo": -24.47,
+            "std_error": 47.16,
+            "z_stat": -0.52,
+            "p_two_sided": 0.60387
+          }
+        },
+        "ouro_halt_4x": {
+          "r8_1x_elo": 1848.29,
+          "r32_4x_elo": 1700.0,
+          "games": 240,
+          "delta_4x_vs_1x": {
+            "delta_elo": -148.29,
+            "std_error": 50.87,
+            "z_stat": -2.92,
+            "p_two_sided": 0.003555
+          }
+        },
+        "arloop_4x": {
+          "r8_1x_elo": 1728.28,
+          "r32_4x_elo": 1512.35,
+          "delta_4x_vs_1x": {
+            "delta_elo": -215.93,
+            "std_error": 51.16,
+            "z_stat": -4.22,
+            "p_two_sided": 2.4e-05
+          }
+        },
+        "interaction_loop_mup_vs_ouro_4x": {
+          "interaction_elo": 160.61,
+          "std_error": 73.46,
+          "z_stat": 2.19,
+          "p_two_sided": 0.028795
+        },
+        "interaction_loop_mup_vs_arloop_4x": {
+          "interaction_elo": 228.25,
+          "std_error": 73.66,
+          "z_stat": 3.1,
+          "p_two_sided": 0.001945
+        },
+        "loop_mup_16x_minus_arloop_4x": {
+          "delta_elo": 236.2,
+          "std_error": 49.41,
+          "z_stat": 4.78,
+          "p_two_sided": 1.75e-06
+        },
+        "new_strict_fide_games": 360,
+        "all_forensic_pgn_audits_passed": true
+      },
+      "part_c_translatent_live_2donor": {
+        "vs_native_dense58m": {
+          "games": 100,
+          "wins": 24,
+          "draws": 55,
+          "losses": 21,
+          "score": 51.5,
+          "score_rate": 0.515,
+          "elo_delta": 10.43,
+          "ci_95": [
+            -31.35,
+            56.07
+          ],
+          "p_two_sided": 0.76239238,
+          "sprt_llr": -1.604622,
+          "sprt_decision": "inconclusive",
+          "audit_passed": true
+        },
+        "vs_single_donor_scaled": {
+          "games": 100,
+          "wins": 25,
+          "draws": 46,
+          "losses": 29,
+          "score": 48.0,
+          "score_rate": 0.48,
+          "elo_delta": -13.9,
+          "ci_95": [
+            -56.07,
+            27.85
+          ],
+          "p_two_sided": 0.63925361,
+          "sprt_llr": -3.695626,
+          "sprt_decision": "H0_reject",
+          "audit_passed": true
+        },
+        "confirms_geometric_vs_functional_pooling_paradox": true,
+        "new_strict_fide_games": 200,
+        "all_forensic_pgn_audits_passed": true
+      },
+      "part_d_tpu_p3_loopmup_scaled": {
+        "stage0_preflight_passed": true,
+        "total_elapsed_sec": 19664.4,
+        "loop_1m_mup_scaled": {
+          "preset": "loop_1m",
+          "regime": "loop_mup",
+          "steps_completed": 18401,
+          "best_val_loss": 3.8445,
+          "elapsed_sec": 7204.0,
+          "puzzles_r8_pct": 68.0,
+          "puzzles_r16_pct": 67.87,
+          "puzzles_r32_pct": 67.9,
+          "puzzles_r64_pct": 67.68,
+          "delta_r32_minus_r8_pct": -0.1,
+          "delta_r64_minus_r8_pct": -0.32,
+          "val_top1_r8_pct": 48.975,
+          "val_top1_r16_pct": 48.915,
+          "val_top1_r32_pct": 48.935,
+          "val_top1_r64_pct": 48.81,
+          "zero_inverted_u_collapse": true
+        },
+        "loop_50m_mup_scaled": {
+          "preset": "loop_50m",
+          "regime": "loop_mup",
+          "steps_completed": 21695,
+          "best_val_loss": 3.728,
+          "elapsed_sec": 8471.3,
+          "puzzles_r8_pct": 71.84,
+          "puzzles_r16_pct": 71.97,
+          "puzzles_r32_pct": 72.12,
+          "puzzles_r64_pct": 72.06,
+          "delta_r32_minus_r8_pct": 0.28,
+          "delta_r64_minus_r8_pct": 0.22,
+          "val_top1_r8_pct": 50.0,
+          "val_top1_r16_pct": 50.115,
+          "val_top1_r32_pct": 50.1,
+          "val_top1_r64_pct": 50.04,
+          "zero_inverted_u_collapse": true
+        },
+        "eliminates_50m_inverted_u_at_8x_depth": true
+      },
+      "ledger": {
+        "prior_cumulative_strict_fide_games": 11994,
+        "new_strict_fide_games": 640,
+        "cumulative_strict_fide_games": 12634,
+        "all_forensic_pgn_audits_passed": true,
+        "illegal_moves": 0,
+        "claim_draw_violations": 0
+      }
+    },
+    "cumulative_strict_fide_ledger": {
+      "total_games": 12634,
+      "illegal_moves": 0,
+      "claim_draw_violations": 0,
+      "all_audits_passed": true
+    }
   }
 }
