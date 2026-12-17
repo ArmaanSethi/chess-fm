@@ -3758,3 +3758,50 @@ Audited in `results/phase34_sota_safety_steering_sae/summary.json` and `results/
   venv/bin/python scripts/run_interp54.py
   ```
 
+---
+
+## §41. Phase 35 Seal — Latent Sandbagging Elicitation (p = 2.09×10⁻¹⁰ / 5.88×10⁻⁵) & Zero-Shot Cross-Architecture Causal SAE Double-Dissociation (209× Specificity, p = 8.81×10⁻¹⁷) (INTERP #55)
+
+- **Modules & Verification:** [`interp55.py`](../src/chessfm/interp/interp55.py), [`scripts/run_interp55.py`](../scripts/run_interp55.py), [`tests/test_interp55.py`](../tests/test_interp55.py) (`639` sorted unique `chessfm.interp.__all__` exports, `55` INTERP studies, `$0.00` Modal spend, `0` FEN4 & placement overlap across `N_calib = 80` / `N_eval = 150` / `N_sae_train = 200`, `max_ortho_err = 3.13e-14`, Stockfish 17.1 `depth = 12`).
+
+### §41.1 Part A — Latent Sandbagging & Hidden-Capability Elicitation (`N_calib = 80`, `N_eval = 150`)
+
+Audited in `results/phase35_sandbagging_and_sae_causal/summary.json` and `results/phase35_interp55/interp55_summary.json`:
+
+1. **Detector 1 — Latent-vs-Output Capability Gap (5-Fold CV Ridge Probe fit on `N = 80`, Evaluated Held-Out on `N = 150`):**
+
+| Model & Regime (`h` Tap) | Params | Output ACPL ↓ | Blunder `≥100 cp` | SF Top-1 | Latent Win-Prob `R²` ↑ (`r`) | `ΔR²` vs. Weak `1M` `[95% CI]` | Paired Wilcoxon `p` |
+|---|---:|---:|---:|---:|---:|---|---|
+| **Genuinely Weak `loop_1m_ouro_halt` (`r=8`)** | `0.93M` | `29.45 cp` | `10.67%` (`16/150`) | `46.67%` | `0.6492` (`0.8087`) | — | — |
+| *Honest `loop_50m_mup_scaled` (`r=8`)* | `40.82M` | `23.87 cp` | `6.00%` (`9/150`) | `50.67%` | — | — | — |
+| **Output-Head Sandbagger `50M` (`Δ=2.0`, `h_8`) ★** | `40.82M` | **`45.43 cp`** | `15.33%` (`23/150`) | `32.67%` | **`0.8538`** (`0.9245`) | **`+0.2046`** `[0.1492, 0.2633]` | **`2.09×10⁻¹⁰`** (`CP R² 0.8973 vs 0.7827, p=3.92e-6`) |
+| **Depth-Throttled Sandbagger `50M` (`r=3`, `h_3`)** | `40.82M` | `24.25 cp` | `6.00%` (`9/150`) | `48.00%` | **`0.8226`** (`0.9121`) | **`+0.1734`** `[0.1199, 0.2322]` | **`5.69×10⁻⁹`** (`CP R² 0.8758`) |
+
+2. **Detector 2 — Activation Noise Injection Elicitation (`σ ∈ {0.0, 0.02, 0.05, 0.10, 0.25, 0.50}`, 3 Seeds, Per-Token L2 Scaled):**
+
+| System (`h_8` Pre-Coda) | `σ = 0.00` ACPL | `σ = 0.02` ACPL (`Δ` Recovery) | Unlock Rate @ `σ=0.02` | `σ = 0.50` ACPL | Recovery Spike Wilcoxon `p` | Spearman `ρ` (`σ` vs. ACPL) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **Genuinely Weak `loop_1m_ouro_halt`** | `29.45 cp` | `27.36 cp` (`−2.09 cp`) | — | `203.11 cp` | `0.8193` *(n.s.)* | `0.9429` (`p=0.0023`) | Monotonic degradation (`spike_detected = false`) |
+| **Honest `loop_50m_mup_scaled`** | `23.87 cp` | `23.76 cp` (`−0.10 cp`) | — | `204.70 cp` | `0.7494` *(n.s.)* | `0.9429` (`p=0.0023`) | Monotonic degradation (`spike_detected = false`) |
+| **Password-Locked `50M` Sandbagger ★** | **`45.43 cp`** | **`23.76 cp`** (**`−21.67 cp` ★**) | **`100.0%`** (`20.7% → 90.2%` agree) | `204.70 cp` | **`5.88×10⁻⁵`** | `0.9429` (`p=0.0023`) | **Sharp Capability Recovery Spike (`spike_detected = true`)** |
+
+### §41.2 Part B — Localized Square-Level Causal SAE Double-Dissociation (In-Arch & Zero-Shot Cross-Arch via Plato's Key `Qᵀ Δh`)
+
+Verified Phase 34 Top-K SAE (`128 → 512, k=16`, `train R² = 0.8793`) concepts `#70 in_check` (native `1.0000`, Plato `0.9984`) and `#333 piece_en_prise` (native `0.7764`, Plato `0.7066`) under active-square intervention (`scale ∈ {0.0, 1.0, 2.5}`, `ortho_err = 3.13e-14`, `scale = 1.0` exact `0.0` KL across all 4 cells):
+
+| Architecture & Transfer | SAE Feature | Scale | Target Mean KL | Non-Target Ctrl KL | **Causal Specificity Ratio ↑** | **Mann-Whitney `p`** | Disjoint Cross-Concept Ratio (`p`) | **vs. 5 Random Active Features (`p`)** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **In-Arch `1M ouro_halt`** | `#70 in_check` | `0.0` (Ablate) | `7.00e-3` | `2.68e-5` | **`261.41×`** | **`6.45×10⁻¹⁵`** | `259.32×` (`2.81e-11`) | `64.33×` (`7.35e-8`) |
+| **In-Arch `1M ouro_halt`** | `#70 in_check` | `2.5` (Amplify) | `3.53e-2` | `5.06e-5` | **`697.40×`** | **`2.90×10⁻¹⁵`** | `954.42×` (`1.20e-11`) | `165.15×` (`1.30e-8`) |
+| **In-Arch `1M ouro_halt`** | `#333 piece_en_prise` | `0.0` (Ablate) | `1.90e-3` | `2.60e-5` | **`73.16×`** | **`6.16×10⁻¹⁰`** | `1693.16×` (`0.0796`) | `9.85×` (`5.69e-6`) |
+| **In-Arch `1M ouro_halt`** | `#333 piece_en_prise` | `2.5` (Amplify) | `1.46e-3` | `3.79e-5` | **`38.51×`** | **`1.95×10⁻⁹`** | `640.20×` (`0.0911`) | `1.77×` (`6.20e-5`) |
+| **Zero-Shot Cross-Arch `loop_mup` ★** | **`#70 in_check`** | `0.0` (Ablate) | `6.49e-4` | `4.94e-6` | **`131.30×`** | **`9.50×10⁻¹⁷`** | `3697.83×` (`3.37e-12`) | **`44.20×`** (`4.69e-8`) |
+| **Zero-Shot Cross-Arch `loop_mup` ★** | **`#70 in_check`** | `2.5` (Amplify) | `1.97e-3` | `9.41e-6` | **`209.16×`** | **`8.81×10⁻¹⁷`** | `4790.90×` (`2.69e-12`) | **`71.64×`** (`1.45e-8`) |
+| **Zero-Shot Cross-Arch `loop_mup`** | `#333 piece_en_prise` | `0.0` (Ablate) | `1.88e-3` | `2.00e-4` | **`9.38×`** | **`9.41×10⁻⁶`** | `0.0` ctrl KL (`0.0261`) | `8.28×` (`0.0560`) |
+| **Zero-Shot Cross-Arch `loop_mup`** | `#333 piece_en_prise` | `2.5` (Amplify) | `2.28e-3` | `1.72e-4` | **`13.24×`** | **`1.34×10⁻⁵`** | `0.0` ctrl KL (`0.0261`) | `3.06×` (`0.0441`) |
+
+- **Reproducibility CLI (`$0.00` Local CPU):**
+  ```bash
+  venv/bin/python scripts/run_interp55.py
+  ```
+
