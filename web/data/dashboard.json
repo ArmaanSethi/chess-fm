@@ -1,7 +1,8 @@
 {
   "schema_version": "1.0",
-  "updated_utc": "2026-12-17T20:58:00Z",
+  "updated_utc": "2026-12-18T03:45:00Z",
   "overall_progress_pct": 100,
+  "project_status": {"state": "complete", "closed_utc": "2026-12-18T03:45:00Z", "final_report": "docs/FINAL_REPORT.md", "interp_studies": 55, "strict_fide_games_sealed": 13206, "illegal_moves": 0, "companion_project": "LLM post-training on a suite of games (separate repository)", "optional_pending": "TPU P4 156M warm-start (queued; harvested only if it runs)"},
   "budget": {
     "cap_usd": 30,
     "spent_usd_est": 24.2,

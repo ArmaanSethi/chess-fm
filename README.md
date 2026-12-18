@@ -7,6 +7,18 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Stack](https://img.shields.io/badge/Stack-JAX%2FFlax%20TPU%20%7C%20PyTorch%20%7C%20WebGPU%20ONNX-blue)
 
+## TL;DR — Final Results (project complete)
+
+**One project, two halves.** **Part A (v1):** real LLM post-training (`Qwen3-4B` SFT → GRPO/DAPO) plus a verifier-grounded AI chess tutor. **Part B (v2, LoopChess):** small chess transformers pre-trained from scratch, including *looped* models that think silently by repeating one block, studied with mechanistic interpretability and latent safety. Full plain-English write-up: **[docs/FINAL_REPORT.md](docs/FINAL_REPORT.md)**.
+
+- **Post-training lessons (Part A):** caught RL reward hacking (naive reward → 60% a-pawn pushes; fixed with an anti-hack reward), measured that RL *sharpens* rather than explores (`pass@8` 43.5% → 34.0%), exposed a +231 Elo eval mirage from repetition draws, and showed a 4B tutor beating its 26B teacher (92.0% vs 88.7% all-clean).
+- **Tiny model, strong play:** a **0.93M-parameter (3.7 MB)** looped model reaches **~3,000 Elo** with MCTS (3,016 pooled over 60 games vs Stockfish 17.1) and **2,031 Elo with zero search**.
+- **Loop-μP:** a contractive update rule that lets silent latent reasoning run **32× deeper than training with no degradation**. Standard looped models lose 148–216 Elo at just 4× depth.
+- **Plato's Key:** one closed-form rotation (no backprop) aligns hidden states across architectures and a 44× scale gap (CKA up to 0.987), so thoughts can be grafted live (+33.7 Elo, p = 0.026).
+- **Latent safety:** a 44× smaller model flags a big model's blunders (AUROC 0.77); a **safety SAE transfers zero-shot across architectures** (`in_check` AUROC 0.998, causal surgery 209× specific); and a **sandbagging model organism is caught** by probes (p = 2e-10) and by noise injection (p = 6e-5).
+- **Rigor:** 55 interpretability studies, **13,206 audited strict-FIDE games** (0 illegal moves), \$0 compute (free Kaggle TPU/CPU).
+- **Companion project:** LLM *post-training* (SFT / RFT / DPO / GRPO on games) is continued in a separate repository.
+
 ---
 
 ## Overview
