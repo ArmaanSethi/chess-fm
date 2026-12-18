@@ -972,11 +972,14 @@ class TestSelectiveMixedPrecisionAndORTBackend:
                 _tiny_loop_model(), tmp_path, num_loops=2, is_looped=True, fens=[]
             )
 
-        with pytest.raises(ValueError, match="num_loops must be >= 1"):
-            ORTInferenceBackend(tmp_path, num_loops=0)
+        import importlib.util
 
-        with pytest.raises(FileNotFoundError, match="Missing required split ONNX graph"):
-            ORTInferenceBackend(tmp_path, num_loops=2)
+        if importlib.util.find_spec("onnxruntime") is not None:
+            with pytest.raises(ValueError, match="num_loops must be >= 1"):
+                ORTInferenceBackend(tmp_path, num_loops=0)
+
+            with pytest.raises(FileNotFoundError, match="Missing required split ONNX graph"):
+                ORTInferenceBackend(tmp_path, num_loops=2)
 
         parsed = export_mod.parse_args(
             [
