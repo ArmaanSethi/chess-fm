@@ -860,6 +860,9 @@ def verify_onnx_ort_parity(
     ``max_wdl_diff``, ``max_halt_diff`` (when applicable), legacy ``policy_kl``
     and ``max_abs_diff`` keys, and ``passed``.
     """
+    if fens is not None and len(fens) == 0:
+        raise ValueError("fens must be non-empty when provided.")
+
     try:
         import onnxruntime as ort
     except ImportError:

@@ -941,6 +941,7 @@ class TestPackLichessShardsAndKaggleDataDir:
         assert "--checkpoint-path" in cmd
 
     def test_modal_pack_shards_cmd_builder(self) -> None:
+        pytest.importorskip("modal")
         modal_mod = _load_script_module(
             "modal_train_pack", REPO_ROOT / "scripts" / "modal_train.py"
         )
@@ -1513,6 +1514,7 @@ class TestPackLichessShardsAndKaggleDataDir:
         import pyarrow as pa
         import pyarrow.parquet as pq
 
+        pytest.importorskip("modal")
         pack_mod = _load_script_module("pack_lichess_shards_resume_test", "pack_lichess_shards.py")
         modal_mod = _load_script_module("modal_train_resume_test", "modal_train.py")
 
@@ -1743,6 +1745,7 @@ class TestStageDEnhancements:
     def test_modal_v2_eval_batch_and_gcp_script_dry_run(self) -> None:
         import subprocess
 
+        pytest.importorskip("modal")
         modal_mod = _load_script_module("modal_train_stage_d_test", "modal_train.py")
         assert "v2-eval-batch" in modal_mod.VALID_TASKS
 

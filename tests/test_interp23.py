@@ -410,6 +410,12 @@ def test_validate_traceability_manifest_on_disk_pass_and_failure_modes(tmp_path:
     assert bad_rep["error_count"] >= 12
 
 
+@pytest.mark.skipif(
+    not (
+        REPO_ROOT / "results" / "phase15_interp18" / "interp18a_bench200_platonic_nodes1.json"
+    ).is_file(),
+    reason="Requires local gitignored results/ artifacts (not tracked in CI)",
+)
 def test_end_to_end_repo_ingestion_traceability_and_summary() -> None:
     rows, loc_synth = extract_harmonized_rows_from_repo(REPO_ROOT)
     assert len(rows) == 16

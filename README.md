@@ -25,7 +25,7 @@
 
 > **Interactive LoopChess Browser Lab (v2):** [**ArmaanSethi.github.io/chess-fm/loopchess.html**](https://ArmaanSethi.github.io/chess-fm/loopchess.html) ([`web/loopchess.html`](web/loopchess.html)) · **Interactive Visual Blog (v1):** [ArmaanSethi.github.io/chess-fm/blog.html](https://ArmaanSethi.github.io/chess-fm/blog.html) ([GitHub Edition](docs/BLOG_POST.md)) · **Live Browser Coach:** [ArmaanSethi.github.io/chess-fm](https://ArmaanSethi.github.io/chess-fm/) · **Benchmarks Dashboard:** [dashboard.html](https://ArmaanSethi.github.io/chess-fm/dashboard.html)
 
-ChessFM spans two open-source generations, both verified end-to-end in CI (**1,481 passing Python tests, 95.46% coverage, 72/72 JS tests**, MIT license — full reproducible tables in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+ChessFM spans two open-source generations, both verified end-to-end in CI (**1,619+ passing Python tests, 95.06% coverage, 72/72 JS tests**, MIT license — full plain-English close-out in [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) and complete reproducible tables in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
 
 ### ChessFM v2 — Chess-Native Dense & Looped Transformers (Trained, Search-Scaled & Mechanistically Audited)
 
