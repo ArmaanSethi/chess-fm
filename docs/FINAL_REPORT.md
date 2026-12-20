@@ -45,9 +45,16 @@ Chess makes all three measurable exactly. Every move is checked by Stockfish 17.
 
 ## Top findings (plain English)
 
-### 1. A 3.7 MB model plays at ~3,000 Elo with search ([§37–§39](BENCHMARKS.md))
-`loop_1m_scaled_pln` (0.93M parameters) scales log-linearly with MCTS nodes: `N=1 2,025 → MCTS-32 2,374 → MCTS-256 2,726 → MCTS-1024 2,912`, which is about **94 Elo per doubling (R² = 0.986)**. At `MCTS-2048`, three independent 20-game chunks give a pooled **3,016 Elo** (60 games, 63.3% vs SF-3000).
-*Caveat:* the search-heavy numbers rest on small samples (20–60 games), and they measure *search*, not silent reasoning. The zero-search numbers in #2 are the main scientific claim.
+### Test-Time Compute Framing: Internal Latent Loops (`R`) vs. External Search (`N`)
+Pure zero-search inference (`N = 1`) is the primary scientific claim of ChessFM v2: a looped transformer amortizes sequential reasoning into its forward pass (`40.8M` `loop_50m_scaled` at `2,472.56 [2416.70, 2526.32]` vs. `58.2M` `Dense-58M` at `2,335.86 [2279.39, 2394.43]`, **`+136.70 Elo`**, `SE = 40.60, z = 3.37, p = 0.00076` across 400 Stockfish 17.1 games; `Loop-μP` holds flat from `R = 8` at `1,773.02` to `R = 32` at `1,785.34`, `R = 64` at `1,789.47`, and `R = 128` at `1,748.55`, `p = 0.604` across 960 games).
+
+Rather than presenting MCTS as a legacy chess-engine feature, we use MCTS as the **explicit external test-time compute control** — measuring the exact boundary between amortized internal depth and explicit tree search (cf. [Eric Jang on Dwarkesh Patel, May 2026](https://www.dwarkesh.com/p/eric-jang), referencing Andy Jones's *Scaling Laws for Board Games*):
+- **Amortization vs. Search Substitution (`40.8M` Looped vs. `58.2M` Dense):** The looped model's `+136.70 Elo` zero-search advantage (`N = 1`) narrows to **`+38.37 Elo [+5.21, +72.25]`** at `MCTS-32` (`111.0/200`, `55.5%`, `p_two = 0.0386`) and reaches statistical parity at `MCTS-128` (`2,752.07` vs. `2,803.91`, `-51.84 Elo`, `p = 0.446` across 40 games), quantifying where explicit tree search begins to substitute for amortized internal depth.
+- **External Test-Time Compute Baseline (`0.93M` / `3.7 MB` `loop_1m_scaled_pln`):** Under pure external search scaling, strength rises monotonically from `2,025.05` (`N = 1`) → `2,374.05` (`MCTS-32`) → `2,726.43` (`MCTS-256`) → `2,860.33` (`MCTS-512`) → `2,914.14` (`MCTS-1024`) → `3,058.86 [2975.85, 3187.92]` (`MCTS-2048`, 20 games), following a 6-point log-linear fit of **`94.67 Elo` per doubling of search budget (`R² = 0.9857`)**.
+
+### 1. External search scaling baseline: a 3.7 MB model reaches ~3,000 Elo ([§37–§39](BENCHMARKS.md))
+`loop_1m_scaled_pln` (0.93M parameters) scales log-linearly with MCTS nodes: `N=1 2,025 → MCTS-32 2,374 → MCTS-256 2,726 → MCTS-1024 2,912`, about **94.7 Elo per doubling (R² = 0.986)**. At `MCTS-2048`, three independent 20-game chunks give a pooled **3,016 Elo** (60 games, 63.3% vs SF-3000).
+*Caveat:* the search-heavy numbers rest on small samples (20–60 games), and serve as the external test-time compute control rather than a claim about zero-search silent reasoning. The zero-search numbers above and in #2 are the main scientific claim.
 
 ### 2. Loop-μP: latent reasoning that doesn't collapse at 32× depth ([§37, §39](BENCHMARKS.md))
 Standard looped models get **worse** when they run more loops than they were trained on. At 4× depth, `ouro_halt` drops **−148 Elo** (p = 0.0036) and `arloop` drops **−216 Elo** (p = 2.4e-5). Our `loop_mup` update rule, `h ← h + (1/R)(core(h) − h)`, is a contractive fixed-point map. It holds flat out to **32× its training depth** (`R=256`: +12 Elo vs `R=8`, p = 0.78), so at 8× *deeper* it beats `arloop` running at 4× depth by **+273 Elo (z = 5.83)**. This was confirmed at 50M scale on TPU (the inverted-U depth curve disappears).
