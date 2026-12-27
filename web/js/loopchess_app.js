@@ -1294,7 +1294,7 @@ function bootBrowserApp() {
       const regimeStr = modelMeta?.horizon_sampling === 'pln' ? 'PLN R\u2208[4..16]' : 'Ouro Halting';
       $('kpi-model-sub').textContent = `${metricStr} \u00b7 ${regimeStr}`;
       $('kpi-latency-val').textContent = 'Precomputed Real Weights';
-      $('kpi-latency-sub').textContent = 'Zero download \u00b7 Load local .onnx below for live play';
+      $('kpi-latency-sub').textContent = 'Zero download \u00b7 Or load 0.988 MiB hosted ONNX for live play';
       offlineCue?.classList.remove('hidden');
     }
   }
@@ -1613,7 +1613,7 @@ function bootBrowserApp() {
     }
     if (hintBox && selected?.exportHint) {
       const lead = selected.publicHosted
-        ? `Hosted live at <strong>${escapeHtml(selected.baseUrl)}</strong> (${selected.sizeHint}, ${selected.effective_layers_at_r8} eff. layers @ R=8): click <em>Load Remote ONNX</em> above, or re-export locally:`
+        ? `Hosted live at <strong>${escapeHtml(selected.baseUrl)}</strong> (${selected.sizeHint}, ${selected.effective_layers_at_r8} eff. layers @ R=8): click <em>Load Hosted / Remote URL</em> below, or re-export locally:`
         : `Export <strong>${escapeHtml(selected.label)}</strong> locally (${selected.effective_layers_at_r8} eff. layers @ R=8), then load via <em>Load Local .onnx Folder / Files</em>:`;
       hintBox.innerHTML = `<span>${lead}</span><code>${escapeHtml(selected.exportHint)}</code>`;
     }
@@ -1784,6 +1784,16 @@ function bootBrowserApp() {
       toggleLoopAnimation();
     });
 
+    $('cue-load-hosted-btn')?.addEventListener('click', () => {
+      const hostedPreset = MODEL_PRESETS.find((p) => p.publicHosted && p.baseUrl);
+      if (hostedPreset) {
+        state.selectedPresetId = hostedPreset.id;
+        if ($('hf-url-input')) $('hf-url-input').value = hostedPreset.baseUrl;
+        renderPresetCards();
+      }
+      openModelDrawerTab('url');
+      $('hf-load-btn')?.click();
+    });
     $('cue-load-local-btn')?.addEventListener('click', () => openModelDrawerTab('local'));
     $('cue-browse-demos-btn')?.addEventListener('click', () => openModelDrawerTab('demos'));
     $('fallback-open-local-btn')?.addEventListener('click', () => openModelDrawerTab('local'));

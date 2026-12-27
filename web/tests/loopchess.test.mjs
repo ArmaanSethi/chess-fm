@@ -888,11 +888,16 @@ test('formatSquareAriaLabel and loopchess.html/css provide full ARIA, keyboard n
   assert.ok(loopchessHtml.includes('./loopchess.css'));
   assert.ok(loopchessHtml.includes('./js/loopchess_app.js'));
 
-  // Onboarding strip, upfront offline Play-vs cue, privacy-safe remote tab, folder picker, ARIA grid
+  // Onboarding strip, upfront offline Play-vs cue, 1-click hosted 1M loader, folder picker, ARIA grid
   assert.ok(loopchessHtml.includes('class="onboarding-strip"'));
   assert.ok(loopchessHtml.includes('id="onboarding-watch-btn"'));
   assert.ok(loopchessHtml.includes('id="play-vs-offline-cue"'));
-  assert.ok(loopchessHtml.includes('Optional Remote ONNX URL (public HF / CDN)'));
+  assert.ok(loopchessHtml.includes('id="cue-load-hosted-btn"'));
+  assert.ok(loopchessHtml.includes('Hosted LoopChess-1M (0.988 MiB) / Remote URL'));
+  assert.ok(loopchessHtml.includes('Load Hosted / Remote URL'));
+  assert.ok(loopchessHtml.includes('inputmode="url"'));
+  assert.ok(!loopchessHtml.includes('Zero weights in git'));
+  assert.ok(!loopchessHtml.includes('Hosted ChessFM v2 weights remain'));
   assert.ok(loopchessHtml.includes('id="local-folder-input"'));
   assert.ok(loopchessHtml.includes('role="grid"'));
   assert.ok(loopchessHtml.includes('52 effective layers'));

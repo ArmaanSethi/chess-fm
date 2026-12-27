@@ -129,9 +129,10 @@
           </div>
           <div id="play-vs-offline-cue" class="play-vs-offline-cue" role="note">
             <span>
-              <strong>Offline Demo Mode:</strong> Exploring 6 verified trajectories across <code>LoopChess-50M</code>, <code>LoopChess-50M-PLN</code>, and <code>LoopChess-1M</code>. Load a local <code>.onnx</code> bundle to play arbitrary positions live.
+              <strong>Offline Demo Mode:</strong> Exploring 6 verified trajectories across <code>LoopChess-50M</code>, <code>LoopChess-50M-PLN</code>, and <code>LoopChess-1M</code>. Load the hosted <code>0.988 MiB</code> <code>LoopChess-1M</code> ONNX bundle or a local folder to play any FEN live.
             </span>
             <div class="cue-actions">
+              <button id="cue-load-hosted-btn" class="btn btn-xs btn-primary" type="button">Load Hosted 1M (0.988 MiB)</button>
               <button id="cue-load-local-btn" class="btn btn-xs btn-green" type="button">Load Local .onnx</button>
               <button id="cue-browse-demos-btn" class="btn btn-xs btn-ghost" type="button">Replay Demos</button>
             </div>
@@ -309,7 +310,7 @@
         <section id="model-source-card" class="card" aria-label="Model source and curated demos">
           <div class="card-head-row">
             <h2 class="card-title">Model Source &amp; Real-Weight Demos</h2>
-            <span class="muted-text" style="margin: 0">Zero weights in git &middot; IndexedDB cached</span>
+            <span class="muted-text" style="margin: 0">0.988 MiB LoopChess-1M live &middot; IndexedDB cached</span>
           </div>
 
           <div class="drawer-tabs" role="tablist" aria-label="Model source tabs">
@@ -320,7 +321,7 @@
               Load Local .onnx Folder / Files
             </button>
             <button id="drawer-tab-url" class="drawer-tab-btn" type="button" role="tab" aria-selected="false" aria-controls="drawer-panel-url" data-drawer-tab="url">
-              Optional Remote ONNX URL (public HF / CDN)
+              Hosted LoopChess-1M (0.988 MiB) / Remote URL
             </button>
           </div>
 
@@ -373,11 +374,11 @@
 
           <div id="drawer-panel-url" class="drawer-panel" role="tabpanel" aria-labelledby="drawer-tab-url">
             <p class="muted-text">
-              Optional remote loader for any <strong>public</strong> Hugging Face or CDN split ONNX bundle
-              (<code>webgpu_manifest.json</code> + <code>prelude.onnx</code>, <code>core_step.onnx</code>,
-              <code>coda.onnx</code>, optional <code>halt_gate.onnx</code>). Hosted ChessFM v2 weights remain
-              private until launch: use <strong>Load Local .onnx Folder / Files</strong> or
-              <strong>Offline Real-Weight Demos</strong> anytime.
+              <strong>LoopChess-1M (<code>q8_core_q4_coda</code>, 0.988 MiB)</strong> is hosted live on this site for
+              1-click in-browser WebGPU / WASM inference on any FEN. Click <strong>Load Hosted / Remote URL</strong>
+              below, or paste any other public split ONNX bundle URL (<code>webgpu_manifest.json</code> +
+              <code>prelude.onnx</code>, <code>core_step.onnx</code>, <code>coda.onnx</code>, optional
+              <code>halt_gate.onnx</code>). Larger 50M checkpoints load via <strong>Load Local .onnx Folder / Files</strong>.
             </p>
             <div id="preset-cards-grid" class="preset-grid"></div>
             <div id="preset-export-hint" class="export-hint-box"></div>
@@ -385,11 +386,12 @@
               <input
                 id="hf-url-input"
                 class="input input-mono"
-                type="url"
-                placeholder="Paste public ONNX bundle base URL (e.g. .../resolve/main/fp16)"
-                aria-label="Optional public ONNX bundle base URL"
+                type="text"
+                inputmode="url"
+                placeholder="./models/loopchess-1m-q8c4 or public ONNX bundle URL"
+                aria-label="Hosted or public ONNX bundle base URL"
               />
-              <button id="hf-load-btn" class="btn btn-primary" type="button">Load Remote URL</button>
+              <button id="hf-load-btn" class="btn btn-primary" type="button">Load Hosted / Remote URL</button>
               <button id="clear-cache-btn" class="btn btn-sm btn-ghost" type="button">Clear Cache</button>
             </div>
           </div>
