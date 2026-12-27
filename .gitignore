@@ -80,3 +80,7 @@ notebooks/kernel-metadata.json
 .opencode/
 
 
+
+# Allow small browser ONNX weights hosted via GitHub Pages
+!web/models/
+!web/models/**

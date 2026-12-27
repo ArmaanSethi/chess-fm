@@ -1,0 +1,137 @@
+{
+  "architecture": "loop_chess_transformer_split",
+  "opset": 17,
+  "quant": "q8_core_q4_coda",
+  "quant_applied": "q8_core_q4_coda",
+  "max_loops": 64,
+  "input_channels": 112,
+  "d_model": 128,
+  "state_bytes_fp16": 16384,
+  "state_bytes_fp16_with_e": 32768,
+  "graphs": {
+    "prelude": {
+      "file": "prelude.onnx",
+      "inputs": {
+        "board_planes": [
+          "batch",
+          64,
+          112
+        ]
+      },
+      "outputs": {
+        "e": [
+          "batch",
+          64,
+          128
+        ]
+      },
+      "actual_size_bytes": 240379,
+      "actual_size_mb": 0.2292,
+      "quant_applied": "q8f16",
+      "gather_index_bytes_saved": 16384
+    },
+    "core_step": {
+      "file": "core_step.onnx",
+      "inputs": {
+        "h_prev": [
+          "batch",
+          64,
+          128
+        ]
+      },
+      "outputs": {
+        "h_next": [
+          "batch",
+          64,
+          128
+        ]
+      },
+      "actual_size_bytes": 578444,
+      "actual_size_mb": 0.5516,
+      "quant_applied": "q8f16",
+      "gather_index_bytes_saved": 16384
+    },
+    "coda": {
+      "file": "coda.onnx",
+      "inputs": {
+        "h_final": [
+          "batch",
+          64,
+          128
+        ]
+      },
+      "outputs": {
+        "policy_logits": [
+          "batch",
+          1968
+        ],
+        "wdl_logits": [
+          "batch",
+          3
+        ],
+        "mlh": [
+          "batch",
+          1
+        ]
+      },
+      "actual_size_bytes": 212400,
+      "actual_size_mb": 0.2026,
+      "quant_applied": "q4f16_hqq",
+      "gather_index_bytes_saved": 32128
+    },
+    "halt_gate": {
+      "file": "halt_gate.onnx",
+      "inputs": {
+        "h_step": [
+          "batch",
+          64,
+          128
+        ]
+      },
+      "outputs": {
+        "halt_hazard": [
+          "batch",
+          1
+        ]
+      },
+      "actual_size_bytes": 4330,
+      "actual_size_mb": 0.0041,
+      "quant_applied": "fp16"
+    }
+  },
+  "size_estimates": {
+    "q4f16": {
+      "quant": "q4f16",
+      "param_count": 928291,
+      "estimated_bytes": 519843,
+      "estimated_mb": 0.496
+    },
+    "int8": {
+      "quant": "int8",
+      "param_count": 928291,
+      "estimated_bytes": 974706,
+      "estimated_mb": 0.93
+    },
+    "fp16": {
+      "quant": "fp16",
+      "param_count": 928291,
+      "estimated_bytes": 1856582,
+      "estimated_mb": 1.771
+    }
+  },
+  "selected_size_estimate": {
+    "quant": "q8_core_q4_coda",
+    "param_count": 928291,
+    "estimated_bytes": 867952,
+    "estimated_mb": 0.828
+  },
+  "actual_size_bytes": 1035553,
+  "actual_size_mb": 0.9876,
+  "has_onnx": true,
+  "has_ort": true,
+  "exported": true,
+  "manifest_path": "web/models/loopchess-1m-q8c4/webgpu_manifest.json",
+  "min_ort_version": "1.22.0",
+  "gather_index_bytes_saved": 64896,
+  "reason": "ok"
+}
