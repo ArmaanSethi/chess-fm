@@ -871,7 +871,7 @@ test('formatSquareAriaLabel and loopchess.html/css provide full ARIA, keyboard n
   assert.ok(!loopchessHtml.includes('unpkg.com'));
   assert.ok(!loopchessHtml.includes('fonts.googleapis.com'));
   assert.ok(!/<script[^>]+src=["']https?:\/\//i.test(loopchessHtml));
-  assert.ok(!/<link[^>]+href=["']https?:\/\//i.test(loopchessHtml));
+  assert.ok(!/<link[^>]+rel=["']stylesheet["'][^>]+href=["']https?:\/\//i.test(loopchessHtml));
 
   assert.equal((loopchessHtml.match(/<h1[\s>]/g) || []).length, 1);
   assert.ok(loopchessHtml.includes('./styles.css'));

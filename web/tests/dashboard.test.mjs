@@ -150,9 +150,9 @@ test('computeMilestoneCounts and filterQuirks return accurate aggregates', () =>
 });
 
 test('formatMetricCell handles null, finite numbers, and non-finite edge cases', () => {
-  assert.ok(formatMetricCell(null).includes('&mdash;'));
-  assert.ok(formatMetricCell(undefined).includes('&mdash;'));
-  assert.ok(formatMetricCell(Number.NaN).includes('&mdash;'));
+  assert.ok(formatMetricCell(null).includes('--'));
+  assert.ok(formatMetricCell(undefined).includes('--'));
+  assert.ok(formatMetricCell(Number.NaN).includes('--'));
   assert.equal(formatMetricCell(98.45, '%'), '98.5%');
   assert.equal(formatMetricCell(42, ' cp'), '42 cp');
 });

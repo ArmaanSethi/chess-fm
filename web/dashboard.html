@@ -3,13 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChessFM — Project Progress &amp; Benchmarks Dashboard</title>
+  <title>ChessFM: Project Progress &amp; Benchmarks Dashboard</title>
   <link
     rel="icon"
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='44' fill='%2358a6ff'%3E%E2%99%98%3C/text%3E%3C/svg%3E"
   />
   <link rel="stylesheet" href="./styles.css" />
+  <meta name="description" content="Measured milestones, benchmark ledger, and engineering quirks for ChessFM." />
+  <link rel="canonical" href="https://armaansethi.github.io/chess-fm/dashboard.html" />
+  <meta property="og:url" content="https://armaansethi.github.io/chess-fm/dashboard.html" />
+  <meta property="og:title" content="ChessFM: Project Progress &amp; Benchmarks Dashboard" />
+  <meta property="og:description" content="Measured milestones, benchmark ledger, and engineering quirks for ChessFM." />
+  <meta property="og:image" content="https://armaansethi.github.io/chess-fm/og-loopchess.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://armaansethi.github.io/chess-fm/og-loopchess.png" />
 </head>
 <body>
   <header class="app-header">
@@ -25,6 +33,7 @@
       <div class="header-controls">
         <span class="pill pill-ok">Public &middot; Measured Only</span>
         <a id="open-loopchess-link" class="btn btn-sm btn-accent" href="./loopchess.html">LoopChess WebGPU Lab &rarr;</a>
+        <a id="open-home-link" class="btn btn-sm" href="/">Armaan Sethi</a>
         <a id="open-blog-link" class="btn btn-sm" href="./blog.html">Read Research Blog &rarr;</a>
         <a id="back-to-coach-link" class="btn btn-sm btn-primary" href="./index.html">&larr; Back to Coach</a>
       </div>
@@ -112,12 +121,12 @@
     <section id="benchmarks" class="dash-section" aria-labelledby="benchmarks-heading">
       <div class="dash-section-head">
         <h2 id="benchmarks-heading" class="dash-section-title">Benchmarks (P1 &amp; P2)</h2>
-        <span class="muted-text">Pending rows remain empty until measured in M3 / M4 &mdash; zero fabricated numbers.</span>
+        <span class="muted-text">Pending rows remain empty until measured in M3 / M4: zero fabricated numbers.</span>
       </div>
 
       <div class="card dash-sub-card">
         <div class="card-head-row">
-          <h3 class="card-title">P1 &mdash; Chess-Playing RL LLM Progression</h3>
+          <h3 class="card-title">P1: Chess-Playing RL LLM Progression</h3>
           <span class="pill pill-info">Target: Qwen/Qwen3-4B (v1)</span>
         </div>
         <div class="dash-table-wrap">
@@ -141,7 +150,7 @@
 
       <div class="card dash-sub-card">
         <div class="card-head-row">
-          <h3 class="card-title">P2 Layer A &mdash; Static Browser Coach (Measured Capabilities)</h3>
+          <h3 class="card-title">P2 Layer A: Static Browser Coach (Measured Capabilities)</h3>
           <span class="pill pill-ok">Live on GitHub Pages</span>
         </div>
         <div class="dash-table-wrap">
@@ -161,7 +170,7 @@
 
       <div class="card dash-sub-card">
         <div class="card-head-row">
-          <h3 class="card-title">P2 Layer B &mdash; Open-Weight ACT-Eval Distillation (WebGPU)</h3>
+          <h3 class="card-title">P2 Layer B: Open-Weight ACT-Eval Distillation (WebGPU)</h3>
           <span class="pill pill-info">Gemma-4-26B &rarr; Qwen3.5-0.8B ONNX</span>
         </div>
         <div class="dash-table-wrap">

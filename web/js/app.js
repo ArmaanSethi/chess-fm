@@ -1,5 +1,5 @@
 /**
- * ChessFM Coach Layer A — Standalone Static Browser Application Controller.
+ * ChessFM Coach Layer A: Standalone Static Browser Application Controller.
  *
  * Wires Stockfish 19 WASM, Maia-2 (instant heuristic + opt-in ONNX), Lichess/Chess.com
  * direct browser importers, 2 Critical Moments review, 43-line ECO Opening Coach,
@@ -377,7 +377,7 @@ async function handleSocraticHint(level) {
   const matchingMaia = state.latestMaia?.fen === fen ? state.latestMaia : null;
 
   if (!matchingAnalysis && !matchingMaia) {
-    $('socratic-output').textContent = 'Analyzing position — please try again in a moment.';
+    $('socratic-output').textContent = 'Analyzing position: please try again in a moment.';
     return;
   }
 
@@ -394,7 +394,7 @@ async function handleSocraticHint(level) {
   try {
     hintRes = generateSocraticHint(fen, bestUci, level, { pvUci });
   } catch {
-    $('socratic-output').textContent = 'Analyzing position — please try again in a moment.';
+    $('socratic-output').textContent = 'Analyzing position: please try again in a moment.';
     return;
   }
   let text = hintRes.hint;
@@ -743,7 +743,7 @@ function loadNextDueDrill() {
     state.activeDrill = null;
     state.drillBoard = new Chess();
     renderDrillBoard();
-    $('drill-feedback').textContent = 'No drill cards yet — click "Seed Sample Drills" or add critical moments from a reviewed game.';
+    $('drill-feedback').textContent = 'No drill cards yet: click "Seed Sample Drills" or add critical moments from a reviewed game.';
   }
 }
 
@@ -877,7 +877,7 @@ async function initApp() {
       pill.className = 'pill pill-info';
       btn.disabled = false;
       const banner = $('webgpu-banner');
-      banner.textContent = `Maia-2 ONNX upgrade unavailable (${maia.error || 'offline'}) — continuing with instant calibrated heuristic.`;
+      banner.textContent = `Maia-2 ONNX upgrade unavailable (${maia.error || 'offline'}): continuing with instant calibrated heuristic.`;
       banner.classList.remove('hidden');
     }
   });
@@ -901,7 +901,7 @@ async function initApp() {
       banner.classList.remove('hidden');
     } catch (err) {
       state.webgpuEnabled = false;
-      banner.textContent = `WebGPU coach unavailable (${err.message}) — using verified Layer A deterministic coach.`;
+      banner.textContent = `WebGPU coach unavailable (${err.message}): using verified Layer A deterministic coach.`;
       banner.classList.remove('hidden');
     }
   });

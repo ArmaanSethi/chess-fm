@@ -196,10 +196,10 @@ export function filterQuirks(quirks, track = 'All') {
  */
 export function formatMetricCell(value, suffix = '') {
   if (value === null || value === undefined || value === '') {
-    return '<span class="metric-pending">&mdash;</span>';
+    return '<span class="metric-pending">--</span>';
   }
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return '<span class="metric-pending">&mdash;</span>';
+    if (!Number.isFinite(value)) return '<span class="metric-pending">--</span>';
     const formatted = Number.isInteger(value) ? String(value) : value.toFixed(1);
     return `${escapeHtml(formatted)}${escapeHtml(suffix)}`;
   }
@@ -266,7 +266,7 @@ export function renderMilestoneRow(milestone, githubRepoUrl = 'https://github.co
   const safeRepo = sanitizeUrl(githubRepoUrl).replace(/\/+$/, '');
   const shaHtml = milestone.commit_sha
     ? `<a class="sha-link" href="${escapeHtml(sanitizeUrl(`${safeRepo}/commit/${encodeURIComponent(milestone.commit_sha)}`))}" target="_blank" rel="noopener"><code>${escapeHtml(milestone.commit_sha)}</code></a>`
-    : '<span class="metric-pending">&mdash;</span>';
+    : '<span class="metric-pending">--</span>';
   const metrics = Array.isArray(milestone.verified_metrics) && milestone.verified_metrics.length > 0
     ? `<div class="chip-row">${milestone.verified_metrics
         .map((metric) => `<span class="metric-chip">${escapeHtml(metric)}</span>`)
