@@ -44,7 +44,7 @@ export class WebGPUCoach {
     if (!isWebGpuSupported()) {
       this.status = 'unsupported';
       this.statusMessage =
-        'WebGPU is unavailable in this browser — using verified Layer A deterministic coach.';
+        'WebGPU is unavailable in this browser: using verified Layer A deterministic coach.';
       onProgress({ phase: 'unsupported', pct: 0, message: this.statusMessage });
       return { ready: false, status: this.status, message: this.statusMessage };
     }
@@ -54,7 +54,7 @@ export class WebGPUCoach {
       if (!hasAdapter) {
         this.status = 'unsupported';
         this.statusMessage =
-          'No WebGPU GPU adapter found — using verified Layer A deterministic coach.';
+          'No WebGPU GPU adapter found: using verified Layer A deterministic coach.';
         onProgress({ phase: 'unsupported', pct: 0, message: this.statusMessage });
         return { ready: false, status: this.status, message: this.statusMessage };
       }
@@ -63,7 +63,7 @@ export class WebGPUCoach {
     if (!this.modelId) {
       this.status = 'pending_weights';
       this.statusMessage =
-        'Layer B WebGPU weights pending M5 upload — using verified Layer A deterministic coach.';
+        'Layer B WebGPU weights pending M5 upload: using verified Layer A deterministic coach.';
       onProgress({ phase: 'pending_weights', pct: 0, message: this.statusMessage });
       return { ready: false, status: this.status, message: this.statusMessage };
     }
@@ -71,7 +71,7 @@ export class WebGPUCoach {
     // M5 will wire Transformers.js / ONNX WebGPU inference here for `winsonly/<modelId>`.
     this.status = 'pending_weights';
     this.statusMessage =
-      `Model '${this.modelId}' not yet loaded in Layer A — using verified Layer A deterministic coach.`;
+      `Model '${this.modelId}' not yet loaded in Layer A: using verified Layer A deterministic coach.`;
     onProgress({ phase: 'pending_weights', pct: 0, message: this.statusMessage });
     return { ready: false, status: this.status, message: this.statusMessage };
   }
@@ -108,7 +108,7 @@ export class WebGPUCoach {
       latencyMs: Math.max(0, Math.round(end - start)),
       modelId: this.modelId,
       fallback: true,
-      reason: 'Layer B session inactive — falling back to Layer A deterministic coach.',
+      reason: 'Layer B session inactive: falling back to Layer A deterministic coach.',
     };
   }
 }

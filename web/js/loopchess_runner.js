@@ -32,6 +32,28 @@ export const DEFAULT_ORT_WASM_PATHS =
 
 export const MODEL_PRESETS = Object.freeze([
   {
+    id: 'loopchess-1m-q8c4',
+    modelId: 'loop_1m',
+    label: 'LoopChess-1M Q8/Q4 (0.988 MiB · Hosted)',
+    shortLabel: '1M Q8/Q4',
+    params: '0.93M',
+    sizeHint: '0.988 MiB',
+    quant: 'q8_core_q4_coda',
+    d_model: 128,
+    n_prelude: 1,
+    n_core: 3,
+    n_coda: 1,
+    effective_layers_at_r8: 26,
+    recommended: true,
+    publicHosted: true,
+    availability: 'public_hosted',
+    baseUrl: './models/loopchess-1m-q8c4',
+    exportHint:
+      'python -m chessfm.engine.export_onnx --checkpoint checkpoints/loop_1m/latest.safetensors --output-dir web/models/loopchess-1m-q8c4 --preset loop_1m --looped --loop-regime ouro_halt --quant q8_core_q4_coda --verify-ort',
+    description:
+      'Live public 0.988 MiB Inverse-Looped ONNX bundle (8-bit prelude+core, 4-bit HQQ coda, FP16 halt_gate; 2,067 SF-17.1 Elo, p=0.427 vs FP32). Ready for one-click WebGPU/WASM inference.',
+  },
+  {
     id: 'loopchess-1m-fp16',
     modelId: 'loop_1m',
     label: 'LoopChess-1M FP16 (< 2 MB)',
@@ -51,7 +73,7 @@ export const MODEL_PRESETS = Object.freeze([
     exportHint:
       'python -m chessfm.engine.export_onnx --checkpoint checkpoints/loop_1m/latest.safetensors --output-dir exports/loop_1m_onnx --preset loop_1m --looped --loop-regime ouro_halt --quant fp16 --verify-ort',
     description:
-      'Compact 1+3\u00d7R+1 (26 eff. layers @ R=8), exact FP16 parity (KL < 1e-5), < 2 MB. Hosted weights remain private until launch — load locally or supply a public URL.',
+      'Compact 1+3\u00d7R+1 (26 eff. layers @ R=8), exact FP16 parity (KL < 1e-5), < 2 MB. Hosted weights remain private until launch: load locally or supply a public URL.',
   },
   {
     id: 'loopchess-1m-q4f16',
@@ -190,7 +212,7 @@ export function formatRemoteLoadError(status, filename = 'webgpu_manifest.json')
   if (code === 404) {
     return (
       `Remote ONNX bundle not found at this URL (HTTP 404 for ${filename}). ` +
-      'Hosted Hugging Face weights remain private until launch — use "Load Local .onnx Bundle" or explore the built-in Offline Real-Weight Demos.'
+      'Hosted Hugging Face weights remain private until launch: use "Load Local .onnx Bundle" or explore the built-in Offline Real-Weight Demos.'
     );
   }
   return (

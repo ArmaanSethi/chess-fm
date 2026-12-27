@@ -259,28 +259,28 @@ export const SAMPLE_DRILLS = [
     best_move: 'h5f7',
     category: 'missed_mate',
     student_mistake: 'g1f3',
-    note: "Scholar's Mate pattern — spot the forced mate on f7.",
+    note: "Scholar's Mate pattern: spot the forced mate on f7.",
   },
   {
     fen: 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 b kq - 5 4',
     best_move: 'd7d6',
     category: 'opening_inaccuracy',
     student_mistake: 'f6e4',
-    note: 'Italian Game — solidify e5 before tactics open the e-file.',
+    note: 'Italian Game: solidify e5 before tactics open the e-file.',
   },
   {
     fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1',
     best_move: 'd1d8',
     category: 'missed_mate',
     student_mistake: 'g1f1',
-    note: 'Back-rank checkmate — punish the boxed-in king.',
+    note: 'Back-rank checkmate: punish the boxed-in king.',
   },
   {
     fen: 'r2q1rk1/ppp2ppp/2n1bn2/3pp3/1bP5/2NP1NP1/PP2PPBP/R1BQ1RK1 w - - 0 8',
     best_move: 'c4d5',
     category: 'missed_tactic',
     student_mistake: 'c1g5',
-    note: 'Central tension — win control of the center with a clean capture.',
+    note: 'Central tension: win control of the center with a clean capture.',
   },
 ];
 

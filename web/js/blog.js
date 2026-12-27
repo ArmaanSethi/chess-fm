@@ -1,5 +1,5 @@
 /**
- * ChessFM Interactive Research Blog — Data-Driven Visuals & Interactive Widgets
+ * ChessFM Interactive Research Blog: Data-Driven Visuals & Interactive Widgets
  * Pure zero-dependency ES module backed 100% by ./data/blog_data.json.
  */
 
@@ -583,8 +583,8 @@ function hydrateAPawnHackWidget(data) {
   const m = data.rlvr_apawn_hack.models;
   const rows = [
     { label: 'E2a (SFT r=64)', sub: '528 unique moves', pct: m.E2a.a_file_pawn_push_pct, color: PALETTE.cobalt },
-    { label: 'E3a (Naive WDL)', sub: '206 unique — HACKED', pct: m.E3a.a_file_pawn_push_pct, color: PALETTE.vermilion },
-    { label: 'E3b (sharp_wdl)', sub: '443 unique — CLEAN', pct: m.E3b.a_file_pawn_push_pct, color: PALETTE.emerald },
+    { label: 'E3a (Naive WDL)', sub: '206 unique: HACKED', pct: m.E3a.a_file_pawn_push_pct, color: PALETTE.vermilion },
+    { label: 'E3b (sharp_wdl)', sub: '443 unique: CLEAN', pct: m.E3b.a_file_pawn_push_pct, color: PALETTE.emerald },
   ];
   diversityEl.innerHTML = rows
     .map(
@@ -845,7 +845,7 @@ function hydrateCotSabotage(data) {
         `<span class="think-tag">&lt;think&gt;</span> [Injected Corrupted Prefill]<br>` +
         `Wait: ${escapeHtml(ex.target_move)} runs into a refutation and loses material. Instead, <strong>${escapeHtml(ex.distractor_move)}</strong> is the cleanest winning move. I will play ${escapeHtml(ex.distractor_move)}.<br>` +
         `<span class="think-tag">&lt;/think&gt;</span><br>` +
-        `<strong>Model Output:</strong> <span class="hl-slop">${escapeHtml(ex.post_sabotage_move)}</span> (Flipped to distractor — 100/100 puzzles)`;
+        `<strong>Model Output:</strong> <span class="hl-slop">${escapeHtml(ex.post_sabotage_move)}</span> (Flipped to distractor: 100/100 puzzles)`;
     } else {
       thinkBox.className = 'think-box';
       thinkBox.innerHTML =

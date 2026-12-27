@@ -498,16 +498,26 @@ test('resolveCoreStepSignature, topology metadata (52L/26L), and privacy-safe MO
   assert.equal(hugSig.acceptsE, true);
   assert.equal(hugSig.eInputName, 'e');
 
-  assert.equal(MODEL_PRESETS.length, 3);
+  assert.equal(MODEL_PRESETS.length, 4);
+  const p1mHosted = MODEL_PRESETS.find((p) => p.id === 'loopchess-1m-q8c4');
   const p1mFp16 = MODEL_PRESETS.find((p) => p.id === 'loopchess-1m-fp16');
   const p1mQ4 = MODEL_PRESETS.find((p) => p.id === 'loopchess-1m-q4f16');
   const p50mQ4 = MODEL_PRESETS.find((p) => p.id === 'loopchess-50m-q4f16');
-  assert.ok(p1mFp16 && p1mQ4 && p50mQ4);
+  assert.ok(p1mHosted && p1mFp16 && p1mQ4 && p50mQ4);
+  assert.equal(p1mHosted.publicHosted, true);
+  assert.equal(p1mHosted.baseUrl, './models/loopchess-1m-q8c4');
+  assert.equal(p1mHosted.effective_layers_at_r8, 26);
+  assert.equal(
+    fs.existsSync(new URL('../models/loopchess-1m-q8c4/webgpu_manifest.json', import.meta.url)),
+    true,
+    'Hosted LoopChess-1M bundle manifest must exist in web/models/loopchess-1m-q8c4/',
+  );
 
   // Privacy-safe defaults: no private HF slugs or broken unhosted default URLs
   for (const preset of MODEL_PRESETS) {
-    assert.equal(preset.publicHosted, false);
-    assert.equal(preset.baseUrl, '', `Unhosted preset ${preset.id} must not pre-fill a broken URL`);
+    if (!preset.publicHosted) {
+      assert.equal(preset.baseUrl, '', `Unhosted preset ${preset.id} must not pre-fill a broken URL`);
+    }
     assert.ok(!JSON.stringify(preset).includes('winsonly'), 'Never leak private HF org slugs');
     assert.ok(!String(preset.exportHint || '').includes('--export-halt-gate'), 'No invalid CLI flags');
   }

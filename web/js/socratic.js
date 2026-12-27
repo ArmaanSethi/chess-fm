@@ -311,19 +311,19 @@ export function generateSocraticHint(fen, bestMoveUci, level = 1, context = {}) 
     if (info.isCheckmate) {
       hint = 'Look for a forcing check that immediately ends the game.';
     } else if (info.isPromotion) {
-      hint = 'A passed pawn is ready to transform the position — look at your pawn advance.';
+      hint = 'A passed pawn is ready to transform the position: look at your pawn advance.';
     } else if (info.isCastling) {
       hint = 'Prioritize king safety and connect your rooks before launching an attack.';
     } else if (info.isDiscoveredCheck) {
       hint = `Consider how moving your ${info.pieceName} can unleash a hidden attack on the enemy king.`;
     } else if (info.isFork) {
-      hint = `Your ${info.pieceName} has a tactical double attack available — scan undefended targets.`;
+      hint = `Your ${info.pieceName} has a tactical double attack available: scan undefended targets.`;
     } else if (info.givesCheck) {
       hint = `Start with forcing checks: your ${info.pieceName} can seize the initiative.`;
     } else if (info.isCapture) {
-      hint = `Scan all captures carefully — your ${info.pieceName} can win or trade key material.`;
+      hint = `Scan all captures carefully: your ${info.pieceName} can win or trade key material.`;
     } else if (info.isDevelopment) {
-      hint = `Focus on rapid piece development — activate your ${info.pieceName} from the back rank.`;
+      hint = `Focus on rapid piece development: activate your ${info.pieceName} from the back rank.`;
     } else {
       hint = `Look closely at how your ${info.pieceName} can improve its activity and coordination.`;
     }

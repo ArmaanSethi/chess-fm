@@ -1,5 +1,5 @@
 /**
- * Pure JS Codec for LoopChess (Track A-Loop) — exact bit-for-bit parity with
+ * Pure JS Codec for LoopChess (Track A-Loop): exact bit-for-bit parity with
  * `src/chessfm/chess_transformer/move_vocab.py`, `board_encoding.py`,
  * `heads.py` (`LearnedHaltingGate`, `HLGaussWDLValueHead`, `MovesLeftHead`),
  * and `src/chessfm/interp/loop_dynamics.py`.

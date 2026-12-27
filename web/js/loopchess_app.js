@@ -828,7 +828,7 @@ function bootBrowserApp() {
     isPlayingLoops: false,
     playTimer: null,
     inferenceToken: 0,
-    selectedPresetId: MODEL_PRESETS[2]?.id || MODEL_PRESETS[0].id,
+    selectedPresetId: MODEL_PRESETS.find((p) => p.publicHosted)?.id || MODEL_PRESETS[0].id,
   };
 
   function getActiveModelEntry() {
@@ -1608,10 +1608,14 @@ function bootBrowserApp() {
     });
 
     const selected = MODEL_PRESETS.find((x) => x.id === state.selectedPresetId) || MODEL_PRESETS[0];
+    if (selected?.publicHosted && selected.baseUrl && $('hf-url-input') && !$('hf-url-input').value.trim()) {
+      $('hf-url-input').value = selected.baseUrl;
+    }
     if (hintBox && selected?.exportHint) {
-      hintBox.innerHTML =
-        `<span>Export <strong>${escapeHtml(selected.label)}</strong> locally (${selected.effective_layers_at_r8} eff. layers @ R=8), then load via <em>Load Local .onnx Folder / Files</em>:</span>` +
-        `<code>${escapeHtml(selected.exportHint)}</code>`;
+      const lead = selected.publicHosted
+        ? `Hosted live at <strong>${escapeHtml(selected.baseUrl)}</strong> (${selected.sizeHint}, ${selected.effective_layers_at_r8} eff. layers @ R=8): click <em>Load Remote ONNX</em> above, or re-export locally:`
+        : `Export <strong>${escapeHtml(selected.label)}</strong> locally (${selected.effective_layers_at_r8} eff. layers @ R=8), then load via <em>Load Local .onnx Folder / Files</em>:`;
+      hintBox.innerHTML = `<span>${lead}</span><code>${escapeHtml(selected.exportHint)}</code>`;
     }
   }
 
