@@ -898,14 +898,13 @@ test('formatSquareAriaLabel and loopchess.html/css provide full ARIA, keyboard n
   }
 
   // WCAG AA WDL draw bar & focus-visible styling present in loopchess.css
-  assert.ok(loopchessCss.includes('background: #57606a'));
+  assert.ok(loopchessCss.includes('background: #CFC7B8'));
   assert.ok(loopchessCss.includes(':focus-visible'));
 
-  // Navigation & footer links across index.html, dashboard.html, AND blog.html
+  // Navigation & footer links across index.html, dashboard.html, AND legacy blog.html redirect
   assert.ok(indexHtml.includes('id="nav-loopchess-link"'));
   assert.ok(indexHtml.includes('href="./loopchess.html"'));
   assert.ok(dashboardHtml.includes('id="open-loopchess-link"'));
   assert.ok(dashboardHtml.includes('href="./loopchess.html"'));
-  assert.ok(blogHtml.includes('id="nav-loopchess-link"'));
-  assert.ok(blogHtml.includes('href="./loopchess.html"'));
+  assert.ok(blogHtml.includes('/blog/chessfm/'));
 });

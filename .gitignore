@@ -76,3 +76,7 @@ bin/
 # Local Kaggle push metadata (contains personal username/slug)
 notebooks/kernel-metadata.json
 
+# Local agent / OpenCode tooling
+.opencode/
+
+

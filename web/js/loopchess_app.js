@@ -422,8 +422,8 @@ export function buildHaltingSvg(loops, activeLoop = 1, haltingSource = 'ouro_hal
 
   const titleLabel =
     haltingSource === 'ouro_halt_gate'
-      ? `p(halt | r) — E[R] = ${expectedDepth.toFixed(2)}`
-      : `Proxy p(halt | r) — E[R] = ${expectedDepth.toFixed(2)}`;
+      ? `p(halt | r) | E[R] = ${expectedDepth.toFixed(2)}`
+      : `Proxy p(halt | r) | E[R] = ${expectedDepth.toFixed(2)}`;
 
   return (
     `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(titleLabel)}">` +
@@ -501,6 +501,225 @@ export function buildDeltaSparklineSvg(loops, activeLoop = 1) {
     `<text x="${width - padR}" y="${height - 6}" text-anchor="end" fill="#9da7b3" font-size="9">R=${n}</text>` +
     '</svg>'
   );
+}
+
+/**
+ * Render the 16-loop clickable Mind-Change Filmstrip showing each loop's top move,
+ * reversal points, and expected halting depth.
+ */
+export function renderLoopFilmstripHtml(loops, activeLoop = 1, reversals = [], expectedDepth = 0) {
+  if (!Array.isArray(loops) || loops.length === 0) {
+    return '<span class="muted-text">No loop trajectory loaded.</span>';
+  }
+  const loop1Uci = loops[0]?.topMoves?.[0]?.uci || '';
+  const finalUci = loops[loops.length - 1]?.topMoves?.[0]?.uci || '';
+  const hasChange = Boolean(loop1Uci && finalUci && loop1Uci !== finalUci);
+  const revLoops = new Set((reversals || []).map((rv) => Number(rv.toLoop)));
+  const erRound = Number.isFinite(Number(expectedDepth)) && Number(expectedDepth) > 0
+    ? Math.round(Number(expectedDepth))
+    : -1;
+
+  return loops
+    .map((lp, idx) => {
+      const rVal = Number(lp?.r) || idx + 1;
+      const top = lp?.topMoves?.[0];
+      const label = escapeHtml(top?.san || top?.uci || '--');
+      const uci = top?.uci || '';
+      const isActive = rVal === activeLoop;
+      let tone = 'fs-final';
+      if (hasChange) {
+        if (uci === finalUci) tone = 'fs-final';
+        else if (uci === loop1Uci) tone = 'fs-init';
+        else tone = 'fs-pivot';
+      }
+      const isFlip = revLoops.has(rVal);
+      const isEr = rVal === erRound;
+      const cls = `fs-cell ${tone}${isActive ? ' is-active' : ''}${isFlip ? ' is-flip' : ''}`;
+      const badge = isFlip ? '<span class="fs-badge" title="Mind changed here">&#x21C4;</span>' : isEr ? '<span class="fs-badge fs-er" title="Expected halting loop E[R]">&#x2605;</span>' : '';
+      return (
+        `<button type="button" class="${cls}" data-loop-r="${rVal}" aria-pressed="${String(isActive)}" title="R=${rVal}: ${label} (${((Number(top?.prob) || 0) * 100).toFixed(1)}%)">` +
+        badge +
+        `<span class="fs-r">R${rVal}</span>` +
+        `<span class="fs-mv">${label}</span>` +
+        '</button>'
+      );
+    })
+    .join('');
+}
+
+/**
+ * Render the Loop 1 -> Loop R instant delta strip.
+ */
+export function renderLoopDeltaStripHtml(loops, activeLoop = 1) {
+  if (!Array.isArray(loops) || loops.length === 0) return '';
+  const first = loops[0];
+  const cur = loops[Math.min(Math.max(activeLoop - 1, 0), loops.length - 1)];
+  const m1 = first?.topMoves?.[0];
+  const mCur = cur?.topMoves?.[0];
+  const mv1 = escapeHtml(m1?.san || m1?.uci || '--');
+  const mvCur = escapeHtml(mCur?.san || mCur?.uci || '--');
+  const changed = Boolean(m1?.uci && mCur?.uci && m1.uci !== mCur.uci);
+
+  const h1 = Number(first?.policyEntropy) || 0;
+  const hCur = Number(cur?.policyEntropy) || 0;
+  const hDiffPct = h1 > 1e-6 ? ((hCur - h1) / h1) * 100 : 0;
+
+  const e1 = (Number(first?.wdlWhite?.expectedScore) ?? 0.5) * 100;
+  const eCur = (Number(cur?.wdlWhite?.expectedScore) ?? 0.5) * 100;
+  const eDiff = eCur - e1;
+
+  return (
+    '<div class="delta-pill">' +
+    '<span class="delta-k">Move (R1 &rarr; R' + activeLoop + ')</span>' +
+    `<span class="delta-v">${changed ? `<code>${mv1}</code> &rarr; <strong>${mvCur}</strong> <em class="delta-tag is-rev">REVERSED</em>` : `<strong>${mvCur}</strong> <em class="delta-tag">HELD</em>`}</span>` +
+    '</div>' +
+    '<div class="delta-pill">' +
+    '<span class="delta-k">Uncertainty (H)</span>' +
+    `<span class="delta-v">${h1.toFixed(2)} &rarr; <strong>${hCur.toFixed(2)}</strong> <em class="delta-tag${hDiffPct < -5 ? ' is-rev' : ''}">${hDiffPct >= 0 ? '+' : ''}${hDiffPct.toFixed(0)}%</em></span>` +
+    '</div>' +
+    '<div class="delta-pill">' +
+    '<span class="delta-k">White Eval</span>' +
+    `<span class="delta-v">${e1.toFixed(0)}% &rarr; <strong>${eCur.toFixed(0)}%</strong> <em class="delta-tag${Math.abs(eDiff) >= 3 ? ' is-rev' : ''}">${eDiff >= 0 ? '+' : ''}${eDiff.toFixed(1)} pp</em></span>` +
+    '</div>'
+  );
+}
+
+/**
+ * Build the interactive Latent Thought Trajectory SVG (Move Race / Uncertainty / Eval Shift)
+ * with a live vertical playhead cursor synced to `activeLoop`.
+ */
+export function buildThoughtRaceSvg(loops, activeLoop = 1, mode = 'moves', expectedDepth = 0) {
+  const W = 540;
+  const H = 166;
+  const padL = 40;
+  const padR = 16;
+  const padT = 26;
+  const padB = 24;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  if (!Array.isArray(loops) || loops.length === 0) {
+    return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#6E6A60" font-size="11">No trajectory data</text></svg>`;
+  }
+
+  const n = loops.length;
+  const xOf = (idx) => (n === 1 ? padL + plotW / 2 : padL + (idx / (n - 1)) * plotW);
+  const activeIdx = Math.min(Math.max(activeLoop - 1, 0), n - 1);
+  const cursorX = xOf(activeIdx);
+
+  const parts = [
+    `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Latent thought trajectory chart">`,
+  ];
+
+  // Subtle clickable columns so clicking anywhere in the chart jumps to that loop R
+  const colW = plotW / Math.max(1, n - 1);
+  for (let i = 0; i < n; i += 1) {
+    const cx = xOf(i);
+    const rx = Math.max(padL, cx - colW / 2);
+    const rw = Math.min(W - padR, cx + colW / 2) - rx;
+    parts.push(`<rect class="race-hit" data-loop-r="${Number(loops[i]?.r) || i + 1}" x="${rx.toFixed(1)}" y="${padT}" width="${Math.max(4, rw).toFixed(1)}" height="${plotH}" fill="transparent" />`);
+  }
+
+  if (mode === 'moves') {
+    // Track top candidate moves: final winner + Loop-1 winner + up to 2 strongest contenders
+    const scores = new Map();
+    const labels = new Map();
+    const finalUci = loops[n - 1]?.topMoves?.[0]?.uci || '';
+    const loop1Uci = loops[0]?.topMoves?.[0]?.uci || '';
+    loops.forEach((lp) => {
+      (lp.topMoves || []).forEach((m) => {
+        if (!m?.uci) return;
+        labels.set(m.uci, m.san || m.uci);
+        scores.set(m.uci, Math.max(scores.get(m.uci) || 0, Number(m.prob) || 0));
+      });
+    });
+    const picked = [];
+    if (finalUci) picked.push(finalUci);
+    if (loop1Uci && !picked.includes(loop1Uci)) picked.push(loop1Uci);
+    Array.from(scores.entries())
+      .sort((a, b) => b[1] - a[1])
+      .forEach(([u]) => {
+        if (picked.length < 4 && !picked.includes(u)) picked.push(u);
+      });
+
+    const palette = ['#147A53', '#C83E2B', '#1D5B9E', '#B86B14'];
+    const series = picked.map((uci, idx) => {
+      const color = uci === finalUci ? '#147A53' : uci === loop1Uci ? '#C83E2B' : palette[idx % palette.length];
+      const pts = loops.map((lp, li) => {
+        const found = (lp.topMoves || []).find((m) => m.uci === uci);
+        const p = found ? Math.min(1, Math.max(0, Number(found.prob) || 0)) : 0;
+        return { x: xOf(li), y: padT + plotH * (1 - p), p };
+      });
+      return { uci, label: labels.get(uci) || uci, color, pts };
+    });
+
+    [0, 0.25, 0.5, 0.75, 1].forEach((yv) => {
+      const y = padT + plotH * (1 - yv);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#E3DDD1" stroke-width="1" />`);
+      if (yv === 0 || yv === 0.5 || yv === 1) {
+        parts.push(`<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#6E6A60" font-size="9" font-family="ui-monospace, monospace">${Math.round(yv * 100)}%</text>`);
+      }
+    });
+
+    // Legend at top
+    let lx = padL;
+    series.forEach((s) => {
+      const curP = (s.pts[activeIdx]?.p || 0) * 100;
+      const txt = `${s.label} ${curP.toFixed(0)}%`;
+      parts.push(`<circle cx="${lx + 4}" cy="11" r="3.5" fill="${s.color}" />`);
+      parts.push(`<text x="${lx + 11}" y="14" fill="${s.color}" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">${escapeHtml(txt)}</text>`);
+      lx += Math.max(82, txt.length * 6.5 + 22);
+    });
+
+    // Playhead cursor
+    parts.push(`<line x1="${cursorX.toFixed(1)}" y1="${padT}" x2="${cursorX.toFixed(1)}" y2="${padT + plotH}" stroke="#171717" stroke-width="1.4" stroke-dasharray="3,2" />`);
+
+    series.forEach((s) => {
+      const d = s.pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+      parts.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.uci === finalUci ? 2.5 : 1.9}" stroke-linejoin="round" />`);
+      const ap = s.pts[activeIdx];
+      parts.push(`<circle cx="${ap.x.toFixed(1)}" cy="${ap.y.toFixed(1)}" r="4.2" fill="#FFFFFF" stroke="${s.color}" stroke-width="2.2" />`);
+    });
+  } else if (mode === 'entropy') {
+    const vals = loops.map((lp) => Math.max(0, Number(lp?.policyEntropy) || 0));
+    const maxV = Math.max(1.0, ...vals) * 1.1;
+    const pts = vals.map((v, i) => ({ x: xOf(i), y: padT + plotH * (1 - v / maxV), v }));
+    [0, 0.5, 1].forEach((f) => {
+      const y = padT + plotH * (1 - f);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#E3DDD1" stroke-width="1" />`);
+      parts.push(`<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#6E6A60" font-size="9" font-family="ui-monospace, monospace">${(maxV * f).toFixed(1)}</text>`);
+    });
+    parts.push(`<text x="${padL}" y="14" fill="#1D5B9E" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">Policy Entropy H(r) = ${vals[activeIdx].toFixed(2)} nats (lower = more decisive)</text>`);
+    parts.push(`<line x1="${cursorX.toFixed(1)}" y1="${padT}" x2="${cursorX.toFixed(1)}" y2="${padT + plotH}" stroke="#171717" stroke-width="1.4" stroke-dasharray="3,2" />`);
+    const d = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+    parts.push(`<path d="${d}" fill="none" stroke="#1D5B9E" stroke-width="2.4" stroke-linejoin="round" />`);
+    parts.push(`<circle cx="${pts[activeIdx].x.toFixed(1)}" cy="${pts[activeIdx].y.toFixed(1)}" r="4.5" fill="#1D5B9E" stroke="#FFFFFF" stroke-width="2" />`);
+  } else {
+    const vals = loops.map((lp) => Math.min(100, Math.max(0, (Number(lp?.wdlWhite?.expectedScore) ?? 0.5) * 100)));
+    const pts = vals.map((v, i) => ({ x: xOf(i), y: padT + plotH * (1 - v / 100), v }));
+    [0, 50, 100].forEach((yv) => {
+      const y = padT + plotH * (1 - yv / 100);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#E3DDD1" stroke-width="1" />`);
+      parts.push(`<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#6E6A60" font-size="9" font-family="ui-monospace, monospace">${yv}%</text>`);
+    });
+    parts.push(`<text x="${padL}" y="14" fill="#147A53" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">White Expected Score = ${vals[activeIdx].toFixed(1)}% at R=${activeLoop}</text>`);
+    parts.push(`<line x1="${cursorX.toFixed(1)}" y1="${padT}" x2="${cursorX.toFixed(1)}" y2="${padT + plotH}" stroke="#171717" stroke-width="1.4" stroke-dasharray="3,2" />`);
+    const d = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+    parts.push(`<path d="${d}" fill="none" stroke="#147A53" stroke-width="2.4" stroke-linejoin="round" />`);
+    parts.push(`<circle cx="${pts[activeIdx].x.toFixed(1)}" cy="${pts[activeIdx].y.toFixed(1)}" r="4.5" fill="#147A53" stroke="#FFFFFF" stroke-width="2" />`);
+  }
+
+  // X-axis loop ticks
+  const tickStep = n <= 16 ? 3 : 8;
+  for (let i = 0; i < n; i += 1) {
+    const rVal = Number(loops[i]?.r) || i + 1;
+    if (rVal === 1 || rVal === n || rVal % tickStep === 1) {
+      parts.push(`<text x="${xOf(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#6E6A60" font-size="9" font-family="ui-monospace, monospace">R${rVal}</text>`);
+    }
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
 }
 
 /**
@@ -600,6 +819,7 @@ function bootBrowserApp() {
     selectedSq: null,
     lastMove: null,
     heatMode: 'step', // 'step' | 'cumulative' | 'off'
+    raceMode: 'moves', // 'moves' | 'entropy' | 'eval'
     activeLoop: 8,
     liveMaxLoops: 16,
     trajectory: null,
@@ -941,9 +1161,12 @@ function bootBrowserApp() {
       $('wdl-container').innerHTML = renderWdlBarHtml({ win: 0.333, draw: 0.334, loss: 0.333, expectedScore: 0.5 }, 0);
       $('halting-chart-wrap').innerHTML = buildHaltingSvg([], 1);
       $('delta-chart-wrap').innerHTML = buildDeltaSparklineSvg([], 1);
+      if ($('loop-filmstrip')) $('loop-filmstrip').innerHTML = renderLoopFilmstripHtml([], 1);
+      if ($('loop-delta-strip')) $('loop-delta-strip').innerHTML = '';
+      if ($('loop-race-wrap')) $('loop-race-wrap').innerHTML = buildThoughtRaceSvg([], 1, state.raceMode);
       $('reversal-banner').className = 'reversal-banner';
       $('reversal-banner').textContent =
-        'No neural trajectory for this FEN yet — load an ONNX bundle or select one of the 6 real-weight demo positions.';
+        'No neural trajectory for this FEN yet: load an ONNX bundle or select one of the 6 real-weight demo positions.';
       $('kpi-expected-depth-val').textContent = '--';
       $('lc-eval-fill').style.height = '50%';
       $('lc-eval-label').textContent = '50%';
@@ -982,7 +1205,7 @@ function bootBrowserApp() {
       } else {
         revBanner.className = 'reversal-banner has-reversal';
         revBanner.innerHTML =
-          `<strong>Move Reversal Ahead!</strong> At R=${state.activeLoop}, top move is <code>${escapeHtml(curTop?.san || curTop?.uci || '')}</code> — ` +
+          `<strong>Move Reversal Ahead!</strong> At R=${state.activeLoop}, top move is <code>${escapeHtml(curTop?.san || curTop?.uci || '')}</code>: ` +
           `scrub deeper to see the shift (${escapeHtml(revList)}).`;
       }
     } else {
@@ -1009,6 +1232,25 @@ function bootBrowserApp() {
       traj.haltingSource,
     );
     $('delta-chart-wrap').innerHTML = buildDeltaSparklineSvg(traj.loops, state.activeLoop);
+    if ($('loop-filmstrip')) {
+      $('loop-filmstrip').innerHTML = renderLoopFilmstripHtml(
+        traj.loops,
+        state.activeLoop,
+        traj.reversals,
+        traj.expectedDepth,
+      );
+    }
+    if ($('loop-delta-strip')) {
+      $('loop-delta-strip').innerHTML = renderLoopDeltaStripHtml(traj.loops, state.activeLoop);
+    }
+    if ($('loop-race-wrap')) {
+      $('loop-race-wrap').innerHTML = buildThoughtRaceSvg(
+        traj.loops,
+        state.activeLoop,
+        state.raceMode,
+        traj.expectedDepth,
+      );
+    }
 
     renderBoard();
   }
@@ -1281,18 +1523,23 @@ function bootBrowserApp() {
       );
     }
 
-    wrap.innerHTML = pills.join('');
-    wrap.querySelectorAll('[data-demo-model]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.activeModelId = btn.dataset.demoModel;
-        const positions = getActiveDemoPositions();
-        const matching = positions.find((p) => p.id === state.activeDemoId) || positions[0];
-        if (matching) loadDemoPosition(matching.id);
+    const wireModelButtons = (container) => {
+      if (!container) return;
+      container.innerHTML = pills.join('');
+      container.querySelectorAll('[data-demo-model]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeModelId = btn.dataset.demoModel;
+          const positions = getActiveDemoPositions();
+          const matching = positions.find((p) => p.id === state.activeDemoId) || positions[0];
+          if (matching) loadDemoPosition(matching.id);
+        });
       });
-    });
-    wrap.querySelector('[data-demo-model-action="open-local"]')?.addEventListener('click', () => {
-      openModelDrawerTab('local');
-    });
+      container.querySelector('[data-demo-model-action="open-local"]')?.addEventListener('click', () => {
+        openModelDrawerTab('local');
+      });
+    };
+    wireModelButtons(wrap);
+    wireModelButtons($('slider-model-switcher'));
   }
 
   function renderDemoCards() {
@@ -1538,15 +1785,31 @@ function bootBrowserApp() {
     $('fallback-open-local-btn')?.addEventListener('click', () => openModelDrawerTab('local'));
     $('fallback-open-demos-btn')?.addEventListener('click', () => openModelDrawerTab('demos'));
 
-    $('halting-chart-wrap')?.addEventListener('click', (e) => {
-      const bar = e.target?.closest?.('.halt-bar[data-loop-r]');
-      if (!bar) return;
-      const targetR = Number.parseInt(bar.dataset.loopR, 10);
+    const jumpToLoopFromEvent = (e, selector) => {
+      const el = e.target?.closest?.(selector);
+      if (!el) return;
+      const targetR = Number.parseInt(el.dataset.loopR, 10);
       if (!Number.isInteger(targetR) || targetR < 1) return;
       stopLoopAnimation();
       const maxR = state.trajectory?.loops?.length || 16;
       state.activeLoop = Math.min(maxR, Math.max(1, targetR));
       updateDiagnosticsUI();
+    };
+
+    $('halting-chart-wrap')?.addEventListener('click', (e) => jumpToLoopFromEvent(e, '.halt-bar[data-loop-r]'));
+    $('loop-filmstrip')?.addEventListener('click', (e) => jumpToLoopFromEvent(e, '.fs-cell[data-loop-r]'));
+    $('loop-race-wrap')?.addEventListener('click', (e) => jumpToLoopFromEvent(e, '.race-hit[data-loop-r]'));
+
+    document.querySelectorAll('[data-race-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.raceMode = btn.dataset.raceMode;
+        document.querySelectorAll('[data-race-mode]').forEach((b) => {
+          const active = b.dataset.raceMode === state.raceMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        updateDiagnosticsUI();
+      });
     });
 
     document.addEventListener('keydown', (e) => {

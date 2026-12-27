@@ -1296,3 +1296,62 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   Warm Archival Print Theme Unification
+   ========================================================================== */
+:root {
+  --bg: #FAF9F6 !important;
+  --bg-page: #FAF9F6 !important;
+  --bg-card: #FFFFFF !important;
+  --bg-soft: #F3EFE7 !important;
+  --surface: #FFFFFF !important;
+  --surface-2: #F3EFE7 !important;
+  --border: #E3DDD1 !important;
+  --border-subtle: #E3DDD1 !important;
+  --text: #171717 !important;
+  --text-1: #171717 !important;
+  --text-2: #57534A !important;
+  --muted: #6E6A60 !important;
+  --accent: #147A53 !important;
+  --accent-blue: #1D5B9E !important;
+  --green: #147A53 !important;
+  --red: #C83E2B !important;
+  --amber: #B86B14 !important;
+}
+body {
+  background: #FAF9F6 !important;
+  color: #171717 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+.app-header, header.app-header {
+  background: rgba(250, 249, 246, 0.94) !important;
+  border-bottom: 1px solid #E3DDD1 !important;
+  color: #171717 !important;
+}
+.brand-title, h1, h2, h3 {
+  font-family: Georgia, "Times New Roman", serif;
+  color: #171717 !important;
+}
+.card, .panel, .metric-card, .kpi-card {
+  background: #FFFFFF !important;
+  border: 1px solid #E3DDD1 !important;
+  color: #171717 !important;
+  box-shadow: 0 1px 4px rgba(23, 23, 23, 0.03) !important;
+}
+.btn { background: #FFFFFF; color: #171717; border: 1px solid #D6CEC0; }
+.btn-primary { background: #171717 !important; color: #FAF9F6 !important; border-color: #171717 !important; }
+.btn-accent, .btn-green { background: #147A53 !important; color: #FFFFFF !important; border-color: #147A53 !important; }
+.app-footer { background: #F3EFE7 !important; border-top: 1px solid #E3DDD1 !important; color: #57534A !important; }
+table th { background: #F3EFE7 !important; color: #171717 !important; border-color: #E3DDD1 !important; }
+table td { border-color: #E3DDD1 !important; color: #171717 !important; }
+svg text { fill: #57534A; }
+
+.track-card, .arch-card, .milestone-card, .quirk-card, .bench-card, .sub-card, [class*="-card"] {
+  background: #FFFFFF !important;
+  color: #171717 !important;
+  border-color: #E3DDD1 !important;
+}
+.track-card p, .track-card li, .arch-card p, .arch-card li {
+  color: #57534A !important;
+}

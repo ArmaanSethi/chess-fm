@@ -4,13 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ChessFM v2: LoopChess WebGPU Lab</title>
+  <meta name="description" content="Interactive LoopChess WebGPU Lab: scrub latent thinking loops R=1..16, watch Move Race probability crossovers, 8x8 tactical focus heatmaps, and Ouro halting gates in-browser." />
   <link
     rel="icon"
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='44' fill='%2358a6ff'%3E%E2%99%98%3C/text%3E%3C/svg%3E"
   />
   <link rel="stylesheet" href="./styles.css" />
-  <link rel="stylesheet" href="./loopchess.css" />
+  <link rel="stylesheet" href="./loopchess.css?v=2" />
+  <meta property="og:image" content="/chess-fm/og-loopchess.png" />
+  <meta name="twitter:card" content="summary_large_image" />
 </head>
 <body>
   <header class="app-header">
@@ -125,7 +128,7 @@
                 id="lc-board"
                 class="chessboard"
                 role="grid"
-                aria-label="LoopChess interactive 8 by 8 chessboard — use arrow keys to move focus and Enter or Space to select pieces"
+                aria-label="LoopChess interactive 8 by 8 chessboard: use arrow keys to move focus and Enter or Space to select pieces"
               ></div>
               <svg id="lc-arrows" class="board-overlay-svg" viewBox="0 0 800 800" aria-hidden="true"></svg>
             </div>
@@ -169,18 +172,32 @@
 
       <!-- RIGHT COLUMN: THINKING LOOPS SLIDER + DIAGNOSTICS + MODEL DRAWER -->
       <div class="lab-column">
-        <!-- Thinking Loops Slider -->
-        <section class="card" aria-label="Thinking Loops Slider">
+        <!-- Thinking Loops Slider (Upgraded Latent Thought Timeline) -->
+        <section class="card slider-hero-card" aria-label="Thinking Loops Slider">
           <div class="slider-header">
             <div>
               <h2 class="card-title">Live Thinking Loops Slider</h2>
-              <p class="muted-text" style="margin: 0">Scrub latent recurrence depth R without any tree search.</p>
+              <p class="muted-text" style="margin: 0">Watch latent recurrence revise moves, confidence, and eval across R=1..16 with zero tree search.</p>
             </div>
             <div class="loop-readout">
               <span id="loop-r-display" class="loop-readout-big">R = 8</span>
               <span id="loop-eff-layers-display" class="loop-readout-sub">/ 16</span>
             </div>
           </div>
+
+          <!-- Quick Model Switcher (50M vs 50M-PLN vs 1M on the same board) -->
+          <div id="slider-model-switcher" class="slider-model-switcher" role="group" aria-label="Quick compare models on current board"></div>
+
+          <!-- 16-Loop Mind-Change Filmstrip -->
+          <div class="filmstrip-head">
+            <span class="filmstrip-label">Top Move Per Loop (click any loop to jump)</span>
+            <span class="filmstrip-legend">
+              <span class="fs-dot fs-red"></span>Loop 1
+              <span class="fs-dot fs-amber"></span>Pivot
+              <span class="fs-dot fs-green"></span>Final
+            </span>
+          </div>
+          <div id="loop-filmstrip" class="loop-filmstrip" role="group" aria-label="Top move at each thinking loop"></div>
 
           <div class="loop-slider-wrap">
             <input
@@ -217,6 +234,22 @@
                 <option value="64">64</option>
               </select>
             </label>
+          </div>
+
+          <!-- Loop 1 -> Loop R Instant Delta Strip -->
+          <div id="loop-delta-strip" class="loop-delta-strip" aria-live="polite"></div>
+
+          <!-- Live Probability Race / Entropy / Eval Shift Chart -->
+          <div class="race-panel">
+            <div class="race-panel-head">
+              <span class="race-panel-title">Latent Thought Trajectory (R = 1..16)</span>
+              <div class="segmented-group race-tabs" role="group" aria-label="Trajectory chart mode">
+                <button class="seg-btn active" type="button" data-race-mode="moves" aria-pressed="true">Move Race</button>
+                <button class="seg-btn" type="button" data-race-mode="entropy" aria-pressed="false">Uncertainty (H)</button>
+                <button class="seg-btn" type="button" data-race-mode="eval" aria-pressed="false">Eval Shift</button>
+              </div>
+            </div>
+            <div id="loop-race-wrap" class="loop-race-wrap" aria-label="Probability race across thinking loops"></div>
           </div>
 
           <div id="reversal-banner" class="reversal-banner" aria-live="polite">
@@ -322,7 +355,7 @@
               Optional remote loader for any <strong>public</strong> Hugging Face or CDN split ONNX bundle
               (<code>webgpu_manifest.json</code> + <code>prelude.onnx</code>, <code>core_step.onnx</code>,
               <code>coda.onnx</code>, optional <code>halt_gate.onnx</code>). Hosted ChessFM v2 weights remain
-              private until launch &mdash; use <strong>Load Local .onnx Folder / Files</strong> or
+              private until launch: use <strong>Load Local .onnx Folder / Files</strong> or
               <strong>Offline Real-Weight Demos</strong> anytime.
             </p>
             <div id="preset-cards-grid" class="preset-grid"></div>
