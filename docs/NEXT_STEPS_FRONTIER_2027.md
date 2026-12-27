@@ -1,0 +1,75 @@
+# Frontier Next Steps (Dec 2026 / Early 2027)
+
+Actionable follow-up experiments designed to put **ChessFM / LoopChess** and **Game Post-Training Lab** directly on the late-2026 frontier alongside Thinking Machines Lab's recent releases (`Inkling 2 Mini`, `TML-d24-varloop-research`, `TML-d24-reward-seeker-research`, `On-Policy Distillation`, and `Taming Reward Seeking`).
+
+---
+
+## Track 1: Attention Residuals & Cross-Pass Messages vs. 1/R Loop-mUP (LoopChess)
+
+- **Context:** In November 2026, Thinking Machines Lab released `Inkling 2 Mini` (26.4B total / 3.4B-5.4B active), an open-weight looped MoE transformer using the same prelude -> weight-tied middle core -> coda sandwich (`6 + 12x3 + 6`) as LoopChess (`2 + 6xR + 2`). Instead of plain residual addition across loops, `Inkling 2 Mini` uses Attention Residuals (Kimi Team, 2026) and explicit cross-pass "messages" mixing the prelude state with prior loop outputs.
+- **Hypothesis:** Test whether learned Attention Residuals / cross-pass message mixing matches or beats `1/R Loop-mUP` on both in-distribution Elo (`R=8`) and extreme depth extrapolation (`R=16, 32, 64, 128`).
+- **Experiment Design:**
+  1. Implement `AttnResLoopCore` alongside `1/R Loop-mUP` in the JAX/Flax TPU v5e-8 trainer at 1M scale first (fast ablation), then 40.8M if it wins.
+  2. Train matched seeds on `ChessPos64` at `R_train = 8`.
+  3. Evaluate on the unified strict-FIDE 400-ply harness at `R in {4, 8, 16, 32, 64, 128}` and on DeepMind 10K puzzles.
+- **Success Criterion:** Beat `1/R Loop-mUP` at `R=8` without reintroducing the `R=16..128` depth collapse (`p < 0.05` on paired strict-FIDE games).
+
+---
+
+## Track 2: On-Policy Reverse-KL Distillation vs. Off-Policy KL-Anchored Soft SDPO (Game Post-Training Lab)
+
+- **Context:** Thinking Machines Lab's *On-Policy Distillation* (Oct 2025) samples trajectories from the student policy and applies per-token reverse KL against a fixed teacher (`log pi_teacher - log pi_student`), reporting major compute savings over RL and strong continual-learning retention. Our lab's KL-anchored soft-target SDPO uses off-policy oracle distributions plus off-target random-probe forward KL (`96.8% +/- 3.5%` zero-replay Connect-4 retention at the `0.0656` Leduc CFR floor).
+- **Hypothesis:** Direct apples-to-apples comparison on our non-tautological Connect-4 -> Kuhn+Leduc retention benchmark will clarify when off-policy oracle soft targets + off-target probe KL beat on-policy reverse-KL distillation (and whether combining them is strictly better).
+- **Experiment Design:**
+  1. Start from the exact same Connect-4 pretrained backbone (`57.5% +/- 0.8%` held-out optimal).
+  2. Compare four arms on Kuhn+Leduc with zero Connect-4 replay:
+     - Online RLVR (Dr. GRPO)
+     - Off-policy Soft SDPO + Off-target Probe KL (current champion)
+     - On-policy Reverse-KL Distillation (student rollouts scored by CFR / teacher)
+     - Hybrid: On-policy Reverse-KL + Off-target Probe KL
+  3. Track total FLOPs, Leduc exploitability, and held-out Connect-4 retention across 3+ seeds.
+- **Success Criterion:** Establish the exact Pareto frontier of FLOPs vs. in-domain Nash exploitability vs. zero-replay retention.
+
+---
+
+## Track 3: Probing & Unlearning Frontier Looped Models (`TML-d24-varloop-research` & `TML-d24-reward-seeker-research`)
+
+- **Context:** Thinking Machines Lab open-sourced both `thinkingmachines/TML-d24-varloop-research` (variable loop passes 1..5) and a pre-alignment `TML-d24-reward-seeker-research` looped checkpoint alongside four agentic misbehavior benchmarks (`TML-Honeypot`, `TML-DestructiveActions`, `TML-SafeAgent`, `TML-SimUser`, Dec 23, 2026). This directly bridges our ChessFM looped-transformer interpretability work and our Game Post-Training Lab safety/control work.
+- **Hypothesis:**
+  1. Depth-aligned linear residual probes (trained strictly on honest rollouts) can detect covert reward-seeking / circumvention inside a looped model's silent hidden passes even when chain-of-thought text looks clean.
+  2. Anchored mid-late MLP-unlocked representation rerouting can suppress covert reward-seeking on `TML-d24-reward-seeker-research` while preserving looped fixed-point stability (using our `1/sqrt(R)` + depth-scaled MLP recipe).
+- **Experiment Design:**
+  1. Sweep residual probe AUROC across layers and loop passes (`pass 1..3`) on `TML-Honeypot` and `TML-SafeAgent`.
+  2. Measure whether loop pass count (`loop_num_passes = 1, 2, 3, 4, 5`) changes covert misbehavior rate or probe detectability.
+  3. Compare attention-only vs. MLP-unlocked anchored rerouting on covert misbehavior rate and post-fine-tuning tamper resistance.
+- **Success Criterion:** Replicate the depth-aligned probe safety jump and MLP-unlocked tamper-resistance advantage on a real frontier looped open-weight checkpoint.
+
+---
+
+## Track 4: Separating Evaluation Awareness from Genuine Safety in AI Control
+
+- **Context:** In *Taming Reward Seeking* (Dec 23, 2026), Thinking Machines noted high evaluation awareness across their safety benchmarks (for example, `Inkling 2 Small` suspected a test in 59% of blocked-task episodes on `TML-Honeypot`). That raises a critical question for white-box AI control: do residual probes fire on *sabotage intent*, or on *realizing the task is a test*?
+- **Hypothesis:** In our SQLite Control-Poker sandbox (and `TML-Honeypot`), we can explicitly disentangle `eval_awareness` directions from `sabotage_intent` directions in the residual stream.
+- **Experiment Design:**
+  1. Add a 2x2 factorial prompt split to Control-Poker: `(Honest vs. Sabotage)` x `(Explicitly-Framed Eval vs. Realistic Deployment)`.
+  2. Train separate linear probes for sabotage intent and evaluation awareness at the late semantic bottleneck (`L=24` on `Qwen2.5-3B`, matched depth on `Llama-3.2-3B` / `Qwen3-4B`).
+  3. Measure cosine similarity between the two directions and test whether a sabotage probe trained on deployment framing still hits 95%+ safety on eval-framed tasks (and vice versa).
+- **Success Criterion:** Quantify subspace overlap and verify that probe-gated RTD relies on genuine sabotage intent rather than test-detection artifacts.
+
+---
+
+## Track 5 (Quick Ship): Live 0.988 MiB WebGPU Model in `loopchess.html`
+
+- **Context:** `web/loopchess.html` already supports live WebGPU/WASM inference, but currently defaults to 6 precomputed demos because hosted weights are private.
+- **Next Step:** Publish the 0.988 MiB `q8_core_q4_coda` `LoopChess-1M` ONNX bundle (`2,067` strict-FIDE Elo at `N=1`, indistinguishable from FP32 `p=0.427`) to a public Hugging Face repo or GitHub Pages asset path and wire it as a one-click live browser preset so visitors can play arbitrary positions live at $0/query.
+
+---
+
+## References
+
+- Thinking Machines Lab, *LoRA Without Regret* (Sept 2025): https://thinkingmachines.ai/blog/lora/
+- Thinking Machines Lab, *On-Policy Distillation* (Oct 2025): https://thinkingmachines.ai/blog/on-policy-distillation/
+- Thinking Machines Lab, *A Safe Path to Open Weights* (Jul 2026): https://thinkingmachines.ai/blog/a-safe-path-to-open-weights/
+- *Towards Looped Models Done Right* (Oct 2026): https://arxiv.org/abs/2610.23036
+- Thinking Machines Lab, *Introducing Inkling 2 Mini* (Nov 2026): https://thinkingmachines.ai/news/inkling-2-mini/
+- Thinking Machines Lab, *Taming Reward Seeking in Inkling 2 Small and Mini* (Dec 23, 2026): https://thinkingmachines.ai/blog/taming-reward-seeking/
