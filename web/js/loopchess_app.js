@@ -1,5 +1,5 @@
 /**
- * ChessFM v2 — LoopChess WebGPU Lab UI Controller & Pure Renderers.
+ * ChessFM v2: LoopChess WebGPU Lab UI Controller & Pure Renderers.
  *
  * Pure formatting, SVG chart builders, heatmap mapping, and validation helpers
  * are exported for headless Node 22 testing; browser DOM wiring is strictly
@@ -1628,7 +1628,7 @@ function bootBrowserApp() {
     const pct = Math.min(Math.max(Number(info.pct) || 0, 0), 100);
     fill.style.width = `${pct}%`;
     const fileLabel = info.file ? ` (${info.file})` : '';
-    txt.textContent = `${info.phase || 'loading'}${fileLabel} — ${pct}%`;
+    txt.textContent = `${info.phase || 'loading'}${fileLabel} - ${pct}%`;
   }
 
   function setLoaderStatus(message, kind = '', showFallbackActions = false) {

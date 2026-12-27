@@ -28,13 +28,12 @@ test('blog_data.json has schema 1.0 and verified non-NaN headline metrics', () =
   assert.equal(blogData.e5_coach.rows.length, 7);
 });
 
-test('blog.html is zero-CDN, semantic, and includes collapsible deep dives', () => {
+test('blog.html is a zero-CDN redirect to the unified ChessFM Research Hub', () => {
   assert.ok(!blogHtml.includes('fonts.googleapis.com'));
   assert.ok(!blogHtml.includes('cdn.jsdelivr.net'));
   assert.ok(!blogHtml.includes('unpkg.com'));
-  assert.ok(blogHtml.includes('<details class="deep-dive">'));
-  assert.ok(blogHtml.includes('./data/blog_data.json') || blogHtml.includes('./js/blog.js'));
-  assert.equal((blogHtml.match(/<h1[\s>]/g) || []).length, 1);
+  assert.ok(blogHtml.includes('/blog/chessfm/'));
+  assert.ok(blogHtml.includes('http-equiv="refresh"') || blogHtml.includes('window.location'));
 });
 
 test('parseFenToSquares and renderChessboardSvg produce valid SVG with arrows', () => {
