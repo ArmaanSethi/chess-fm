@@ -58,10 +58,43 @@ Actionable follow-up experiments designed to put **ChessFM / LoopChess** and **G
 
 ---
 
-## Track 5 (Quick Ship): Live 0.988 MiB WebGPU Model in `loopchess.html`
+## Track 5 (Quick Ship): Live 0.988 MiB WebGPU Model on Hugging Face for `loopchess.html`
 
-- **Context:** `web/loopchess.html` already supports live WebGPU/WASM inference, but currently defaults to 6 precomputed demos because hosted weights are private.
-- **Next Step:** Publish the 0.988 MiB `q8_core_q4_coda` `LoopChess-1M` ONNX bundle (`2,067` strict-FIDE Elo at `N=1`, indistinguishable from FP32 `p=0.427`) to a public Hugging Face repo or GitHub Pages asset path and wire it as a one-click live browser preset so visitors can play arbitrary positions live at $0/query.
+- **Why this is a major selling point for the first two blog posts:** `web/loopchess.html` already supports live WebGPU/WASM inference, but visitors currently only see 6 precomputed demos because hosted weights are private. Shipping the **0.988 MiB `q8_core_q4_coda` `LoopChess-1M` ONNX bundle** (`2,067` strict-FIDE Elo at `N=1`, indistinguishable from FP32 `p=0.427`) turns the blog into a live, playable browser lab at $0/query.
+- **Step-by-Step Checklist (run when Hugging Face quota is ready):**
+  1. **Verify or export the split ONNX bundle** (`webgpu_manifest.json`, `prelude.onnx`, `core_step.onnx`, `coda.onnx`, optional `halt_gate.onnx`) into a local directory (e.g. `exports/loop_1m_q8core_q4coda/`), using `scripts/export_onnx_webgpu.py` if not already present locally.
+  2. **Dry-run the upload plan (no network / no token needed):**
+     ```bash
+     venv/bin/python scripts/upload_onnx_hf.py \
+       --bundle-dir exports/loop_1m_q8core_q4coda \
+       --repo-id ArmaanSethi/loopchess-1m-onnx \
+       --path-in-repo q8_core_q4_coda \
+       --dry-run
+     ```
+  3. **Upload the public 0.988 MiB bundle to Hugging Face Hub** (never hardcode `HF_TOKEN`):
+     ```bash
+     HF_TOKEN=hf_... venv/bin/python scripts/upload_onnx_hf.py \
+       --bundle-dir exports/loop_1m_q8core_q4coda \
+       --repo-id ArmaanSethi/loopchess-1m-onnx \
+       --path-in-repo q8_core_q4_coda \
+       --commit-message "Publish 0.988 MiB q8_core_q4_coda LoopChess-1M WebGPU bundle"
+     ```
+  4. **Wire the public preset into `web/js/loopchess_app.js`:** Copy the `browser_base_url` printed by `scripts/upload_onnx_hf.py` into `web/js/loopchess_app.js` as a one-click live browser preset (with IndexedDB caching already built in) and update the status banner in `web/loopchess.html` so visitors can click **Play Live (0.988 MiB)** immediately.
+  5. **Update the blog post CTA** in `ArmaanSethi.github.io/blog/chessfm/index.html` to highlight live in-browser play against the sub-1 MiB model.
+
+---
+
+## Track 6: Upgrade `loopchess.html` Into a Live Safety & Mechanistic Interp Lab
+
+Turn `loopchess.html` from a latent-reasoning viewer into a flagship interactive safety & interpretability showcase that directly backs both blog posts:
+
+1. **Interactive Procrustes Thought-Grafting Dial (`alpha = 0.0..1.0`) + Random Rotation Control:**
+   - Precompute or run paired trajectories comparing `Base 1M`, `Procrustes Graft (58M -> 1M)`, and `Random Orthogonal Haar Control` across 4-6 curated positions (both obvious moves and high-uncertainty tactical positions).
+   - Let readers scrub `alpha` and visually verify **logit-margin self-gating** (obvious moves stay unchanged; uncertain positions flip to the stronger tactic, while Haar degrades play).
+2. **Cross-Model Safety Circuit-Breaker Monitor Toggle:**
+   - Display both **single-model hesitation** (`|V_8 - V_1|`) and **cross-model latent disagreement** (1M vs. aligned 50M) side by side on tactical blunder positions, highlighting why single-model hesitation misses live blunders (46.6% recall) while cross-model disagreement catches them (+63.2 Elo with fewer search nodes).
+3. **Residual Norm & Angular Dilution Readout:**
+   - Add a compact loop-by-loop chart next to the 8x8 heatmap showing native residual norm growth (`4.96x`) vs. graft angle decay (`theta(r)` half-life `6.49` loops), making the `k_rem* = 4` grafting sweet spot immediately intuitive.
 
 ---
 
