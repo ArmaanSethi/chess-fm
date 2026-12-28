@@ -5,7 +5,7 @@ that produce them.
 
 > The committed JSONL files are a **small committed sample** for pipeline
 > verification. The full training corpus is regenerated with the same pipeline
-> (`generate_synthetic_data`) and intentionally not committed — it is large and
+> (`generate_synthetic_data`) and intentionally not committed: it is large and
 > its provenance is tracked by the scripts, not by git.
 
 ---
@@ -29,7 +29,7 @@ python -m chessfm.data_generation.generate_synthetic_data \
     --output data_generation/full/all_sft_data.jsonl
 ```
 
-(`data_generation/full/` is gitignored; keys come from environment variables —
+(`data_generation/full/` is gitignored; keys come from environment variables  - 
 never commit API keys.)
 
 ---
@@ -109,11 +109,11 @@ Conversion:
 
 ## Quality
 
-- **Legal moves only** — every trace is validated with python-chess + Stockfish.
-- **No unvalidated rows** — traces whose move could not be analyzed by the
+- **Legal moves only**: every trace is validated with python-chess + Stockfish.
+- **No unvalidated rows**: traces whose move could not be analyzed by the
   engine (or that were illegal) are skipped at write time, never recorded.
-- **Reasonable moves** — `is_reasonable` means centipawn loss < 200.
-- **Diverse positions** — midgame focus (fullmoves 11–44).
+- **Reasonable moves**: `is_reasonable` means centipawn loss < 200.
+- **Diverse positions**: midgame focus (fullmoves 11–44).
 - **Negative losses are clamped to 0** at conversion (a move cannot beat
   Stockfish's best, and legacy traces predate the clamp).
 

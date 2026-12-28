@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use LoopChess, ChessFM v2, or Platonic Thought Grafting in your work, please cite this repository."
+type: software
+title: "ChessFM v2: LoopChess Latent-Recurrent Chess Transformers & Platonic Thought Grafting"
+authors:
+  - family-names: "Sethi"
+    given-names: "Armaan"
+repository-code: "https://github.com/ArmaanSethi/chess-fm"
+url: "https://armaansethi.github.io/blog/chessfm/"
+license: MIT
+date-released: "2026-12-27"
+keywords:
+  - looped-transformers
+  - latent-reasoning
+  - chess
+  - mechanistic-interpretability
+  - activation-steering
+  - webgpu

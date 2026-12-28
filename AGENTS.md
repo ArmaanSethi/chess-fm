@@ -1,6 +1,6 @@
 # AGENTS.md
 
-ChessFM: a two-track chess reasoning and coaching system — Research & RL models (`Qwen/Qwen2.5-3B-Instruct` v0, `Qwen/Qwen3-4B` v1) that reason in `<think>...</think>` tags before outputting a legal UCI move via SFT + staged GRPO + constrained decoding, plus an engine-grounded AI Chess Coach (`unsloth/gemma-4-E4B-it` / `google/gemma-4-E4B-it` v2) with Stockfish MultiPV Partial Strategy Trees, Maia-2 human-Elo calibration, 3-level Socratic hints, ACT-Eval claim verification, and an offline Coach Studio UI.
+ChessFM: a two-track chess reasoning and coaching system: Research & RL models (`Qwen/Qwen2.5-3B-Instruct` v0, `Qwen/Qwen3-4B` v1) that reason in `<think>...</think>` tags before outputting a legal UCI move via SFT + staged GRPO + constrained decoding, plus an engine-grounded AI Chess Coach (`unsloth/gemma-4-E4B-it` / `google/gemma-4-E4B-it` v2) with Stockfish MultiPV Partial Strategy Trees, Maia-2 human-Elo calibration, 3-level Socratic hints, ACT-Eval claim verification, and an offline Coach Studio UI.
 
 ## Setup & Environment
 

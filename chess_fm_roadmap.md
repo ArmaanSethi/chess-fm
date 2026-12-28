@@ -26,7 +26,7 @@
 ## I. Vision & Goals
 
 ### Core Objective
-Train a language model to play chess by **reasoning through positions** — producing visible Chain-of-Thought before each move.
+Train a language model to play chess by **reasoning through positions**: producing visible Chain-of-Thought before each move.
 
 ### Output Format
 ```xml
@@ -216,7 +216,7 @@ This separates concerns:
    - Stage 3: Win/lose + eval vs Stockfish L3
 ```
 
-**Research Support**: This is how [AlphaGo](https://www.nature.com/articles/nature24270) was trained — supervised learning on human games first, then self-play RL.
+**Research Support**: This is how [AlphaGo](https://www.nature.com/articles/nature24270) was trained: supervised learning on human games first, then self-play RL.
 
 **Pros**: Most likely to produce a working model  
 **Cons**: Capped by teacher quality, more data needed
@@ -271,7 +271,7 @@ This separates concerns:
    - Model knows good moves, now learn to explain them
 ```
 
-**Research Support**: This separates concerns as recommended by [curriculum learning research](https://arxiv.org/abs/2012.09841) — teach prerequisites first, then build complexity.
+**Research Support**: This separates concerns as recommended by [curriculum learning research](https://arxiv.org/abs/2012.09841): teach prerequisites first, then build complexity.
 
 **Pros**: Best balance of reliability and efficiency  
 **Cons**: Requires careful staging
@@ -485,4 +485,4 @@ def get_reward(stage: int, move: str, output: str, ...) -> float:
 
 ---
 
-*ChessFM Roadmap v5.0 — Research-backed, multi-path, decision-driven.*
+*ChessFM Roadmap v5.0: Research-backed, multi-path, decision-driven.*

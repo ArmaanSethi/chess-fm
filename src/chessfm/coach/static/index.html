@@ -1307,7 +1307,7 @@ Make a move on the board, request a spoiler-free Socratic hint, or ask "Why not 
 
         const weakEl = $("weakness-list");
         if (!prof.top_priorities || !prof.top_priorities.length) {
-          weakEl.innerHTML = `<div class="muted">Clean game — no recurring weakness categories detected!</div>`;
+          weakEl.innerHTML = `<div class="muted">Clean game: no recurring weakness categories detected!</div>`;
         } else {
           weakEl.innerHTML = prof.top_priorities
             .map(
@@ -1403,7 +1403,7 @@ Make a move on the board, request a spoiler-free Socratic hint, or ask "Why not 
       state.selectedSquare = null;
       state.lastMove = null;
       hideBlunderBanner();
-      $("sparring-status").textContent = "Rewound blunder — check Hint L1";
+      $("sparring-status").textContent = "Rewound blunder: check Hint L1";
       updateLastMoveBadge();
       renderBoard();
       runAnalyze();

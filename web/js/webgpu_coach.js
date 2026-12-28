@@ -2,8 +2,8 @@
  * Layer B Optional Local WebGPU AI Coach Contract (``PROJECT.md`` Interface Contract #2).
  *
  * Dynamically imported by ``web/js/app.js`` ONLY when the user opts in via
- * "Enable Local AI Coach (WebGPU)". In Layer A (before Milestone M5 uploads the
- * distilled ONNX WebGPU student weights to Hugging Face ``winsonly``), this module
+ * "Enable Local AI Coach (WebGPU)". In Layer A (before Milestone M5 publishes
+ * distilled ONNX WebGPU student weights to a public Hugging Face repo), this module
  * cleanly surfaces capability and readiness status and triggers seamless Layer A
  * deterministic fallback without throwing uncaught errors.
  */
@@ -68,7 +68,7 @@ export class WebGPUCoach {
       return { ready: false, status: this.status, message: this.statusMessage };
     }
 
-    // M5 will wire Transformers.js / ONNX WebGPU inference here for `winsonly/<modelId>`.
+    // M5 will wire Transformers.js / ONNX WebGPU inference here for `<hf-org>/<modelId>`.
     this.status = 'pending_weights';
     this.statusMessage =
       `Model '${this.modelId}' not yet loaded in Layer A: using verified Layer A deterministic coach.`;
